@@ -1594,14 +1594,14 @@ function Room.GameSettle(settle_info)
         local clear_time = now_time - settle_info.start_game_ts
         if clear_time > 0 then
             -- (主线榜/封塔榜旧榜上报已删除: 旧14榜下线)
-            -- 鬼王竞速榜(新): 地狱难度(5)+带词条通关才计入, 服务端权威口径
+            -- 鬼王竞速榜(新): 地狱难度(5,含)及以上+带词条通关才计入, 服务端权威口径(难度6+随DS回传自动支持)
             -- 鬼王ID来自 DS 结算的 ghost_king_kills; 词条来自 mode_tags(DS带回开局实际生效的词条, 未开词条为空)
             if settle_info.chapter_id >= 2001 and settle_info.chapter_id <= 3000
-                and settle_info.difficulty == 5
+                and settle_info.difficulty >= 5
                 and settle_info.ghost_king_kills and table.size(settle_info.ghost_king_kills) > 0
                 and settle_info.mode_tags and table.size(settle_info.mode_tags) > 0 then
                 scripts.Rank.OnGhostKingSettle(settle_info.chapter_id, clear_time,
-                    settle_info.ghost_king_kills, settle_info.mode_tags)
+                    settle_info.ghost_king_kills, settle_info.mode_tags, settle_info.difficulty)
             end
         end
     end

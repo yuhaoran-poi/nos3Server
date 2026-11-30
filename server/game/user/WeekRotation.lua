@@ -371,15 +371,19 @@ local function match_activity(st, chapter_id)
     return nil
 end
 
--- 单把积分: 难度组 difficulty1~5/score1~5, difficulty落在组内取对应score(封魔塔difficulty=层数)
+-- 单把积分: 难度组 difficultyN/scoreN 字段驱动(策划加 difficulty6/score6 及以后字段即自动生效),
+-- difficulty落在组内取对应score(封魔塔difficulty=层数)
 local function get_run_score(activity_id, difficulty)
     local cfg = get_activity_cfg(activity_id)
     if not cfg then
         return 0
     end
-    for i = 1, 5 do
+    for i = 1, 99 do
         local diffs = cfg["difficulty" .. i]
-        if diffs and #diffs > 0 and array_contains(diffs, difficulty) then
+        if diffs == nil then
+            break -- 难度组字段到头(或序号不连续)即停
+        end
+        if #diffs > 0 and array_contains(diffs, difficulty) then
             return cfg["score" .. i] or 0
         end
     end

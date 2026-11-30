@@ -377,13 +377,14 @@ local function update_board(category, sub_id, window, value, ed)
 end
 
 --- 鬼王竞速榜入口(Room.GameSettle 鬼王章节分支调用)
---- 口径: 地狱难度(5)+带词条通关, 周榜+总榜各取最好一次(merge=max)
+--- 口径: 地狱难度(5,含)及以上+带词条通关, 周榜+总榜各取最好一次(merge=max)
 --- 鬼王ID来自 DS 结算 ghost_king_kills(map: 鬼王id->击杀次数, 方案C), 同局击杀多只鬼王时每只各上各榜
 --- 词条难度分 = Σ AllTag[tag].tagscore(词条品质分1~7, maxtag=5封顶35分)
 --- 排序口径: 难度分降序 → 用时升序, 编码为单值:
 ---   value = 难度分 × 1e7 + (1e7 - 用时秒)   (难度分1~35, 用时<1e7秒, int64安全)
 ---   value 完全相等(=难度分和用时都相同, 秒级)即并列
-function Rank.OnGhostKingSettle(chapter_id, clear_time, ghost_king_kills, mode_tags)
+--- difficulty: 实际难度(≥5, 难度6+自动支持), 缺省5; ed.df 记录真实难度供客户端展示
+function Rank.OnGhostKingSettle(chapter_id, clear_time, ghost_king_kills, mode_tags, difficulty)
     if not clear_time or clear_time <= 0 then
         return
     end
@@ -404,10 +405,11 @@ function Rank.OnGhostKingSettle(chapter_id, clear_time, ghost_king_kills, mode_t
     end
 
     local value = tag_score * 10000000 + (10000000 - clear_time)
+    local df = difficulty or 5 -- 实际难度(≥5), 记入ed供客户端区分难度5/6+的通关
     for ghost_id, _kill_cnt in pairs(ghost_king_kills) do
         -- 次数不影响竞速口径(只比最快通关), 每只鬼王独立成榜
         local ed = {
-            cid = chapter_id, gkid = ghost_id, df = 5,
+            cid = chapter_id, gkid = ghost_id, df = df,
             ct = clear_time, ts = tag_score,
             tags = table.concat(mode_tags, ","), -- 逗号串(extra_data逐字段tostring, 数组不可直接放)
         }
@@ -600,7 +602,7 @@ function Rank.PBTestRankBoardSettleReqCmd(req)
 
     if kind == 1 then
         -- kind=1: 竞速, sub_id=鬼王ID(与RankBoard竞速行sub_id同源), tags=本局词条(默认{3000007}, 空=未开词条不上榜)
-        -- 注: proto3的int32缺省解码为0而非nil, 默认值需显式判0
+        -- difficulty=本局难度(默认5; 传6可回归难度6上榜), 注: proto3的int32缺省解码为0而非nil, 默认值需显式判0
         local tags = req.msg.tags
         if tags == nil then
             tags = { 3000007 } -- 默认单词条7分, 兼容旧调用
@@ -609,9 +611,13 @@ function Rank.PBTestRankBoardSettleReqCmd(req)
         if not chapter_id or chapter_id == 0 then
             chapter_id = 2001
         end
+        local difficulty = req.msg.difficulty
+        if not difficulty or difficulty == 0 then
+            difficulty = 5
+        end
         for _ = 1, times do
             Rank.OnGhostKingSettle(chapter_id, req.msg.clear_time or 300,
-                { [req.msg.sub_id or 2011] = 1 }, tags)
+                { [req.msg.sub_id or 2011] = 1 }, tags, difficulty)
             applied = applied + 1
         end
     elseif kind == 2 then
