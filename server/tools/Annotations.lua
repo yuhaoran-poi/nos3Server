@@ -4681,6 +4681,7 @@
 ---@field public uid integer
 ---@field public composite_id integer @合成id
 ---@field public composite_cnt integer @合成数量
+---@field public add_items PBItemData[]
 
 
 ---@class PBInlayTabooWordReqCmd
@@ -4730,6 +4731,8 @@
 ---@field public use_item_id integer
 ---@field public use_item_cnt integer
 ---@field public role_id integer @精力丹: 实际回复的角色(成功时回显, 其他道具0)
+---@field public gift_add_items PBItemData[]
+---@field public gift_add_coins PBCoin[]
 
 
 ---@class PBUseUniqItemReqCmd

@@ -149,6 +149,7 @@ message PBTestRankBoardSettleReqCmd {
     int32 times = 6;           // 重复次数(默认1, 上限100, 用于SUM累加测试)
     int32 chapter_id = 7;      // 竞速:章节ID(默认2001)
     repeated int32 tags = 8;   // 竞速:本局词条ID列表(默认{3000007}=7分; 传空数组=模拟未开词条不计入)
+    int32 difficulty = 9;      // 竞速:本局难度(默认5; 传6=难度6回归, ≥5才计榜)
 }
 
 message PBTestRankBoardSettleRspCmd {

@@ -1812,7 +1812,7 @@ unlock_idx (R	unlockIdx"
 error (	Rerror
 uid (Ruid(
 	god_block (2.PBGodBlockRgodBlockbproto3
-¨I
+∏J
 
 user.protocommon.proto
 item.proto	bag.proto
@@ -2012,13 +2012,14 @@ seasonData(
 PBRandomCompositeReqCmd
 uid (Ruid!
 composite_id (RcompositeId#
-composite_cnt (RcompositeCnt"ù
+composite_cnt (RcompositeCnt"«
 PBRandomCompositeRspCmd
 code (Rcode
 error (	Rerror
 uid (Ruid!
 composite_id (RcompositeId#
-composite_cnt (RcompositeCnt"ø
+composite_cnt (RcompositeCnt(
+	add_items (2.PBItemDataRaddItems"ø
 PBInlayTabooWordReqCmd
 uid (Ruid
 roleid (Rroleid!
@@ -2054,7 +2055,7 @@ useItemCntK
 role_id (RroleId@
 ChooseItemIdsEntry
 key (Rkey
-value (Rvalue:8"®
+value (Rvalue:8"ä
 PBUseItemRspCmd
 code (Rcode
 error (	Rerror
@@ -2062,7 +2063,9 @@ useItemCntK
 use_item_id (R	useItemId 
 use_item_cnt (R
 useItemCnt
-role_id (RroleId"
+role_id (RroleId1
+gift_add_items (2.PBItemDataRgiftAddItems-
+gift_add_coins (2.PBCoinRgiftAddCoins"
 PBUseUniqItemReqCmd
 uid (Ruid
 use_item_id (R	useItemId
@@ -3647,7 +3650,7 @@ period_ids (R	periodIds%
 vitality_type (RvitalityType
 	award_ids (RawardIds%
 total_vitality (RtotalVitalitybproto3
-‘
+Ù
 
 rank.proto"ú
 RankItemData
@@ -3750,7 +3753,7 @@ RankReward
 error (	Rerror
 uid (Ruid
 category (Rcategory'
-items (2.BoardHistoryItemRitems"ÿ
+items (2.BoardHistoryItemRitems"¯
 PBTestRankBoardSettleReqCmd
 uid (Ruid
 kind (Rkind
@@ -3761,7 +3764,10 @@ clear_time (R	clearTime
 times (Rtimes
 
 chapter_id (R	chapterId
-tags (Rtags"s
+tags (Rtags
+
+difficulty	 (R
+difficulty"s
 PBTestRankBoardSettleRspCmd
 code (Rcode
 error (	Rerror
