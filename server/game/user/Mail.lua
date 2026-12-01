@@ -294,7 +294,7 @@ function Mail.RecvTriggerMail(config_id)
     end
 
     local mail_common_config = GameCfg.TriggerEmailTemplateConfig[config_id]
-    if not mail_common_config or not mail_common_config.is_active then
+    if not mail_common_config or mail_common_config.is_active == 0 then
         return false
     end
 
@@ -341,7 +341,7 @@ function Mail.RecvImmediateMail(config_id, items_simple, item_datas, coins, cont
     end
 
     local mail_common_config = GameCfg.ImmediatelyEmailTemplateConfig[config_id]
-    if not mail_common_config or not mail_common_config.is_active then
+    if not mail_common_config or mail_common_config.is_active == 0 then
         moon.error("Mail.RecvImmediateMail config_id not active", config_id)
         return false
     end

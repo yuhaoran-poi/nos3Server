@@ -516,7 +516,7 @@ function User.Init()
         moon.error("User.Init err: DungeonAwardEmailId cfg missing, ds return items will keep failing")
     else
         local mail_cfg = GameCfg.ImmediatelyEmailTemplateConfig[mail_id_cfg.value]
-        if not mail_cfg or not mail_cfg.is_active then
+        if not mail_cfg or mail_cfg.is_active == 0 then
             moon.error("User.Init err: return-mail config not active, id=", mail_id_cfg.value)
         end
     end
@@ -1890,13 +1890,13 @@ function User.PBClientItemUpLvReqCmd(req)
     --     and req.msg.config_id <= RoleDef.RoleDefine.RoleID.End then
     --     err_code, change_log = scripts.Role.UpLv(req.msg.config_id, req.msg.add_exp)
     -- elseif GhostDef.GhostDefine.GhostID.Start <= req.msg.config_id
-    if GhostDef.GhostDefine.GhostID.Start <= req.msg.config_id
-        and req.msg.config_id <= GhostDef.GhostDefine.GhostID.End then
-        err_code, change_log = scripts.Ghost.UpLv(req.msg.config_id, req.msg.add_exp)
-    else
+    -- if GhostDef.GhostDefine.GhostID.Start <= req.msg.config_id
+    --     and req.msg.config_id <= GhostDef.GhostDefine.GhostID.End then
+    --     err_code, change_log = scripts.Ghost.UpLv(req.msg.config_id, req.msg.add_exp)
+    -- else
         -- 图鉴升级
         err_code, change_log = scripts.ItemImage.UpLvImage(req.msg.config_id, req.msg.add_exp)
-    end
+    -- end
 
     if err_code ~= ErrorCode.None then
         return context.S2C(context.net_id, CmdCode.PBClientItemUpLvRspCmd, {
@@ -2093,9 +2093,9 @@ function User.PBUseItemUpLvReqCmd(req)
     if RoleDef.RoleDefine.RoleID.Start <= req.msg.target_id
         and req.msg.target_id <= RoleDef.RoleDefine.RoleID.End then
         err_code = scripts.Role.UpExp(req.msg.target_id, up_exp_cnt)
-    elseif GhostDef.GhostDefine.GhostID.Start <= req.msg.target_id
-        and req.msg.target_id <= GhostDef.GhostDefine.GhostID.End then
-        err_code = scripts.Ghost.UpExp(req.msg.target_id, up_exp_cnt)
+    -- elseif GhostDef.GhostDefine.GhostID.Start <= req.msg.target_id
+    --     and req.msg.target_id <= GhostDef.GhostDefine.GhostID.End then
+    --     err_code = scripts.Ghost.UpExp(req.msg.target_id, up_exp_cnt)
     else
         -- 图鉴升级
         err_code = scripts.ItemImage.UpExp(req.msg.target_id, up_exp_cnt)
@@ -2179,9 +2179,9 @@ function User.PBClientItemUpStarReqCmd(req)
     if RoleDef.RoleDefine.RoleID.Start <= req.msg.config_id
         and req.msg.config_id <= RoleDef.RoleDefine.RoleID.End then
         err_code, change_log = scripts.Role.UpStar(req.msg.config_id)
-    elseif GhostDef.GhostDefine.GhostID.Start <= req.msg.config_id
-        and req.msg.config_id <= GhostDef.GhostDefine.GhostID.End then
-        err_code, change_log = scripts.Ghost.UpStar(req.msg.config_id)
+    -- elseif GhostDef.GhostDefine.GhostID.Start <= req.msg.config_id
+    --     and req.msg.config_id <= GhostDef.GhostDefine.GhostID.End then
+    --     err_code, change_log = scripts.Ghost.UpStar(req.msg.config_id)
     elseif ItemDefine.AweItem.start <= req.msg.config_id
         and req.msg.config_id <= ItemDefine.AweItem.End then
         -- 镇山之宝升星
@@ -2219,9 +2219,9 @@ function User.PBClientItemUpStarReqCmd(req)
             if RoleDef.RoleDefine.RoleID.Start <= req.msg.config_id
                 and req.msg.config_id <= RoleDef.RoleDefine.RoleID.End then
                 scripts.Bag.SaveAndLog(change_log, ItemDef.ChangeReason.ImageUpStar, req.msg.config_id)
-            elseif GhostDef.GhostDefine.GhostID.Start <= req.msg.config_id
-                and req.msg.config_id <= GhostDef.GhostDefine.GhostID.End then
-                scripts.Bag.SaveAndLog(change_log, ItemDef.ChangeReason.ImageUpStar, 0, req.msg.config_id)
+            -- elseif GhostDef.GhostDefine.GhostID.Start <= req.msg.config_id
+            --     and req.msg.config_id <= GhostDef.GhostDefine.GhostID.End then
+            --     scripts.Bag.SaveAndLog(change_log, ItemDef.ChangeReason.ImageUpStar, 0, req.msg.config_id)
             elseif ItemDefine.AweItem.start <= req.msg.config_id
                 and req.msg.config_id <= ItemDefine.AweItem.End then
                 -- 镇山之宝升星
@@ -2237,14 +2237,14 @@ function User.PBClientItemUpStarReqCmd(req)
         local change_roles = {}
         change_roles[req.msg.config_id] = "UpStar"
         scripts.Role.SaveAndLog(change_roles)
-    elseif GhostDef.GhostDefine.GhostID.Start <= req.msg.config_id
-        and req.msg.config_id <= GhostDef.GhostDefine.GhostID.End then
-        local change_ghosts = {
-            ghost = {},
-            image = {},
-        }
-        change_ghosts.image[req.msg.config_id] = "UpStar"
-        scripts.Ghost.SaveAndLog(change_ghosts)
+    -- elseif GhostDef.GhostDefine.GhostID.Start <= req.msg.config_id
+    --     and req.msg.config_id <= GhostDef.GhostDefine.GhostID.End then
+    --     local change_ghosts = {
+    --         ghost = {},
+    --         image = {},
+    --     }
+    --     change_ghosts.image[req.msg.config_id] = "UpStar"
+    --     scripts.Ghost.SaveAndLog(change_ghosts)
     else
         -- 图鉴信息变更
         local change_image_ids = {}
@@ -2925,6 +2925,7 @@ function User.PBRandomCompositeReqCmd(req)
         error = "",
         uid = context.uid,
         gift_id = req.msg.gift_id or 0,
+        add_items = {},
     }
     local composite_cfg = GameCfg.RandomComposite[req.msg.composite_id]
     if not composite_cfg
@@ -3041,6 +3042,17 @@ function User.PBRandomCompositeReqCmd(req)
         change_roles[req.msg.roleid] = "AddRole"
     end
 
+    if table.size(stack_items) > 0 then
+        for item_id, item_data in pairs(stack_items) do
+            table.insert(rsp_msg.add_items, item_data)
+        end
+    end
+    if table.size(unstack_items) > 0 then
+        for _, item_data in pairs(unstack_items) do
+            table.insert(rsp_msg.add_items, item_data)
+        end
+    end
+
     -- 执行完成回复
     context.S2C(context.net_id, CmdCode.PBRandomCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
 
@@ -3105,10 +3117,10 @@ function User.PBInlayTabooWordReqCmd(req)
             rsp_msg.code, bag_change_log = scripts.Role.InlayTabooWord(req.msg.roleid, req.msg.tabooword_id,
                 req.msg.inlay_type, req.msg.uniqid)
             change_roles[req.msg.roleid] = "InlayTabooWord"
-        elseif req.msg.ghost_uniqid and req.msg.ghost_uniqid > 0 then
-            rsp_msg.code, bag_change_log, change_ghost_config_id = scripts.Ghost.InlayTabooWord(req.msg.ghost_uniqid,
-            req.msg.tabooword_id, req.msg.inlay_type, req.msg.uniqid)
-            change_ghosts[req.msg.ghost_uniqid] = "InlayTabooWord"
+        -- elseif req.msg.ghost_uniqid and req.msg.ghost_uniqid > 0 then
+        --     rsp_msg.code, bag_change_log, change_ghost_config_id = scripts.Ghost.InlayTabooWord(req.msg.ghost_uniqid,
+        --     req.msg.tabooword_id, req.msg.inlay_type, req.msg.uniqid)
+        --     change_ghosts[req.msg.ghost_uniqid] = "InlayTabooWord"
         else
             rsp_msg.code, bag_change_log = scripts.Bag.InlayTabooWord(req.msg.tabooword_id, req.msg.inlay_type,
                 req.msg.uniqid)
@@ -3142,17 +3154,17 @@ function User.PBInlayTabooWordReqCmd(req)
     -- scripts.Bag.SaveAndLog(save_bags, bag_change_log)
     if table.size(change_roles) > 0 then
         scripts.Bag.SaveAndLog(bag_change_log, ItemDef.ChangeReason.InlayItem, req.msg.roleid)
-    elseif table.size(change_ghosts) > 0 and change_ghost_config_id then
-        scripts.Bag.SaveAndLog(bag_change_log, ItemDef.ChangeReason.InlayItem, 0, change_ghost_config_id,
-            req.msg.ghost_uniqid)
+    -- elseif table.size(change_ghosts) > 0 and change_ghost_config_id then
+    --     scripts.Bag.SaveAndLog(bag_change_log, ItemDef.ChangeReason.InlayItem, 0, change_ghost_config_id,
+    --         req.msg.ghost_uniqid)
     else
         scripts.Bag.SaveAndLog(bag_change_log, ItemDef.ChangeReason.InlayItem)
     end
 
     if table.size(change_roles) > 0 then
         scripts.Role.SaveAndLog(change_roles)
-    elseif table.size(change_ghosts) > 0 then
-        scripts.Ghost.SaveAndLog(change_ghosts)
+    -- elseif table.size(change_ghosts) > 0 then
+    --     scripts.Ghost.SaveAndLog(change_ghosts)
     end
 
     -- 触发镶嵌讳字次数
@@ -3440,6 +3452,23 @@ function User.OpenGift(item_cfg, msg_data, bag_change_log, add_roles)
         err_code = ErrorCode.ConfigError
         return err_code
     end
+    local item_data_list = {}
+    if table.size(stack_items) > 0 then
+        for item_id, item_data in pairs(stack_items) do
+            table.insert(item_data_list, item_data)
+        end
+    end
+    if table.size(unstack_items) > 0 then
+        for _, item_data in pairs(unstack_items) do
+            table.insert(item_data_list, item_data)
+        end
+    end
+    local coin_data_list = {}
+    if table.size(deal_coins) > 0 then
+        for coin_id, coin_data in pairs(deal_coins) do
+            table.insert(coin_data_list, coin_data)
+        end
+    end
     
     -- 添加道具
     if table.size(stack_items) + table.size(unstack_items) > 0 then
@@ -3462,7 +3491,7 @@ function User.OpenGift(item_cfg, msg_data, bag_change_log, add_roles)
         end
     end
 
-    return err_code
+    return err_code, item_data_list, coin_data_list
 end
 
 function User.OpenUniqueGift(item_cfg, msg_data, bag_change_log)
@@ -3673,6 +3702,8 @@ function User.PBUseItemReqCmd(req)
     local add_roles = {}
     local update_user_attr = {}
     local use_item_role_id = 0 -- 精力丹实际回复的角色(成功rsp回显)
+    local gift_add_items = {}
+    local gift_add_coins = {}
     local item_cfg = GameCfg.Item[req.msg.use_item_id]
     if item_cfg and item_cfg.use_type then
         if item_cfg.use_type == 1
@@ -3692,7 +3723,7 @@ function User.PBUseItemReqCmd(req)
             or item_cfg.use_type == 5
             or item_cfg.use_type == 6 then
             -- 使用礼包
-            local err_code = User.OpenGift(item_cfg, req.msg, bag_change_log, add_roles)
+            local err_code, item_data_list, coin_data_list = User.OpenGift(item_cfg, req.msg, bag_change_log, add_roles)
             if err_code ~= ErrorCode.None then
                 return context.S2C(context.net_id, CmdCode.PBUseItemRspCmd, {
                     code = err_code,
@@ -3701,6 +3732,16 @@ function User.PBUseItemReqCmd(req)
                     use_item_id = req.msg.use_item_id,
                     use_item_cnt = req.msg.use_item_cnt,
                 }, req.msg_context.stub_id)
+            end
+            if item_data_list and table.size(item_data_list) > 0 then
+                for _, item_data in pairs(item_data_list) do
+                    table.insert(gift_add_items, item_data)
+                end
+            end
+            if coin_data_list and table.size(coin_data_list) > 0 then
+                for _, coin_data in pairs(coin_data_list) do
+                    table.insert(gift_add_coins, coin_data)
+                end
             end
         elseif item_cfg.use_type == 7 then
             -- 使用账户功能buff卡
@@ -3807,6 +3848,8 @@ function User.PBUseItemReqCmd(req)
         use_item_id = req.msg.use_item_id,
         use_item_cnt = req.msg.use_item_cnt,
         role_id = use_item_role_id,
+        gift_add_items = gift_add_items,
+        gift_add_coins = gift_add_coins,
     }, req.msg_context.stub_id)
 end
 
