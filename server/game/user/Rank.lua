@@ -379,11 +379,14 @@ end
 --- 鬼王竞速榜入口(Room.GameSettle 鬼王章节分支调用)
 --- 口径: 地狱难度(5,含)及以上+带词条通关, 周榜+总榜各取最好一次(merge=max)
 --- 鬼王ID来自 DS 结算 ghost_king_kills(map: 鬼王id->击杀次数, 方案C), 同局击杀多只鬼王时每只各上各榜
---- 词条难度分 = Σ AllTag[tag].tagscore(词条品质分1~7, maxtag=5封顶35分)
---- 排序口径: 难度分降序 → 用时升序, 编码为单值:
----   value = 难度分 × 1e7 + (1e7 - 用时秒)   (难度分1~35, 用时<1e7秒, int64安全)
----   value 完全相等(=难度分和用时都相同, 秒级)即并列
+--- 词条难度分 = Σ AllTag[tag].tagscore(单词条0~8分, 多数为0; maxtag=5封顶→当前满配40)
+--- 排序口径: 难度降序 → 难度分降序 → 用时升序, 编码为单值:
+---   value = 难度 × 1e9 + 难度分 × 1e6 + (1e6 - 用时秒)
+---   (难度分上限999; 用时须<1e6秒≈11.6天, 超出则时间项为负, 段内单调仍成立但编码脏, 上线前留意DS回传口径;
+---    时间项≤1e6恰为1个难度分单位, 难度分差≥1的两名玩家不会倒挂)
+---   value 完全相等(=难度/难度分/用时都相同, 秒级)即并列
 --- difficulty: 实际难度(≥5, 难度6+自动支持), 缺省5; ed.df 记录真实难度供客户端展示
+--- 客户端展示: 优先用 ed.df/ed.ts/ed.ct 字段, 或按上式反解
 function Rank.OnGhostKingSettle(chapter_id, clear_time, ghost_king_kills, mode_tags, difficulty)
     if not clear_time or clear_time <= 0 then
         return
@@ -404,8 +407,8 @@ function Rank.OnGhostKingSettle(chapter_id, clear_time, ghost_king_kills, mode_t
         end
     end
 
-    local value = tag_score * 10000000 + (10000000 - clear_time)
-    local df = difficulty or 5 -- 实际难度(≥5), 记入ed供客户端区分难度5/6+的通关
+    local df = difficulty or 5 -- 实际难度(≥5), 参与排序+记入ed供客户端区分难度5/6+的通关
+    local value = df * 1000000000 + tag_score * 1000000 + (1000000 - clear_time)
     for ghost_id, _kill_cnt in pairs(ghost_king_kills) do
         -- 次数不影响竞速口径(只比最快通关), 每只鬼王独立成榜
         local ed = {

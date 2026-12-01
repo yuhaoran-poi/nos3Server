@@ -61,6 +61,11 @@ function AntiqueShowcase.Start(isnew)
         return false
     end
 
+    -- Start阶段(全部模块Init已完成, 背包必已加载): 执行越界古董退包(调小格数遗留), 有变更则落库
+    if AntiqueShowcase.RefreshBoxNumFromConfig(showcases, true) then
+        AntiqueShowcase.SaveShowcasesNow()
+    end
+
     if isnew then
         AntiqueShowcase.SaveShowcasesNow()
     end
@@ -81,7 +86,98 @@ function AntiqueShowcase.LoadShowcases()
     if db_err then
         context.db_init_failed = db_err -- 查询失败: 置登录失败标记, User.Load 检查点中止登录
     end
+    if showcaseInfos then
+        -- 登录(Init阶段, 背包可能未加载)只对齐box_num不退包; 越界古董退包在Start阶段执行(那时背包必已加载)
+        if AntiqueShowcase.RefreshBoxNumFromConfig(showcaseInfos, false) then
+            Database.saveuserantiqueshowcase(context.addr_db_user, context.uid, showcaseInfos)
+        end
+    end
     return showcaseInfos
+end
+
+-- 展柜格数与配置表对齐: 玩家数据里的box_num只在建号初始化时写入一次, 后续以配置表为准
+-- (上架越界校验走配置表num, 客户端格位数依据同步数据里的box_num, 两者需一致)
+-- 覆盖: 当前激活柜(antique_showcase_list) + 全部预设页(antique_preset_list[].showcase_data, 每页独立一份柜数据)
+-- 调小时: 越界格(idx>新num)的古董自动退回背包(走AntiqueShow=43记账); 退包失败(背包满等)则保留原格,
+--         下次对齐重试, 玩家也可用一键卸载自救(单格下架会被越界校验拒绝)
+-- 退包时机注意: 允许退包的调用点必须在背包加载之后(模块Init顺序无保证, 登录Init阶段只对齐不退包,
+--              Start阶段/操作同步路径才退包), 否则AddItems失败仅是推迟、无数据风险
+-- @param allow_retreat boolean 是否执行越界退包(登录Init阶段传false)
+-- @return boolean 有无变更
+function AntiqueShowcase.RefreshBoxNumFromConfig(showcases, allow_retreat)
+    allow_retreat = (allow_retreat ~= false)
+    showcases = showcases or scripts.UserModel.GetAntiqueShowcase()
+    if not showcases then
+        return false
+    end
+    local cfgs = GameCfg.AntiqueSlot
+    if not cfgs then
+        return false
+    end
+    local changed = false
+
+    -- 越界格(idx>新num)古董退包: 退一件清一格, 失败保留待重试
+    local function retreat_overflow(showcase_list)
+        if not allow_retreat or not showcase_list then
+            return
+        end
+        for showcase_id, showcase in pairs(showcase_list) do
+            local cfg = cfgs[showcase_id]
+            local list = showcase and showcase.antique_show_list
+            if cfg and list then
+                for idx, antique_data in pairs(list) do
+                    if idx > cfg.num and antique_data and antique_data.common_info then
+                        local bag_change_log = {}
+                        local takeoff_items = { [antique_data.common_info.uniqid] = antique_data }
+                        local err_code = scripts.Bag.AddItems(BagDef.BagType.Cangku, {}, takeoff_items, bag_change_log)
+                        if err_code == ErrorCode.None then
+                            list[idx] = nil
+                            changed = true
+                            scripts.Bag.SaveAndLog(bag_change_log, ItemDef.ChangeReason.AntiqueShow)
+                            moon.info(string.format(
+                                "[AntiqueShowcase] retreat overflow antique on shrink: uid=%d cabinet=%d idx=%d item=%d uniqid=%d",
+                                context.uid, showcase_id, idx,
+                                antique_data.common_info.config_id or 0, antique_data.common_info.uniqid or 0))
+                        else
+                            -- 退包失败(背包满等): 保留原格, 留待下次对齐重试
+                            moon.error(string.format(
+                                "[AntiqueShowcase] retreat overflow antique failed: uid=%d cabinet=%d idx=%d err=%d (保留, 下次重试)",
+                                context.uid, showcase_id, idx, err_code))
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    local function align_list(showcase_list)
+        if not showcase_list then
+            return
+        end
+        for showcase_id, showcase in pairs(showcase_list) do
+            local cfg = cfgs[showcase_id]
+            if cfg and showcase.box_num ~= cfg.num then
+                -- 先退越界古董再缩格数(退包失败时格子里仍有数据, box_num照样对齐; 残留格下次对齐重试)
+                retreat_overflow({ [showcase_id] = showcase })
+                showcase.box_num = cfg.num
+                changed = true
+            end
+        end
+    end
+    align_list(showcases.antique_showcase_list)
+    if showcases.antique_preset_list then
+        for _idx, preset in pairs(showcases.antique_preset_list) do
+            align_list(preset and preset.showcase_data)
+        end
+    end
+    -- 兜底: 清理box_num未变但仍有越界残留的格子(如上次退包失败遗留)
+    retreat_overflow(showcases.antique_showcase_list)
+    if showcases.antique_preset_list then
+        for _idx, preset in pairs(showcases.antique_preset_list) do
+            retreat_overflow(preset and preset.showcase_data)
+        end
+    end
+    return changed
 end
 
 -- 同步完整展示柜数据（含预设列表）给客户端并保存
@@ -90,6 +186,9 @@ function AntiqueShowcase.SyncAllToClient()
     if not showcases then
         return false
     end
+
+    -- 同步前对齐box_num(配置表热更后无需重登, 下一次同步即生效)
+    AntiqueShowcase.RefreshBoxNumFromConfig(showcases)
 
     local update_msg = {
         antique_showcase_data = showcases,
