@@ -17,6 +17,7 @@ local context = ...
 local scripts = context.scripts
 local AbilityTagIdMin = 1000000
 local data_version = 2
+local NoCheckCoinId = 40
 
 -- local ItemType = {
 --     ALL = 1,
@@ -3036,7 +3037,7 @@ function Bag.DealCoins(coins, change_log, need_check_max)
             coinsdata.coins[coinid].coin_id = coinid
         end
 
-        if need_check_max then
+        if need_check_max and coinid ~= NoCheckCoinId then
             if coinsdata.coins[coinid].coin_count + coin.coin_count > coin_cfg.max_num then
                 return ErrorCode.CoinMaxNumOverflow
             end
