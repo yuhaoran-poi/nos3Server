@@ -5,7 +5,7 @@
 return {
 [1] = { id=1,quality=1,num=10 },
 [2] = { id=2,quality=2,num=6 },
-[3] = { id=3,quality=3,num=4 },
-[4] = { id=4,quality=4,num=3 },
-[5] = { id=5,quality=5,num=1 }
+[3] = { id=3,quality=3,num=6 },
+[4] = { id=4,quality=4,num=4 },
+[5] = { id=5,quality=5,num=3 }
 }
