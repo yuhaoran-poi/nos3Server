@@ -79,6 +79,7 @@ local ItemDef = {
         ChosenChestOpen = 60,       --天选宝箱开箱(扣令/发物件)
         ChosenChestBuyTicket = 61,  --天选宝箱购买令(灵石兑换)
         ChosenChestGift = 62,       --天选宝箱免费领取令
+        HeavenlyRewardCoinClaim = 64,  --天赏币(HeavenlyRewardCoin)累充一键领取
     },
     TabooWordInlay = {
         RoleType = 1000,

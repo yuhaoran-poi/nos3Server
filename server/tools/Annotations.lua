@@ -585,6 +585,11 @@
 ---@field public uniq_item_lock table<integer, integer>
 
 
+---@class PBHeavenlyRewardCoinClaimLog
+---@field public ts integer @领取时间戳
+---@field public coins integer @领取币数
+
+
 ---@class PBBillData
 ---@field public day_bill_amount integer
 ---@field public week_bill_amount integer
@@ -593,6 +598,39 @@
 ---@field public total_bill_amount integer
 ---@field public update_ts integer
 ---@field public on_order_id integer
+---@field public heavenly_reward_coin_claimed integer @天赏币累计已领数量
+---@field public heavenly_reward_coin_logs PBHeavenlyRewardCoinClaimLog[] @天赏币最近领取记录(最多3条)
+
+
+---@class PBHeavenlyRewardCoinInfoReqCmd
+---@field public uid integer @操作玩家(仅日志排查用, 服务端以会话uid为准)
+
+
+---@class PBHeavenlyRewardCoinInfoRspCmd
+---@field public code integer @服务器验证返回,0成功,其他失败
+---@field public error string
+---@field public uid integer @玩家ID(服务端填充, 日志排查用)
+---@field public total_bill_amount integer @累计充值(分, ÷100=元, 直接展示不折算不封顶)
+---@field public heavenly_reward_coin_claimed integer @累计已领币数
+---@field public can_claim integer @可领币数(⌊累计充值分÷10000⌋−已领, 欠币时为0)
+---@field public progress integer @当前段进度(分, 0~9999, ÷100=元即 X/100)
+---@field public logs PBHeavenlyRewardCoinClaimLog[] @最近领取记录
+
+
+---@class PBHeavenlyRewardCoinClaimReqCmd
+---@field public uid integer @操作玩家(仅日志排查用, 服务端以会话uid为准)
+
+
+---@class PBHeavenlyRewardCoinClaimRspCmd
+---@field public code integer @服务器验证返回,0成功,其他失败
+---@field public error string
+---@field public uid integer @玩家ID(服务端填充, 日志排查用)
+---@field public claim_coins integer @本次领取币数
+---@field public can_claim integer @领后可领(应=0)
+---@field public heavenly_reward_coin_claimed integer @累计已领
+---@field public total_bill_amount integer @累计充值(分)
+---@field public progress integer @当前段进度(分)
+---@field public logs PBHeavenlyRewardCoinClaimLog[] @最近领取记录
 
 
 ---@class PBGetBillsReqCmd
@@ -3000,6 +3038,8 @@
 ---@field public uid integer @玩家ID
 ---@field public rank_type integer @排行榜类型
 ---@field public rank_id integer @排行榜ID（流动榜需要）
+---@field public start_rank integer @起始名次(含,1-based); 须与end_rank成对传且start<=end才生效
+---@field public end_rank integer @结束名次(含); 缺省/只带一个/区间倒置 → 一律默认前100名(带uid时被查询者不在段内补一条)
 
 
 ---@class PBRankGetInfoRspCmd

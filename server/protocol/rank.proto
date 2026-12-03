@@ -77,6 +77,8 @@ message PBRankGetInfoReqCmd {
     int64 uid = 1;             // 玩家ID
     int32 rank_type = 2;        // 排行榜类型
     int32 rank_id = 3;          // 排行榜ID（流动榜需要）
+    int32 start_rank = 4;       // 起始名次(含,1-based); 须与end_rank成对传且start<=end才生效
+    int32 end_rank = 5;         // 结束名次(含); 缺省/只带一个/区间倒置 → 一律默认前100名(带uid时被查询者不在段内补一条)
 }
 
 // 获取排行榜响应

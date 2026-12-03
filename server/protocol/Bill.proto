@@ -1,5 +1,12 @@
 syntax = "proto3";
 
+// 天赏币领取记录(须定义在被嵌套引用的消息之前, UE C++ 生成器按文件顺序平铺)
+message PBHeavenlyRewardCoinClaimLog
+{
+    int64 ts    = 1;    // 领取时间戳
+    int32 coins = 2;    // 领取币数
+}
+
 message PBBillData
 {
     int32 day_bill_amount   = 1;
@@ -9,6 +16,45 @@ message PBBillData
     int32 total_bill_amount = 5;
     int64 update_ts         = 6;
     int64 on_order_id       = 7;
+    int64 heavenly_reward_coin_claimed = 8;                                // 天赏币累计已领数量
+    repeated PBHeavenlyRewardCoinClaimLog heavenly_reward_coin_logs = 9;  // 天赏币最近领取记录(最多3条)
+}
+
+// 查询天赏币累充进度(进页面/充值返回/断线重连时拉取)
+message PBHeavenlyRewardCoinInfoReqCmd
+{
+    int64 uid    = 1;    // 操作玩家(仅日志排查用, 服务端以会话uid为准)
+}
+
+message PBHeavenlyRewardCoinInfoRspCmd
+{
+    int32 code                          = 1;    // 服务器验证返回,0成功,其他失败
+    string error                        = 2;
+    int64 uid                           = 3;    // 玩家ID(服务端填充, 日志排查用)
+    int64 total_bill_amount             = 4;    // 累计充值(分, ÷100=元, 直接展示不折算不封顶)
+    int64 heavenly_reward_coin_claimed  = 5;    // 累计已领币数
+    int64 can_claim                     = 6;    // 可领币数(⌊累计充值分÷10000⌋−已领, 欠币时为0)
+    int32 progress                      = 7;    // 当前段进度(分, 0~9999, ÷100=元即 X/100)
+    repeated PBHeavenlyRewardCoinClaimLog logs = 8; // 最近领取记录
+}
+
+// 一键领取天赏币(可领>0时点击, 一次领完, 重复请求天然幂等)
+message PBHeavenlyRewardCoinClaimReqCmd
+{
+    int64 uid    = 1;    // 操作玩家(仅日志排查用, 服务端以会话uid为准)
+}
+
+message PBHeavenlyRewardCoinClaimRspCmd
+{
+    int32 code                          = 1;    // 服务器验证返回,0成功,其他失败
+    string error                        = 2;
+    int64 uid                           = 3;    // 玩家ID(服务端填充, 日志排查用)
+    int64 claim_coins                   = 4;    // 本次领取币数
+    int64 can_claim                     = 5;    // 领后可领(应=0)
+    int64 heavenly_reward_coin_claimed  = 6;    // 累计已领
+    int64 total_bill_amount             = 7;    // 累计充值(分)
+    int32 progress                      = 8;    // 当前段进度(分)
+    repeated PBHeavenlyRewardCoinClaimLog logs = 9; // 最近领取记录
 }
 
 message PBGetBillsReqCmd

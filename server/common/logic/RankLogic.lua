@@ -331,8 +331,28 @@ function RankLogic.GetBoardRewardIdByRank(player_rank)
     return nil
 end
 
-local function convertPlayersToArray(rank, rank_type)
-    moon.info(string.format("[RankLogic] convertPlayersToArray: rank=%s, rank.ps=%s, rank.rid=%s", 
+-- 榜玩家条目构建(原始player_data→协议结构), convertPlayersToArray与"补自己条目"共用
+local function build_player_item(player_data, fallback_id)
+    return {
+        id = player_data.id or player_data.uid or fallback_id or 0,
+        name = player_data.name or "",
+        avatar = player_data.avatar or 0,
+        avatar_frame = player_data.af or 0,
+        guild_name = player_data.gn or "",
+        guild_id = player_data.gid or 0,
+        value = player_data.value or 0,
+        extra_data = {},
+        rank = player_data.rank or 0,
+        update_time = player_data.ut or 0,
+        character_id = player_data.chr or 0,
+        character_skins = type(player_data.chs) == "table" and player_data.chs or (player_data.chs and {player_data.chs} or {}),
+        ghost_id = player_data.gho or 0,
+        ghost_skin = player_data.ghs or 0,
+    }
+end
+
+local function convertPlayersToArray(rank, rank_type, rank_start, rank_end)
+    moon.info(string.format("[RankLogic] convertPlayersToArray: rank=%s, rank.ps=%s, rank.rid=%s",
         tostring(rank), tostring(rank and rank.ps), tostring(rank and rank.rid)))
     if not rank or not rank.ps then
         return rank
@@ -348,23 +368,7 @@ local function convertPlayersToArray(rank, rank_type)
     }
 
     for id, player_data in pairs(rank.ps) do
-        local new_player_data = {
-            id = player_data.id or player_data.uid or id or 0,
-            name = player_data.name or "",
-            avatar = player_data.avatar or 0,
-            avatar_frame = player_data.af or 0,
-            guild_name = player_data.gn or "",
-            guild_id = player_data.gid or 0,
-            value = player_data.value or 0,
-            extra_data = {},
-            rank = player_data.rank or 0,
-            update_time = player_data.ut or 0,
-            character_id = player_data.chr or 0,
-            character_skins = type(player_data.chs) == "table" and player_data.chs or (player_data.chs and {player_data.chs} or {}),
-            ghost_id = player_data.gho or 0,
-            ghost_skin = player_data.ghs or 0,
-        }
-
+        local new_player_data = build_player_item(player_data, id)
         if player_data.ed then
             for k, v in pairs(player_data.ed) do
                 new_player_data.extra_data[k] = type(v) == "table" and v or tostring(v)
@@ -380,6 +384,19 @@ local function convertPlayersToArray(rank, rank_type)
         end
         return false
     end)
+
+    -- 名次范围过滤(start_rank>0时生效): 只保留rank值落在[start, end]的条目, 控制响应体积
+    -- end_rank=0表示不设上限([start, +∞)); 客户端翻页按名次段拉取(如1-50/51-100)
+    if rank_start and rank_start > 0 then
+        local keep = {}
+        for _, item in ipairs(new_rank.rank_items) do
+            local r = item.rank or 0
+            if r >= rank_start and (rank_end == nil or rank_end <= 0 or r <= rank_end) then
+                table.insert(keep, item)
+            end
+        end
+        new_rank.rank_items = keep
+    end
 
     return new_rank
 end
@@ -421,9 +438,16 @@ function RankLogic.GetAllRankTypes()
 end
 
 -- 获取玩家/宗门在排行榜中的信息或整个排行榜数据
-function RankLogic.GetRankInfo(rank_type, rank_id, query_id)
-    moon.info(string.format("[RankLogic] GetRankInfo called: rank_type=%d, rank_id=%s, query_id=%s", 
-        rank_type, tostring(rank_id), tostring(query_id)))
+function RankLogic.GetRankInfo(rank_type, rank_id, query_id, rank_start, rank_end)
+    -- 名次段参数归一化: 仅当 start>=1 且 end>=start(两者都带且区间合法)才按[start,end]过滤;
+    -- 其余一切情况(缺省/只带一个/end<start区间倒置)一律默认[1,100], 带uid时被查询者不在段内补一条
+    -- (全量调试: start=1, end=999999)
+    if (not rank_start) or rank_start < 1 or (not rank_end) or rank_end < rank_start then
+        rank_start = 1
+        rank_end = 100
+    end
+    moon.info(string.format("[RankLogic] GetRankInfo called: rank_type=%d, rank_id=%s, query_id=%s, rank=[%s,%s]",
+        rank_type, tostring(rank_id), tostring(query_id), tostring(rank_start), tostring(rank_end)))
 
     if not rank_type or not rank_data[rank_type] then
         moon.info(string.format("[RankLogic] GetRankInfo: no rank data for type %d", rank_type))
@@ -432,73 +456,56 @@ function RankLogic.GetRankInfo(rank_type, rank_id, query_id)
 
     moon.info(string.format("[RankLogic] GetRankInfo: rank_data[%d] has %d sub ranks", rank_type, #rank_data[rank_type]))
     if rank_data[rank_type][1] then
-        moon.info(string.format("[RankLogic] GetRankInfo: first rank - rid=%s, rt=%s, ps_count=%d", 
-            tostring(rank_data[rank_type][1].rid), tostring(rank_data[rank_type][1].rt), 
+        moon.info(string.format("[RankLogic] GetRankInfo: first rank - rid=%s, rt=%s, ps_count=%d",
+            tostring(rank_data[rank_type][1].rid), tostring(rank_data[rank_type][1].rt),
             table.size(rank_data[rank_type][1].ps or {})))
     end
 
     if query_id and query_id > 0 then
-        moon.info(string.format("[RankLogic] GetRankInfo: entering info branch for query_id=%d", query_id))
+        -- [2026-12]带uid语义: 返回"查询者所在子榜"的数据(而非全type所有子榜/而非仅自己一条)
+        --   rank_id=0(未指定子榜): 只返回玩家有成绩的子榜(打开自己所在页签, 响应最小)
+        --   rank_id>0(指定子榜): 返回该子榜(玩家切页看别人, 不论自己在不在榜)
+        --   rank_start>0: 子榜内按名次段[rank_start, rank_end]过滤(客户端翻页按需拉取)
+        --   带uid且自己名次不在返回范围内时, 在其子榜rank_items尾部补一条自己(客户端展示"我的名次")
         local results = {}
-
         for _, rank in ipairs(rank_data[rank_type]) do
-            moon.info(string.format("[RankLogic] GetRankInfo: checking rank.rid=%d, rank_id=%s, rank.ps[query_id]=%s", 
-                rank.rid or 0, tostring(rank_id), tostring(rank.ps[query_id])))
-
-            if not (rank_id and rank_id > 0 and rank.rid ~= rank_id) then
-                if rank.ps[query_id] then
-                    moon.info(string.format("[RankLogic] GetRankInfo: found entry %d in rank %d", query_id, rank.rid))
-                    local player_data = rank.ps[query_id]
-
-                    local extra_data = {}
-                    if player_data.ed then
-                        for k, v in pairs(player_data.ed) do
-                            extra_data[k] = type(v) == "table" and json.encode(v) or tostring(v)
+            local rid_match = not (rank_id and rank_id > 0 and rank.rid ~= rank_id)
+            local self_data = rank.ps and rank.ps[query_id]
+            if rid_match and ((rank_id and rank_id > 0) or self_data) then
+                local sub_result = convertPlayersToArray(rank, rank_type, rank_start, rank_end)
+                if self_data then
+                    local self_rank = self_data.rank or 0
+                    local in_range = (rank_start == nil or rank_start <= 0 or self_rank >= rank_start)
+                        and (rank_end == nil or rank_end <= 0 or self_rank <= rank_end)
+                    if not in_range then
+                        local self_item = build_player_item(self_data)
+                        if self_data.ed then
+                            for k, v in pairs(self_data.ed) do
+                                self_item.extra_data[k] = type(v) == "table" and v or tostring(v)
+                            end
                         end
+                        table.insert(sub_result.rank_items, self_item)
                     end
-
-                    local player_result = {
-                        rank_type = rank_type,
-                        sub_rank_id = rank.rid,
-                        is_flow = rank.flow or false,
-                        create_time = rank.ct or 0,
-                        last_refresh_time = rank.lrt or 0,
-                        id = player_data.id or player_data.uid or uid or 0,
-                        name = player_data.name or "",
-                        avatar = player_data.avatar or 0,
-                        avatar_frame = player_data.af or 0,
-                        guild_name = player_data.gn or "",
-                        guild_id = player_data.gid or 0,
-                        value = player_data.value or 0,
-                        extra_data = extra_data,
-                        rank = player_data.rank or 0,
-                        update_time = player_data.ut or 0,
-                        character_id = player_data.chr or 0,
-                        character_skins = type(player_data.chs) == "table" and player_data.chs or (player_data.chs and {player_data.chs} or {}),
-                        ghost_id = player_data.gho or 0,
-                        ghost_skin = player_data.ghs or 0,
-                    }
-
-                    table.insert(results, player_result)
                 end
-            else
-                moon.info(string.format("[RankLogic] GetRankInfo: rank.rid=%d doesn't match rank_id=%s", rank.rid or 0, tostring(rank_id)))
+                table.insert(results, sub_result)
             end
         end
 
         if #results > 0 then
-            return ErrorCode.None, #results == 1 and results[1] or results
+            -- 恒返回数组: pb的repeated字段对"单对象"encode为空(ipairs无数组键), 勿折叠成单对象
+            return ErrorCode.None, results
         end
 
-        moon.info(string.format("[RankLogic] GetRankInfo: entry %d not found in rank %d", query_id, rank_type))
+        -- 玩家不在该榜(未指定子榜时没有任何成绩 / 指定子榜无数据): 正常返回空
         return ErrorCode.None, nil
     end
 
-    -- 否则获取整个排行榜数据
+    -- 否则获取整个排行榜数据(uid=0: 只剩rank_id>0的指定子榜路径; user入口已禁用uid=0+rank_id=0,
+    -- 全子榜分支仅保留给内部调用, 协议层不可达)
     local result = {}
     for _, rank in ipairs(rank_data[rank_type]) do
         if not (rank_id and rank_id > 0 and rank.rid ~= rank_id) then
-            table.insert(result, convertPlayersToArray(rank, rank_type))
+            table.insert(result, convertPlayersToArray(rank, rank_type, rank_start, rank_end))
         end
     end
 

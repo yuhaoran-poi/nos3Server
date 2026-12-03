@@ -1045,9 +1045,12 @@ lockUniqId!
 UniqItemLockEntry
 key (Rkey
 value (Rvalue:8bproto3
-˙
+÷
 
-Bill.proto"ù
+Bill.proto"D
+PBHeavenlyRewardCoinClaimLog
+ts (Rts
+coins (Rcoins"∏
 
 PBBillData&
 day_bill_amount (RdayBillAmount(
@@ -1056,7 +1059,33 @@ PBBillData&
 year_bill_amount (RyearBillAmount*
 total_bill_amount (RtotalBillAmount
 	update_ts (RupdateTs
-on_order_id (R	onOrderId"$
+on_order_id (R	onOrderId?
+heavenly_reward_coin_claimed (RheavenlyRewardCoinClaimedX
+heavenly_reward_coin_logs	 (2.PBHeavenlyRewardCoinClaimLogRheavenlyRewardCoinLogs"2
+PBHeavenlyRewardCoinInfoReqCmd
+uid (Ruid"µ
+PBHeavenlyRewardCoinInfoRspCmd
+code (Rcode
+error (	Rerror
+uid (Ruid*
+total_bill_amount (RtotalBillAmount?
+heavenly_reward_coin_claimed (RheavenlyRewardCoinClaimed
+	can_claim (RcanClaim
+progress (Rprogress1
+logs (2.PBHeavenlyRewardCoinClaimLogRlogs"3
+PBHeavenlyRewardCoinClaimReqCmd
+uid (Ruid"◊
+PBHeavenlyRewardCoinClaimRspCmd
+code (Rcode
+error (	Rerror
+uid (Ruid
+claim_coins (R
+claimCoins
+	can_claim (RcanClaim?
+heavenly_reward_coin_claimed (RheavenlyRewardCoinClaimed*
+total_bill_amount (RtotalBillAmount
+progress (Rprogress1
+logs	 (2.PBHeavenlyRewardCoinClaimLogRlogs"$
 PBGetBillsReqCmd
 uid (Ruid"z
 PBGetBillsRspCmd
@@ -3650,7 +3679,7 @@ period_ids (R	periodIds%
 vitality_type (RvitalityType
 	award_ids (RawardIds%
 total_vitality (RtotalVitalitybproto3
-Ù
+Ø
 
 rank.proto"ú
 RankItemData
@@ -3710,11 +3739,14 @@ createTime*
 rank_items (2.RankItemDataR	rankItems
 create_time (R
 createTime*
-last_refresh_time (RlastRefreshTime"]
+last_refresh_time (RlastRefreshTime"ó
 PBRankGetInfoReqCmd
 uid (Ruid
 	rank_type (RrankType
-rank_id (RrankId"y
+rank_id (RrankId
+
+start_rank (R	startRank
+end_rank (RendRank"y
 PBRankGetInfoRspCmd
 code (Rcode
 error (	Rerror

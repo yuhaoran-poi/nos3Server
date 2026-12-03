@@ -518,6 +518,148 @@ function Bill.PBGetBillsReqCmd(req)
     return context.S2C(context.net_id, CmdCode.PBGetBillsRspCmd, rsp_msg, req.msg_context.stub_id)
 end
 
+--===========================================================================
+-- 天赏币(HeavenlyRewardCoin): 累充产出与一键领取(设计案2.x)
+-- 口径: 每100元(=10000分, price_record单位为分)返1币, 仅统计真实支付成功的订单
+--   (total_bill_amount只由订单回调AddBillAmount累加, 绑定灵石赠送等途径天然不计入)
+-- 可领 = ⌊累计充值分 ÷ 10000⌋ − 已领; 不足百元尾数不清零, 留作下一枚进度
+-- 纯计算模型: 不建待领池/不存物品实例/无服务器推送, 结算只发生在玩家点击时
+-- 幂等: 领取即claimed += n, 重复请求第二次可领=0; 多端并发同理(同一玩家数据单点)
+-- 欠币(本期不回退累充, 与现有退款"只置状态不追回"口径一致):
+--   若后续接入退款回退累充, 可领为负即欠币状态, 不扣已有余额, 后续充值先填坑
+--===========================================================================
+local HEAVENLY_REWARD_COIN_ID = 42   -- GameCfg.Coin 天赏币(勿超max_num, 超出部分DealCoins封顶丢弃)
+local HEAVENLY_REWARD_COIN_RATE = 10000  -- 分/币(=100元)
+local HEAVENLY_REWARD_COIN_LOG_KEEP = 3  -- 最近领取记录保留条数
+
+-- @return can_claim(欠币时为负, 由调用侧决定是否压0), progress(分0~9999), claimed, total(分)
+local function heavenly_reward_coin_calc(bills)
+    local total = bills.total_bill_amount or 0
+    local claimed = bills.heavenly_reward_coin_claimed or 0
+    local can = math.floor(total / HEAVENLY_REWARD_COIN_RATE) - claimed
+    local progress = total % HEAVENLY_REWARD_COIN_RATE
+    return can, progress, claimed, total
+end
+
+-- 复制领取记录(消费侧整体替换: 默认表heavenly_reward_coin_logs经table.copy浅拷贝共享引用, 勿直接insert)
+local function heavenly_reward_coin_logs_copy(bills)
+    local logs = {}
+    for _, log in ipairs(bills.heavenly_reward_coin_logs or {}) do
+        table.insert(logs, { ts = log.ts, coins = log.coins })
+    end
+    return logs
+end
+
+-- 查询天赏币累充进度(进页面/充值返回/断线重连时拉取, 红点以此数据绘制)
+function Bill.PBHeavenlyRewardCoinInfoReqCmd(req)
+    local bills = scripts.UserModel.GetBills()
+    if not bills then
+        return context.S2C(context.net_id, CmdCode.PBHeavenlyRewardCoinInfoRspCmd,
+            { code = ErrorCode.ServerInternalError, error = "数据加载出错", uid = context.uid }, req.msg_context.stub_id)
+    end
+
+    local can, progress, claimed, total = heavenly_reward_coin_calc(bills)
+    return context.S2C(context.net_id, CmdCode.PBHeavenlyRewardCoinInfoRspCmd, {
+        code = ErrorCode.None,
+        error = "",
+        total_bill_amount = total,
+        heavenly_reward_coin_claimed = claimed,
+        can_claim = can > 0 and can or 0,  -- 欠币状态对客户端显示0, 不暴露负数
+        progress = progress,
+        logs = heavenly_reward_coin_logs_copy(bills),
+        uid = context.uid,   -- DBUG协议日志按此定位归属玩家
+    }, req.msg_context.stub_id)
+end
+
+-- 一键领取: 可领>0时全额一次领完, 不设单次上限
+function Bill.PBHeavenlyRewardCoinClaimReqCmd(req)
+    local bills = scripts.UserModel.GetBills()
+    if not bills then
+        return context.S2C(context.net_id, CmdCode.PBHeavenlyRewardCoinClaimRspCmd,
+            { code = ErrorCode.ServerInternalError, error = "数据加载出错", uid = context.uid }, req.msg_context.stub_id)
+    end
+
+    local can, progress, claimed, total = heavenly_reward_coin_calc(bills)
+    if can <= 0 then
+        return context.S2C(context.net_id, CmdCode.PBHeavenlyRewardCoinClaimRspCmd, {
+            code = ErrorCode.None,
+            error = "暂无可领取的天赏币",
+            can_claim = 0,
+            heavenly_reward_coin_claimed = claimed,
+            total_bill_amount = total,
+            progress = progress,
+            logs = heavenly_reward_coin_logs_copy(bills),
+            uid = context.uid,
+        }, req.msg_context.stub_id)
+    end
+
+    -- 发币(走货币流水, 失败整体回滚不动claimed)
+    local bag_change_log = {}
+    local coins = {
+        [HEAVENLY_REWARD_COIN_ID] = {
+            coin_id = HEAVENLY_REWARD_COIN_ID,
+            coin_count = can,
+        },
+    }
+    local err_code = scripts.Bag.DealCoins(coins, bag_change_log)
+    if err_code ~= ErrorCode.None then
+        scripts.Bag.RollBackWithChange(bag_change_log)
+        return context.S2C(context.net_id, CmdCode.PBHeavenlyRewardCoinClaimRspCmd, {
+            code = err_code,
+            error = "天赏币发放失败",
+            can_claim = can > 0 and can or 0,
+            heavenly_reward_coin_claimed = claimed,
+            total_bill_amount = total,
+            progress = progress,
+            logs = heavenly_reward_coin_logs_copy(bills),
+            uid = context.uid,
+        }, req.msg_context.stub_id)
+    end
+
+    bills.heavenly_reward_coin_claimed = claimed + can
+
+    -- 记录最近N次领取(整体替换)
+    local logs = heavenly_reward_coin_logs_copy(bills)
+    table.insert(logs, { ts = moon.time(), coins = can })
+    while #logs > HEAVENLY_REWARD_COIN_LOG_KEEP do
+        table.remove(logs, 1)
+    end
+    bills.heavenly_reward_coin_logs = logs
+    bills.update_ts = moon.time()
+
+    scripts.Bag.SaveAndLog(bag_change_log, ItemDef.ChangeReason.HeavenlyRewardCoinClaim)
+    Bill.SaveBillsNow()
+
+    moon.info(string.format("HeavenlyRewardCoinClaim - uid=%d, total=%d分, claimed=%d, 本次领取=%d币, 进度=%d分",
+        context.uid, total, bills.heavenly_reward_coin_claimed, can, progress))
+
+    local new_can, new_progress = heavenly_reward_coin_calc(bills)
+    return context.S2C(context.net_id, CmdCode.PBHeavenlyRewardCoinClaimRspCmd, {
+        code = ErrorCode.None,
+        error = "",
+        claim_coins = can,
+        can_claim = new_can > 0 and new_can or 0,
+        heavenly_reward_coin_claimed = bills.heavenly_reward_coin_claimed,
+        total_bill_amount = total,
+        progress = new_progress,
+        logs = logs,
+        uid = context.uid,   -- DBUG协议日志按此定位归属玩家
+    }, req.msg_context.stub_id)
+end
+
+-- GM造累充数据(测试后门: 直接累加total_bill_amount, 不触发任务/同步, 上线前删除)
+function Bill.GMAddBillAmount(amount)
+    local bills = scripts.UserModel.GetBills()
+    if not bills or not amount or amount <= 0 then
+        return false
+    end
+    bills.total_bill_amount = (bills.total_bill_amount or 0) + amount
+    bills.update_ts = moon.time()
+    -- 异步落库(moon.send, 返回值非DB执行结果, 勿作成功判据); 查询/领取走内存同源数据
+    Bill.SaveBillsNow()
+    return true
+end
+
 function Bill.PBApplyBillOrderReqCmd(req)
     -- 暂时屏蔽充值请求
     -- return context.S2C(context.net_id, CmdCode.PBApplyBillOrderRspCmd, {

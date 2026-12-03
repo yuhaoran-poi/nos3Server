@@ -109,7 +109,9 @@ function RankMgr.GetRankInfo(msg)
     local rank_type = msg.rank_type
     local rank_id = msg.rank_id
     local uid = msg.uid
-    return RankLogic.GetRankInfo(rank_type, rank_id, uid)
+    local rank_start = msg.start_rank or 0
+    local rank_end = msg.end_rank or 0
+    return RankLogic.GetRankInfo(rank_type, rank_id, uid, rank_start, rank_end)
 end
 
 -- (旧单榜领奖与邮件转发 GetRankReward/ConfirmRankReward/CancelRankRewardClaim/

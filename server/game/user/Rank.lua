@@ -64,8 +64,21 @@ function Rank.PBRankGetInfoReqCmd(req)
         }, req.msg_context.stub_id)
     end
 
-    -- 调用排行榜服务获取数据
-    local err, rank_data = clusterd.call(3004, "rank", "RankMgr.GetRankInfo", {rank_type = rank_type, rank_id = rank_id, uid = query_uid})
+    -- 禁用 uid=0且rank_id=0(全子榜全量, 响应过大): uid与rank_id必须指定其一
+    -- (uid=0只能配rank_id>0查指定子榜; uid>0自动定位其所在子榜)
+    if (not query_uid or query_uid == 0) and (not rank_id or rank_id == 0) then
+        return context.S2C(context.net_id, CmdCode.PBRankGetInfoRspCmd, {
+            code = ErrorCode.ParamInvalid,
+            error = "无效的请求参数(需指定uid或rank_id)",
+            uid = query_uid,
+        }, req.msg_context.stub_id)
+    end
+
+    -- 调用排行榜服务获取数据(名次段: start/end成对且start<=end才生效, 其余默认前100名, 带uid被查询者不在段内补一条)
+    local err, rank_data = clusterd.call(3004, "rank", "RankMgr.GetRankInfo", {
+        rank_type = rank_type, rank_id = rank_id, uid = query_uid,
+        start_rank = req.msg.start_rank or 0, end_rank = req.msg.end_rank or 0,
+    })
     if err ~= ErrorCode.None then
         moon.info("Failed to get rank data: uid=%d type=%d err=%s nowtime:%d", query_uid, rank_type, err, moon.time())
         return context.S2C(context.net_id, CmdCode.PBRankGetInfoRspCmd, {
@@ -85,8 +98,9 @@ function Rank.PBRankGetInfoReqCmd(req)
         }, req.msg_context.stub_id)
     end
 
-    -- 检查是否是玩家数据（包含 sub_rank_id 字段）
-    -- GetRankInfo 返回：单个玩家对象 或 玩家对象数组 或 排行榜数据
+    -- 检查是否是旧版"单玩家对象"结构(含sub_rank_id字段)
+    -- [2026-12]rank侧带uid查询已改为返回"查询者所在子榜"的标准榜结构(rank_items含同榜玩家),
+    -- 该分支仅作旧结构防御保留; 正常新数据走else分支原样透传
     local is_player_data = false
     local player_info = nil
 
@@ -119,7 +133,11 @@ function Rank.PBRankGetInfoReqCmd(req)
             },
         }
     else
-        -- 完整的排行榜数据
+        -- 完整的排行榜数据; rank侧单子榜时可能返回"单个榜对象"而非数组
+        -- (pb repeated字段对单对象encode为空, 此处包装成数组)
+        if rank_data and rank_data.rank_id and not rank_data[1] then
+            rank_data = { rank_data }
+        end
         rsp_msg = {
             code = ErrorCode.None,
             error = "",
