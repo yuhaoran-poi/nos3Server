@@ -10,5 +10,6 @@ return {
 [3] = { id=3,type1=1,type2=1,start_time=1791820800,end_time=1799596800 },
 [4] = { id=4,type1=2,type2=1,start_time=0,end_time=0 },
 [5] = { id=5,type1=2,type2=1,start_time=0,end_time=0 },
-[6] = { id=6,type1=2,type2=1,start_time=0,end_time=0 }
+[6] = { id=6,type1=2,type2=1,start_time=0,end_time=0 },
+[7] = { id=7,type1=3,type2=1,start_time=0,end_time=0 }
 }
