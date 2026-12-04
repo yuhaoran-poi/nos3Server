@@ -69,7 +69,7 @@ function Trademgr.Init()
 
     -- GM回收补偿占位调用: (1, 2)为空时间窗口, 查不到任何回收记录, 不会打标记
     -- 事故补偿时改为真实成交时间区间(例: GmSetRecycleReturnFlag(1790000000, 1790100000))后重启mgr生效
-    Trademgr.GmSetRecycleReturnFlag(1796371860, 1796372220)
+    Trademgr.GmSetRecycleReturnFlag(1796337480, 1796378400)
 
     return true
 end
