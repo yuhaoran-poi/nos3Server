@@ -530,7 +530,7 @@ end
 --===========================================================================
 local HEAVENLY_REWARD_COIN_ID = 42   -- GameCfg.Coin 天赏币(勿超max_num, 超出部分DealCoins封顶丢弃)
 local HEAVENLY_REWARD_COIN_RATE = 10000  -- 分/币(=100元)
-local HEAVENLY_REWARD_COIN_LOG_KEEP = 3  -- 最近领取记录保留条数
+local HEAVENLY_REWARD_COIN_LOG_KEEP = 5  -- 最近领取记录保留条数
 
 -- @return can_claim(欠币时为负, 由调用侧决定是否压0), progress(分0~9999), claimed, total(分)
 local function heavenly_reward_coin_calc(bills)
