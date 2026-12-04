@@ -165,6 +165,10 @@ local ErrorCode = {
     RoomPlayerAccountExpError = 919,
     ---开始游戏被关闭
     RoomStartClose = 920,
+    ---游戏模式被禁用
+    GameModeBan = 921,
+    ---玩家已在其他游戏中
+    OtherRoomInGame = 922,
 
     ---公会相关错误码
     ---已在公会中

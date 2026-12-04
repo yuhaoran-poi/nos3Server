@@ -42,6 +42,7 @@ function Roommgr.Init()
     context.away_uids = {}      -- 暂离房间的uid列表
     context.roomid_addr_dsnode = {} -- 房间id对应的DS节点地址
     context.addr_db_server = moon.queryservice("db_server")
+    context.ban_game_modes = {} -- 禁止游戏模式列表
 
     -- 新增定时器轮询
     moon.async(function()
@@ -1226,6 +1227,16 @@ function Roommgr.InviteMember(req)
         return { code = ErrorCode.RoomMemberNotFound, error = "玩家已在房间内" }
     end
 
+    -- 查询被邀请玩家是否已在其他房间游戏中
+    local other_roomid = context.uid_roomid[req.invite_uid]
+    if other_roomid and other_roomid > 0 then
+        -- 检查其他房间是否正在游戏中
+        local other_room = context.rooms[other_roomid]
+        if other_room and other_room.room_data.state ~= 0 then
+            return { code = ErrorCode.OtherRoomInGame, error = "玩家已在其他游戏中" }
+        end
+    end
+
     -- 记录申请信息
     local had_invite = false
     for _, invite in pairs(room.invite_list) do
@@ -1560,6 +1571,20 @@ function Roommgr.GetMasterAndChapter(room_id)
 
     if Roommgr.start_is_close then
         return { code = ErrorCode.RoomStartClose, error = "开始游戏被关闭" }
+    end
+
+    local game_mode_cfgs = GameCfg.GameMode
+    if game_mode_cfgs and table.size(game_mode_cfgs) > 0 then
+        for _, game_mode_cfg in pairs(game_mode_cfgs) do
+            if game_mode_cfg.begin_id <= room.room_data.chapter
+                and room.room_data.chapter <= game_mode_cfg.end_id then
+                if context.ban_game_modes[game_mode_cfg.id] then
+                    return { code = ErrorCode.GameModeBan, error = "游戏模式被禁用" }
+                end
+
+                break
+            end
+        end
     end
 
     local mem_uids = {}
@@ -2345,6 +2370,14 @@ function Roommgr.ChangeNeedUseTags(req)
         error = "修改完成",
         use_tags = room.room_data.use_tags,
     }
+end
+
+function Roommgr.GMAddBanGameMode(game_mode_id)
+    context.ban_game_modes[game_mode_id] = true
+end
+
+function Roommgr.GMRemoveBanGameMode(game_mode_id)
+    context.ban_game_modes[game_mode_id] = nil
 end
 
 function Roommgr.Start()

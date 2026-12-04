@@ -761,10 +761,55 @@ end
 
 -- 触发一次结算队列消费(走完整 GameSettle 链路): test_settle <uid>
 function Console.test_settle(uid)
-	local _, err = context.call_user(uid, "User.NotifyGameSettle")
+    local _, err = context.call_user(uid, "User.NotifyGameSettle")
+    if err then
+        return Response(444, err, uid)
+    end
+    return Response(0, "OK")
+end
+
+function Console.add_game_mode_ban(game_mode_id)
+	local res, err = clusterd.call(3999, "roommgr", "Roommgr.GMAddBanGameMode", game_mode_id)
 	if err then
-		return Response(444, err, uid)
+		return Response(444, err, game_mode_id)
 	end
+
 	return Response(0, "OK")
 end
+
+function Console.remove_game_mode_ban(game_mode_id)
+	local res, err = clusterd.call(3999, "roommgr", "Roommgr.GMRemoveBanGameMode", game_mode_id)
+	if err then
+		return Response(444, err, game_mode_id)
+	end
+
+	return Response(0, "OK")
+end
+
+-- function Console.set_trade_ban(uid, is_ban)
+--     is_ban = math.tointeger(is_ban)
+-- 	if is_ban ~= 0 or is_ban ~= 1 then
+-- 		return Response(444, "Invalid is_ban", string.format("%d %s", uid, tostring(is_ban)))
+-- 	end
+-- 	local res, err = context.call_user(uid, "Trade.GMTradeSetBan", is_ban)
+-- 	if err then
+-- 		return Response(444, err, string.format("%d %d", uid, is_ban))
+-- 	end
+
+-- 	return Response(0, "OK")
+-- end
+
+-- function Console.set_auction_ban(uid, is_ban)
+-- 	is_ban = math.tointeger(is_ban)
+-- 	if is_ban ~= 0 or is_ban ~= 1 then
+-- 		return Response(444, "Invalid is_ban", string.format("%d %s", uid, tostring(is_ban)))
+-- 	end
+-- 	local res, err = context.call_user(uid, "Auction.GMAuctionSetBan", is_ban)
+-- 	if err then
+-- 		return Response(444, err, string.format("%d %d", uid, is_ban))
+-- 	end
+
+-- 	return Response(0, "OK")
+-- end
+
 return Console
