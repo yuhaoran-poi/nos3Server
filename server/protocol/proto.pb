@@ -1841,7 +1841,7 @@ unlock_idx (R	unlockIdx"
 error (	Rerror
 uid (Ruid(
 	god_block (2.PBGodBlockRgodBlockbproto3
-∏J
+“J
 
 user.protocommon.proto
 item.proto	bag.proto
@@ -2074,25 +2074,25 @@ inlay_type (R	inlayType
 code (Rcode
 error (	Rerror
 uid (Ruid
-	nick_name (	RnickName"ç
+	nick_name (	RnickName"ö
 PBUseItemReqCmd
 uid (Ruid
 use_item_id (R	useItemId 
 use_item_cnt (R
 useItemCntK
-choose_item_ids (2#.PBUseItemReqCmd.ChooseItemIdsEntryRchooseItemIds
-role_id (RroleId@
+choose_item_ids (2#.PBUseItemReqCmd.ChooseItemIdsEntryRchooseItemIds$
+role_config_id (RroleConfigId@
 ChooseItemIdsEntry
 key (Rkey
-value (Rvalue:8"ä
+value (Rvalue:8"ó
 PBUseItemRspCmd
 code (Rcode
 error (	Rerror
 uid (Ruid
 use_item_id (R	useItemId 
 use_item_cnt (R
-useItemCnt
-role_id (RroleId1
+useItemCnt$
+role_config_id (RroleConfigId1
 gift_add_items (2.PBItemDataRgiftAddItems-
 gift_add_coins (2.PBCoinRgiftAddCoins"
 PBUseUniqItemReqCmd

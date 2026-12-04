@@ -4761,7 +4761,7 @@
 ---@field public use_item_id integer
 ---@field public use_item_cnt integer
 ---@field public choose_item_ids table<integer, integer>
----@field public role_id integer @精力丹: 指定回复角色(角色config_id, 0=出战角色, 兼容旧版; 其他道具忽略)
+---@field public role_config_id integer @精力丹: 指定回复角色(角色config_id, 0=出战角色, 兼容旧版; 其他道具忽略)
 
 
 ---@class PBUseItemRspCmd
@@ -4770,7 +4770,7 @@
 ---@field public uid integer
 ---@field public use_item_id integer
 ---@field public use_item_cnt integer
----@field public role_id integer @精力丹: 实际回复的角色(成功时回显, 其他道具0)
+---@field public role_config_id integer @精力丹: 实际回复的角色(成功时回显, 其他道具0)
 ---@field public gift_add_items PBItemData[]
 ---@field public gift_add_coins PBCoin[]
 

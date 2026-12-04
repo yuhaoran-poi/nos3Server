@@ -9248,7 +9248,7 @@ unlock_idx (R	unlockIdx"
 u
 
 u"#bproto3
-��
+��
 
 user.protocommon.proto
 item.proto	bag.proto
@@ -9481,25 +9481,25 @@ inlay_type (R	inlayType
 code (Rcode
 error (	Rerror
 uid (Ruid
-	nick_name (	RnickName"�
+	nick_name (	RnickName"�
 PBUseItemReqCmd
 uid (Ruid
 use_item_id (R	useItemId 
 use_item_cnt (R
 useItemCntK
-choose_item_ids (2#.PBUseItemReqCmd.ChooseItemIdsEntryRchooseItemIds
-role_id (RroleId@
+choose_item_ids (2#.PBUseItemReqCmd.ChooseItemIdsEntryRchooseItemIds$
+role_config_id (RroleConfigId@
 ChooseItemIdsEntry
 key (Rkey
-value (Rvalue:8"�
+value (Rvalue:8"�
 PBUseItemRspCmd
 code (Rcode
 error (	Rerror
 uid (Ruid
 use_item_id (R	useItemId 
 use_item_cnt (R
-useItemCnt
-role_id (RroleId1
+useItemCnt$
+role_config_id (RroleConfigId1
 gift_add_items (2.PBItemDataRgiftAddItems-
 gift_add_coins (2.PBCoinRgiftAddCoins"
 PBUseUniqItemReqCmd
@@ -11420,14 +11420,14 @@ R
 
 "�23
 p
-"�"b 精力丹: 指定回复角色(角色config_id, 0=出战角色, 兼容旧版; 其他道具忽略)
+"�$"b 精力丹: 指定回复角色(角色config_id, 0=出战角色, 兼容旧版; 其他道具忽略)
 
 
 "�
 
-"�
+"�
 
-"�
+"�"#
 
 #� �
 
@@ -11476,14 +11476,14 @@ p
 
 #�"#
 P
-#�"B 精力丹: 实际回复的角色(成功时回显, 其他道具0)
+#�$"B 精力丹: 实际回复的角色(成功时回显, 其他道具0)
 
 
 #�
 
-#�
+#�
 
-#�
+#�"#
 
 #�4
 

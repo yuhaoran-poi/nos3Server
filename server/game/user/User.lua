@@ -3701,7 +3701,7 @@ function User.PBUseItemReqCmd(req)
     local bag_change_log = {}
     local add_roles = {}
     local update_user_attr = {}
-    local use_item_role_id = 0 -- 精力丹实际回复的角色(成功rsp回显)
+    local use_item_role_config_id = 0 -- 精力丹实际回复的角色(成功rsp回显)
     local gift_add_items = {}
     local gift_add_coins = {}
     local item_cfg = GameCfg.Item[req.msg.use_item_id]
@@ -3758,9 +3758,9 @@ function User.PBUseItemReqCmd(req)
             update_user_attr[ProtoEnum.UserAttrType.buff_datas] = buff_datas
         elseif item_cfg.use_type == 9 then
             -- [精力] 精力丹: 单颗回复量读 use_award 中 coin 41(出战精力)的配置值, 缺省用 RoleDef.EnergyDef.PillRecover
-            -- 2026-11改版: 支持指定角色回复(role_id=0或空=出战角色, 兼容旧版)
+            -- 2026-11改版: 支持指定角色回复(role_config_id=0或空=出战角色, 兼容旧版)
             local per_energy = (item_cfg.use_award and item_cfg.use_award[41]) or RoleDef.EnergyDef.PillRecover
-            local err_code, applied_role_id = scripts.Role.AddBattleRoleEnergy(per_energy * req.msg.use_item_cnt, req.msg.role_id or 0)
+            local err_code, applied_role_config_id = scripts.Role.AddBattleRoleEnergy(per_energy * req.msg.use_item_cnt, req.msg.role_config_id or 0)
             if err_code ~= ErrorCode.None then
                 return context.S2C(context.net_id, CmdCode.PBUseItemRspCmd, {
                     code = err_code,
@@ -3770,7 +3770,7 @@ function User.PBUseItemReqCmd(req)
                     use_item_cnt = req.msg.use_item_cnt,
                 }, req.msg_context.stub_id)
             end
-            use_item_role_id = applied_role_id or 0
+            use_item_role_config_id = applied_role_config_id or 0
         else
             return context.S2C(context.net_id, CmdCode.PBUseItemRspCmd, {
                 code = ErrorCode.ItemTypeMismatch,
@@ -3847,7 +3847,7 @@ function User.PBUseItemReqCmd(req)
         uid = context.uid,
         use_item_id = req.msg.use_item_id,
         use_item_cnt = req.msg.use_item_cnt,
-        role_id = use_item_role_id,
+        role_config_id = use_item_role_config_id,
         gift_add_items = gift_add_items,
         gift_add_coins = gift_add_coins,
     }, req.msg_context.stub_id)

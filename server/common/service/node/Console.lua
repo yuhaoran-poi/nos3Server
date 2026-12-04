@@ -707,6 +707,23 @@ function Console.cost_energy(uid, conf_idx)
 	return Response(0, "OK")
 end
 
+-- 天赏币测试: 造累充数据(分): add_bill_amount <uid> <amount>(如868000=8680元)
+function Console.add_bill_amount(uid, amount)
+	amount = math.tointeger(amount)
+	if not amount or amount <= 0 then
+		return Response(444, "Invalid amount", string.format("%d %s", uid, tostring(amount)))
+	end
+	local res, err = context.call_user(uid, "Bill.GMAddBillAmount", amount)
+	if err then
+		return Response(444, err, uid)
+	end
+	if res then
+		return Response(0, "OK")
+	else
+		return Response(444, "Failed", uid)
+	end
+end
+
 -- 往结算队列塞一条带宝箱的伪造结算: push_settle <uid> <box_config_id>
 function Console.push_settle(uid, box_config_id)
 	box_config_id = math.tointeger(box_config_id)

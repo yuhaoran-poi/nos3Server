@@ -1002,7 +1002,7 @@ function Role.RefundEnergyForGame(add_energy)
     Role.SyncBattleRoleEnergyAttr()
 end
 
--- 精力丹: 回复指定角色精力(2026-11改版: role_id=0或nil取出战角色, 兼容旧版),
+-- 精力丹: 回复指定角色精力(2026-11改版: pb字段role_config_id, 传参role_id=0或nil取出战角色, 兼容旧版),
 -- 超出上限封顶, 返回错误码 + 实际回复的角色config_id(供协议回显)
 function Role.AddBattleRoleEnergy(add_energy, role_id)
     if not add_energy or add_energy <= 0 then
