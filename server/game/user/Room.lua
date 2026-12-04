@@ -1591,7 +1591,8 @@ function Room.GameSettle(settle_info)
 
         -- 检查是否为主线章节
         local now_time = moon.time()
-        local clear_time = now_time - settle_info.start_game_ts
+        -- 用时口径: DS回传的结算时刻(局内精确用时, 不含DS上报链路延迟); 缺失时兜底服务端当前时刻
+        local clear_time = (settle_info.end_game_ts or now_time) - settle_info.start_game_ts
         if clear_time > 0 then
             -- (主线榜/封塔榜旧榜上报已删除: 旧14榜下线)
             -- 鬼王竞速榜(新): 地狱难度(5,含)及以上+带词条通关才计入, 服务端权威口径(难度6+随DS回传自动支持)
