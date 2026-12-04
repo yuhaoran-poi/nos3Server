@@ -3039,6 +3039,65 @@ function _M.gettradelognomail(addr, uid)
     return nil
 end
 
+-- GM回收补偿: 查询时间段内被回收账号(buyer_uid=GM_UID)回收、未打返还标记(gm_return_sign=0)的成交日志id
+-- 供Trademgr.GmSetRecycleReturnFlag批量打标记(0→1)用; 查无记录返回nil
+function _M.gettradelogid_recycle(addr, GM_UID, start_ts, end_ts)
+    local cmd = string.format([[
+        SELECT log_id FROM mgame.trade_log WHERE buyer_uid = %d and trade_ts >= %d AND trade_ts <= %d and gm_return_sign = 0;
+    ]], GM_UID, start_ts, end_ts)
+    local res, err = moon.call("lua", addr, cmd)
+    if res and #res > 0 then
+        local trade_log_ids = {}
+        for i = 1, #res do
+            table.insert(trade_log_ids, res[i].log_id)
+        end
+        return trade_log_ids
+    end
+    return nil
+end
+
+-- GM回收补偿: 将指定成交日志的gm_return_sign从old_sign改为new_sign(带旧值条件, 天然幂等)
+-- 0→1: Trademgr打待返还标记; 1→2: 玩家服发送返还邮件成功后置已返还
+-- 异步UPDATE(moon.send)无返回确认; 空列表直接返回, 避免拼出IN()空子句的SQL语法错误
+function _M.updatetradelog_recycle_sign(addr, trade_log_ids, old_sign, new_sign)
+    if not trade_log_ids or #trade_log_ids == 0 then
+        return
+    end
+    local cmd = string.format([[
+        UPDATE mgame.trade_log SET gm_return_sign = %d WHERE gm_return_sign = %d AND log_id IN (%s);
+    ]], new_sign, old_sign, table.concat(trade_log_ids, ","))
+    moon.info("updatetradelog_recycle_sign execute cmd:", cmd)
+    return moon.send("lua", addr, cmd)
+end
+
+-- GM回收补偿: 查询玩家名下待返还的回收成交日志, 返回以log_id为key的map(调用方用pairs遍历)
+-- GM回收场景买家是回收账号(GM_UID), 玩家是卖家, 故按seller_uid过滤; 查无记录返回nil
+function _M.gettradelog_recycle_need_deal(addr, uid)
+    local cmd = string.format([[
+        SELECT * FROM mgame.trade_log WHERE seller_uid = %d AND gm_return_sign = 1;
+    ]], uid)
+    local res, err = moon.call("lua", addr, cmd)
+    if res and #res > 0 then
+        local trade_logs = {}
+        for i = 1, #res do
+            local trade_log = TradeDef.newTradeLogData()
+            trade_log.log_id = res[i].log_id
+            trade_log.trade_id = res[i].trade_id
+            trade_log.config_id = res[i].config_id
+            trade_log.deal_num = res[i].deal_num
+            trade_log.deal_price = res[i].deal_price
+            trade_log.seller_uid = res[i].seller_uid
+            trade_log.buyer_uid = res[i].buyer_uid
+            trade_log.trade_ts = res[i].trade_ts
+            trade_log.trade_tax = res[i].trade_tax
+            trade_log.send_mail = res[i].send_mail
+            trade_logs[trade_log.log_id] = trade_log
+        end
+        return trade_logs
+    end
+    return nil
+end
+
 function _M.getmaxauctionlogid(addr)
     local res, err = moon.call("lua", addr, "SELECT MAX(log_id) as max_log_id FROM mgame.auction_log;")
     if err then

@@ -55,8 +55,58 @@ function Trade.Start()
         Trade.DealOfflineTradeLogSale()
         Trade.DealOfflineTradeTakeDown()
     end
+    Trade.CheckGmRecycleReturn()  -- GM低价回收补偿: 待返还道具通过邮件寄回
 
     Trade.SaveTradeInfoNow()
+end
+
+-- GM回收补偿: 查询玩家(卖家)名下gm_return_sign=1(待返还)的回收成交日志, 聚合道具发返还邮件
+-- 标记由Trademgr.GmSetRecycleReturnFlag设置(配置错误导致GM低价回收玩家商品的场景)
+-- 邮件发送失败不置已返还, 下次登录自动重试; 返还口径同下架返还(config_id+数量, 不含词条)
+function Trade.CheckGmRecycleReturn()
+    local trade_cfg = GameCfg.TransactionConfig[1]
+    if not trade_cfg or not trade_cfg.unsell_email then
+        moon.error(string.format("CheckGmRecycleReturn trade_cfg not found = %s", trade_cfg))
+        return
+    end
+
+    local logs = Database.gettradelog_recycle_need_deal(context.addr_db_user, context.uid)
+    if not logs then
+        return
+    end
+
+    -- 聚合待返还道具
+    local attach_items_simple = {}
+    for _, log in pairs(logs) do
+        if log.log_id and log.config_id and log.deal_num and log.deal_num > 0 then
+            local item_simple = attach_items_simple[log.config_id]
+            if not item_simple then
+                item_simple = ItemDef.newItemSimple()
+                item_simple.config_id = log.config_id
+                attach_items_simple[log.config_id] = item_simple
+            end
+            item_simple.item_count = item_simple.item_count + log.deal_num
+        end
+    end
+
+    local log_ids = {}
+    for _, log in pairs(logs) do
+        if log.log_id then
+            table.insert(log_ids, log.log_id)
+        end
+    end
+
+    -- 使用下架邮件返还道具
+    local mail_ret = scripts.Mail.RecvImmediateMail(trade_cfg.unsell_email, attach_items_simple, {}, {})
+    if not mail_ret then
+        moon.error(string.format("CheckGmRecycleReturn mail_ret false uid=%d attach:\n%s",
+            context.uid, json.pretty_encode(attach_items_simple)))
+        return
+    end
+
+    Database.updatetradelog_recycle_sign(context.addr_db_user, log_ids, 1, 2)
+    moon.info(string.format("CheckGmRecycleReturn uid=%d returned %d trade_logs %s",
+        context.uid, #log_ids, json.pretty_encode(log_ids)))
 end
 
 function Trade.CheckData()
@@ -1614,5 +1664,13 @@ function Trade.PBSearchTradeProductOnSaleReqCmd(req)
         }, req.msg_context.stub_id)
     end
 end
+
+-- -- GM命令: 设置/解除交易封禁开关(ban_trade_ts存0/1开关值, 而非时间戳)
+-- -- 封禁期间PBTradeSale/Buy/TakeOffProduct/ChangeFocusId等交易命令入口统一拒绝
+-- -- 必须存数值: 存布尔会导致入口处ban_trade_ts>0的比较抛"attempt to compare boolean with number"
+-- function Trade.GMTradeSetBan(is_ban)
+--     local now_attr = scripts.UserModel.MutGetUserAttr()
+--     now_attr.ban_trade_ts = is_ban and 1 or 0
+-- end
 
 return Trade

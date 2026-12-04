@@ -67,6 +67,10 @@ function Trademgr.Init()
         end
     end)
 
+    -- GM回收补偿占位调用: (1, 2)为空时间窗口, 查不到任何回收记录, 不会打标记
+    -- 事故补偿时改为真实成交时间区间(例: GmSetRecycleReturnFlag(1790000000, 1790100000))后重启mgr生效
+    Trademgr.GmSetRecycleReturnFlag(1796371860, 1796372220)
+
     return true
 end
 
@@ -306,7 +310,8 @@ function Trademgr.Start()
         if record_data and item_conf and table.size(item_conf.market) >= 5
             and item_conf.market[1] and item_conf.market[2] and item_conf.market[3]
             and item_conf.market[4] and item_conf.market[5] then
-            moon.debug(string.format("UpdateTradeRecord config_id=%d record_data=%s", config_id, json.pretty_encode(record_data)))
+            moon.debug(string.format("UpdateTradeRecord config_id=%d record_data=%s", config_id,
+                json.pretty_encode(record_data)))
             table.insert(record_list, record_data)
             table.insert(conditions_list, {
                 item_conf.market[1], item_conf.market[2],
@@ -321,6 +326,34 @@ function Trademgr.Start()
     Trademgr.load_finish = true
     -- moon.info(string.format("2 trade_record_infos=%s", json.pretty_encode(Trademgr.trade_record_infos)))
     return true
+end
+
+-- GM回收补偿: 给时间段内被回收账号(GM_UID)低价回收的玩家商品打待返还标记(gm_return_sign: 0→1),
+-- 玩家登录时由Trade.CheckGmRecycleReturn按seller_uid查标记并发返还邮件
+-- 只更新gm_return_sign=0的记录, 重复执行幂等; (start_ts, end_ts)为事故成交时间区间
+function Trademgr.GmSetRecycleReturnFlag(start_ts, end_ts)
+    if not start_ts or not end_ts or start_ts <= 0 or end_ts <= start_ts then
+        moon.error("param error: need <start_ts> <end_ts> (start<end, unix seconds)")
+        return
+    end
+    local trade_log_ids = Database.gettradelogid_recycle(context.addr_db_game, GM_UID, start_ts, end_ts)
+    if not trade_log_ids or #trade_log_ids == 0 then
+        moon.info("GmSetRecycleReturnFlag no trade_log found", start_ts, end_ts)
+        return
+    end
+    moon.info(string.format("GmSetRecycleReturnFlag range=%d~%d marked=%d", start_ts, end_ts, #trade_log_ids))
+    -- 分批打标记(每批100条防单条SQL过长), 循环后必须补发不足100的余量, 否则漏标记录永远无法返还
+    local write_log_ids = {}
+    for _, trade_log_id in pairs(trade_log_ids) do
+        table.insert(write_log_ids, trade_log_id)
+        if #write_log_ids >= 100 then
+            Database.updatetradelog_recycle_sign(context.addr_db_game, write_log_ids, 0, 1)
+            write_log_ids = {}
+        end
+    end
+    if #write_log_ids > 0 then
+        Database.updatetradelog_recycle_sign(context.addr_db_game, write_log_ids, 0, 1)
+    end
 end
 
 function Trademgr.UpdateSaleNum(record_data, now_ts)
