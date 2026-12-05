@@ -178,31 +178,19 @@ local function isNewRefreshTime(lastTime)
 end
 
 -- 判断是否是新的一周（周一0点后）
+-- 修复(2026-12): 原实现的"wday回退=跨周"在周日(wday=1, Lua星期起点)恒比周内任何一天小,
+-- 导致每个周日凌晨误判跨周提前刷新(玩家周日凌晨即可领上期奖励, 且周一会再刷一次,
+-- 周日成绩进不了任何可领期)。改为按"所在自然周的周一0点时间戳"比较, 只有真正跨周(周一0点后)才触发。
 local function isNewWeek(lastTime)
-    local t1 = os.date("*t", lastTime)
-    local t2 = os.date("*t", moon.time())
-
-    -- 简化但有效的判断：如果超过7天，或者年份不同，或者同一年份但天数差>=7
-    if t2.year > t1.year then
-        return true
-    elseif t2.year < t1.year then
-        return false
-    else
-        -- 同一年
-        if t2.yday - t1.yday >= 7 then
-            return true
-        end
-
-        -- 如果当前是周一，或者天数差大于当前是周几
-        -- 比如上次是周日（wday=1），今天是周一（wday=2）：应该刷新
-        -- 或者上次是周二，今天是周一（跨周了）
-        local daysDiff = t2.yday - t1.yday
-        if daysDiff > 0 and (t2.wday == 2 or (daysDiff >= (8 - t1.wday) or t2.wday < t1.wday)) then
-            return true
-        end
+    -- 计算ts所在自然周的周一0点时间戳(本地时区, os.time自动进借位负day)
+    local function weekStart(ts)
+        local t = os.date("*t", ts)
+        local daysSinceMonday = (t.wday - 2 + 7) % 7 -- 周一=0, 周二=1, ..., 周六=5, 周日=6
+        t.day = t.day - daysSinceMonday
+        t.hour, t.min, t.sec = 0, 0, 0
+        return os.time(t)
     end
-
-    return false
+    return weekStart(moon.time()) > weekStart(lastTime)
 end
 
 -- 判断是否是新的一月（1号0点后）
