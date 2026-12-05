@@ -3757,6 +3757,23 @@ function _M.loadprocessingbillorders(addr, uid, min_create_ts)
     return res or {}
 end
 
+-- 对账查询: 指定玩家已完成订单(state=2, DONE)的累充总额(分), 登录自愈对账的权威源
+-- 注意: 退款单(state=5)不在SUM内; 账本大于该值是合法状态(现有口径退款不追回累充), 消费侧只单向补不退
+function _M.sumdonebillorderamount(addr, uid)
+    local cmd = string.format([[
+        SELECT IFNULL(SUM(bill_amount), 0) AS order_total FROM mgame.bill_order WHERE uid = %d AND state = %d;
+    ]], uid, BillDef.orderStatus.DONE)
+    local res, err = moon.call("lua", addr, cmd)
+    if err then
+        moon.error("sumdonebillorderamount failed", uid, err)
+        return nil
+    end
+    if res and #res == 1 then
+        return tonumber(res[1].order_total) or 0
+    end
+    return 0
+end
+
 local AUCTION_WAIT_MAIL_KEY = "auction_wait_mail"
 
 function _M.RedisGetAuctionWaitMail(addr_db_redis, uid, auction_id, price)

@@ -110,8 +110,38 @@ function Bill.Start()
     end
 
     Bill.DealOnOrder()
+    Bill.ReconcileBillAmount() -- 登录对账自愈: 补齐历史漏账(2026-12, 见函数注释)
 
     return true
+end
+
+-- 登录对账自愈(2026-12): 以订单表DONE订单总和为权威源, 账本total_bill_amount单向补齐
+-- 背景: 历史bug——查单handler开头持有的bills旧引用, 在顶号/重连触发UserModel重载后脱钩,
+--       AddBillAmount的累加落在旧表上, 而尾部SaveBillsNow落库取UserModel新表→累充增量丢失
+--       (发货走Bag模块流水不受影响, 仅账本漏加; 实测uid34801漏4笔共166400分)
+-- 口径: 只补不退——账本大于订单总和是合法状态(退款单state=5不在SUM内, 现有口径退款不追回累充)
+-- 时序: 在Start阶段调用(全部模块Init完成后, Mission可安全补触发); 对账查询失败容错跳过, 不阻断登录
+function Bill.ReconcileBillAmount()
+    local bills = scripts.UserModel.GetBills()
+    if not bills then
+        return
+    end
+    local order_total = Database.sumdonebillorderamount(context.addr_db_user, context.uid)
+    if not order_total then
+        return -- 对账查询失败: 跳过, 下次登录再对
+    end
+    local book_total = bills.total_bill_amount or 0
+    if order_total > book_total then
+        bills.total_bill_amount = order_total
+        -- 累充任务进度同步补齐(累计型条件以总额为准, 与AddBillAmount同口径)
+        scripts.Mission.TriggerConditionList({
+            { cond_id = MissionDef.EConditionIds.TOTAL_RECHARGE_CNT, params = {}, change_cnt = order_total },
+        }, nil, true)
+        -- 立即落库(不等脏模块周期)
+        Database.savebillinfo(context.addr_db_user, context.uid, bills)
+        moon.info(string.format("[Bill] ReconcileBillAmount fix uid=%d book=%d order=%d fixed=+%d",
+            context.uid, book_total, order_total, order_total - book_total))
+    end
 end
 
 function Bill.SaveBillsNow()
@@ -280,6 +310,10 @@ function Bill.CheckBillAmount(bills)
 end
 
 function Bill.AddBillAmount(bills, order_info, bill_cfg)
+    -- 根因修复(2026-12): 忽略调用方传入的bills引用, 以UserModel当前表为准
+    -- (历史bug: handler开头取的旧引用在顶号/重连重载UserModel表后脱钩, 累加落在旧表,
+    --  尾部统一落库取新表→增量丢失; 发货流水不受影响, 仅账本漏加)
+    bills = scripts.UserModel.GetBills() or bills
     Bill.CheckBillAmount(bills)
     -- 增加累充
     local amount_record = bill_cfg.price_record * order_info.bill_num
@@ -302,6 +336,8 @@ function Bill.AddBillAmount(bills, order_info, bill_cfg)
         { cond_id = MissionDef.EConditionIds.RECHARGE_CNT, params = {}, change_cnt = amount_record },
         { cond_id = MissionDef.EConditionIds.TOTAL_RECHARGE_CNT, params = {}, change_cnt = bills.total_bill_amount },
     }, nil, true)
+    -- 根因修复(2026-12): 累加后立即落库, 不等handler尾部统一Save, 缩小"改+落"竞态窗口
+    Bill.SaveBillsNow()
 
     context.S2C(context.net_id, CmdCode.PBBillDoneSyncCmd, {
         bill_id = order_info.bill_id,
