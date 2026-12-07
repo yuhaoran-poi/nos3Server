@@ -25,6 +25,7 @@ local listenfd
 local MAX_SEARCH_NUM = 1000
 local GM_UID = 100
 local DELAY_SALE_MAIL_TIME = 60 * 5 -- 5分钟后发送销售邮件
+local DELAY_RECYCLE_TIME = 60 * 5 -- 5分钟后回收商品
 
 ---@class Trademgr
 local Trademgr = {
@@ -182,20 +183,20 @@ function Trademgr.Start()
                         config_id = trade_product.config_id,
                         state = TradeDef.StateType.TAKE_DOWNING,
                     }
-                elseif need_recycle then
-                    Trademgr.wait_recycle_trades[trade_product.trade_id] = {
-                        trade_id = trade_product.trade_id,
-                        config_id = trade_product.config_id,
-                        total_num = trade_product.total_num,
-                        seller_uid = trade_product.seller_uid,
-                        end_ts = trade_product.end_ts,
-                        trade_data = {
-                            single_price = trade_product.trade_data.single_price,
-                            sale_num = trade_product.trade_data.sale_num,
-                            now_num = trade_product.trade_data.now_num,
-                        },
-                        state = TradeDef.StateType.ON_SALE,
-                    }
+                -- elseif need_recycle then
+                --     Trademgr.wait_recycle_trades[trade_product.trade_id] = {
+                --         trade_id = trade_product.trade_id,
+                --         config_id = trade_product.config_id,
+                --         total_num = trade_product.total_num,
+                --         seller_uid = trade_product.seller_uid,
+                --         end_ts = trade_product.end_ts,
+                --         trade_data = {
+                --             single_price = trade_product.trade_data.single_price,
+                --             sale_num = trade_product.trade_data.sale_num,
+                --             now_num = trade_product.trade_data.now_num,
+                --         },
+                --         state = TradeDef.StateType.ON_SALE,
+                --     }
                 else
                     if not Trademgr.trade_record_infos[trade_product.config_id] then
                         local new_record_data = TradeDef.newTradeRecordInfo()
@@ -235,6 +236,10 @@ function Trademgr.Start()
                         },
                         state = TradeDef.StateType.ON_SALE,
                     }
+
+                    if need_recycle then
+                        Trademgr.wait_recycle_trades[trade_product.trade_id] = now_ts + DELAY_RECYCLE_TIME
+                    end
                 end
             end
         end
@@ -573,6 +578,9 @@ function Trademgr.TakeDownProduct()
     end
 end
 
+-- 延迟回收: wait_recycle_trades[trade_id]=回收时刻(上架时now+DELAY_RECYCLE_TIME)
+-- 延迟期间商品正常在售(可被购买/可主动下架/可到期下架), 到期时剩余数量按上架单价卖给GM_UID
+-- 商品已不在product_list(买完/下架/到期)则跳过, 由对应链路自行收尾
 function Trademgr.RecycleProduct()
     if table.size(Trademgr.wait_recycle_trades) <= 0 then
         return
@@ -582,32 +590,61 @@ function Trademgr.RecycleProduct()
     local short_scope <close> = lock_trade_log()
 
     local now_ts = moon.time()
-    for trade_id, trade_product in pairs(Trademgr.wait_recycle_trades) do
-        Trademgr.change_product_num_state[trade_id] = {
-            sale_num = trade_product.trade_data.sale_num + trade_product.trade_data.now_num,
-            now_num = 0,
-            state = TradeDef.StateType.CLOSE,
-        }
-
-        -- 添加交易日志到Trademgr.trade_logs
-        local trade_log = TradeDef.newTradeLogData()
-        trade_log.trade_id = trade_product.trade_id
-        trade_log.config_id = trade_product.config_id
-        trade_log.deal_num = trade_product.trade_data.now_num
-        trade_log.deal_price = trade_product.trade_data.single_price
-        trade_log.seller_uid = trade_product.seller_uid
-        trade_log.buyer_uid = GM_UID
-        trade_log.trade_ts = now_ts
-        -- 计算税费
-        local trade_cfg = GameCfg.TransactionConfig[1]
-        if trade_cfg and trade_cfg.service_charge then
-            -- 向上取整
-            trade_log.trade_tax = math.ceil(trade_log.deal_price * trade_log.deal_num * trade_cfg.service_charge / 10000)
+    -- 收集回收时刻已到的商品id(先收集再处理, 避免遍历时修改wait_recycle_trades)
+    local now_recycle_trade_ids = {}
+    for trade_id, recycle_ts in pairs(Trademgr.wait_recycle_trades) do
+        if recycle_ts <= now_ts then
+            table.insert(now_recycle_trade_ids, trade_id)
         end
-        table.insert(Trademgr.add_trade_logs, trade_log)
     end
 
-    Trademgr.wait_recycle_trades = {}
+    local del_redis_ids = {}
+    for _, trade_id in pairs(now_recycle_trade_ids) do
+        Trademgr.wait_recycle_trades[trade_id] = nil
+
+        local product_simple_data = Trademgr.product_list[trade_id]
+        if product_simple_data and product_simple_data.trade_data.now_num > 0 then
+            local recycle_num = product_simple_data.trade_data.now_num
+
+            -- 剩余数量全部归零并CLOSE(由UpdateProductNumState落库)
+            Trademgr.change_product_num_state[trade_id] = {
+                sale_num = product_simple_data.trade_data.sale_num + recycle_num,
+                now_num = 0,
+                state = TradeDef.StateType.CLOSE,
+            }
+
+            -- GM按上架单价回收剩余数量的成交日志(由AddTradeLog落库)
+            -- 卖家非GM_UID, 会走wait_sale_mail_uids销售收款邮件链路收到货款
+            local trade_log = TradeDef.newTradeLogData()
+            trade_log.trade_id = trade_id
+            trade_log.config_id = product_simple_data.config_id
+            trade_log.deal_num = recycle_num
+            trade_log.deal_price = product_simple_data.trade_data.single_price
+            trade_log.seller_uid = product_simple_data.seller_uid
+            trade_log.buyer_uid = GM_UID
+            trade_log.trade_ts = now_ts
+            -- 计算税费
+            local trade_cfg = GameCfg.TransactionConfig[1]
+            if trade_cfg and trade_cfg.service_charge then
+                -- 向上取整
+                trade_log.trade_tax = math.ceil(trade_log.deal_price * trade_log.deal_num * trade_cfg.service_charge / 10000)
+            end
+            table.insert(Trademgr.add_trade_logs, trade_log)
+
+            -- 摘除内存并扣价格档统计, 与CheckEndts到期摘除同一口径
+            Trademgr.ChangeTradeRecord(product_simple_data)
+            Trademgr.product_endts[trade_id] = nil
+            Trademgr.product_list[trade_id] = nil
+            table.insert(del_redis_ids, trade_id)
+        end
+    end
+
+    if #del_redis_ids > 0 then
+        -- 从redis中删除商品
+        Database.RedisDelProductData(context.addr_db_redis, del_redis_ids)
+        moon.info(string.format("RecycleProduct recycled=%d trade_ids=%s", #del_redis_ids,
+            table.concat(del_redis_ids, ",")))
+    end
 end
 
 function Trademgr.UpdateProductNumState()
@@ -706,6 +743,8 @@ function Trademgr.AddTradeProduct(req_data)
 
     local scope <close> = lock_trade_data()
 
+    local now_ts = moon.time()
+
     local need_recycle = false
     local item_conf = GameCfg.Item[product_data.config_id]
     if item_conf
@@ -714,20 +753,21 @@ function Trademgr.AddTradeProduct(req_data)
         need_recycle = true
     end
     if need_recycle then
-        Trademgr.wait_recycle_trades[product_data.trade_id] = {
-            trade_id = product_data.trade_id,
-            config_id = product_data.config_id,
-            total_num = product_data.total_num,
-            seller_uid = product_data.seller_uid,
-            end_ts = product_data.end_ts,
-            trade_data = {
-                single_price = product_data.trade_data.single_price,
-                sale_num = product_data.trade_data.sale_num,
-                now_num = product_data.trade_data.now_num,
-            },
-            state = TradeDef.StateType.ON_SALE,
-        }
-        return product_data.trade_id
+        -- Trademgr.wait_recycle_trades[product_data.trade_id] = {
+        --     trade_id = product_data.trade_id,
+        --     config_id = product_data.config_id,
+        --     total_num = product_data.total_num,
+        --     seller_uid = product_data.seller_uid,
+        --     end_ts = product_data.end_ts,
+        --     trade_data = {
+        --         single_price = product_data.trade_data.single_price,
+        --         sale_num = product_data.trade_data.sale_num,
+        --         now_num = product_data.trade_data.now_num,
+        --     },
+        --     state = TradeDef.StateType.ON_SALE,
+        -- }
+        -- return product_data.trade_id
+        Trademgr.wait_recycle_trades[product_data.trade_id] = now_ts + DELAY_RECYCLE_TIME
     end
 
     Trademgr.product_endts[product_data.trade_id] = product_data.end_ts
@@ -748,7 +788,6 @@ function Trademgr.AddTradeProduct(req_data)
         state = TradeDef.StateType.ON_SALE,
     }
 
-    local now_ts = moon.time()
     if not Trademgr.trade_record_infos[product_data.config_id] then
         local new_record_data = TradeDef.newTradeRecordInfo()
         new_record_data.trade_config_id = product_data.config_id
@@ -1154,6 +1193,10 @@ end
 --     context.broadcast_gate("Gate.InvalidSystemTrade", trade_id)
 
 --     return true
+-- end
+
+-- function Trademgr.GMTradeSetBan(uid, ban_trade_ts)
+--     Database.setusertradebants(context.addr_db_game, uid, ban_trade_ts)
 -- end
 
 function Trademgr.Shutdown()
