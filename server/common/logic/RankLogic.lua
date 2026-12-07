@@ -93,7 +93,9 @@ function RankLogic.GetPlayerFlowRank(rank_type, id)
 end
 
 -- 分配玩家/宗门到流动榜
-function RankLogic.AssignPlayerToFlowRank(rank_type, id)
+-- read_only: 只读预判模式(不写入)——查找玩家将进的卷但不创建新卷, 用于GetRankInfo对未上榜玩家的卷预览;
+--   全部卷满时返回最后一卷供预览(真实上报时才开新卷), 不污染卷容量/不产生占位条目
+function RankLogic.AssignPlayerToFlowRank(rank_type, id, read_only)
     if not rank_data[rank_type] then
         return nil
     end
@@ -107,6 +109,11 @@ function RankLogic.AssignPlayerToFlowRank(rank_type, id)
         if rank.flow and table.size(rank.ps) < RankDef.FLOW_RANK_MAX_PLAYERS then
             return rank
         end
+    end
+
+    if read_only then
+        -- 只读模式不建新卷: 返回最后一卷(预览用), 玩家真实上报时会新开一卷成为卷首
+        return rank_data[rank_type][#rank_data[rank_type]]
     end
 
     local new_rank = RankDef.newRankData()
@@ -496,7 +503,17 @@ function RankLogic.GetRankInfo(rank_type, rank_id, query_id, rank_start, rank_en
             return ErrorCode.None, results
         end
 
-        -- 玩家不在该榜(未指定子榜时没有任何成绩 / 指定子榜无数据): 正常返回空
+        -- [2026-12]未指定子榜(rank_id=0)且玩家无成绩: 只读预判其首次上报将进的卷(第一个未满卷),
+        -- 返回该卷名次段数据(无玩家自己条目)——未上榜玩家也直接拿到榜数据, 客户端无需降级二次请求;
+        -- 只读不写ps: 不占卷容量/不产生占位条目, 真实上报时的卷分配规则不变
+        if not (rank_id and rank_id > 0) then
+            local preview_rank = RankLogic.AssignPlayerToFlowRank(rank_type, query_id, true)
+            if preview_rank then
+                return ErrorCode.None, { convertPlayersToArray(preview_rank, rank_type, rank_start, rank_end) }
+            end
+        end
+
+        -- 指定子榜不存在/无数据: 正常返回空
         return ErrorCode.None, nil
     end
 
