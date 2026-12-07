@@ -75,6 +75,62 @@ function RankLogic.Init()
             end
         end
     end
+    -- 编码口径迁移: 修正公式演进遗留的旧编码value(幂等, 无修正零IO)
+    RankLogic.MigrateRankValues()
+end
+
+-- 编码口径迁移(2026-12): 竞速榜value编码公式历经演进(加难度项→系数缩10倍),
+-- 旧编码数据缺难度基数天然沉底(旧值<5e9<新值, 例老公式ts×1e7+1e7-ct的数据, 即使难度分更高也排在
+-- 任何新编码数据之后)。启动加载后用ed原始字段(df/ts/ct)按现行公式重算, 修正后重排名次并回写Redis。
+-- 幂等: 重算值与现值一致即跳过, 第二遍纯内存比对零IO, 留作公式再演进时的安全网;
+-- 摸金/古董榜value是原始数值(非编码), 不参与; ed缺失的条目保留原值兜底(不崩, 只是该条继续沉底)。
+function RankLogic.MigrateRankValues()
+    local t0 = moon.clock()
+    local total_checked, total_fixed, dirty_cnt = 0, 0, 0
+    for rank_type, ranks in pairs(rank_data) do
+        local cfg = get_board_cfg(rank_type)
+        if cfg and cfg.category == RankDef.Category.SPEED then
+            local type_checked, type_fixed = 0, 0
+            for _, rank in ipairs(ranks) do
+                local changed = false
+                for uid, data in pairs(rank.ps or {}) do
+                    type_checked = type_checked + 1
+                    local ed = data.ed
+                    local df = ed and ed.df
+                    local ts = ed and ed.ts
+                    local ct = ed and ed.ct
+                    if df and df > 0 and ts and ct and ct > 0 then
+                        -- 与OnGhostKingSettle上报公式一字不差: df×1e9 + ts×1e6 + (1e6-ct)
+                        local new_value = df * 1000000000 + ts * 1000000 + (1000000 - ct)
+                        local old_value = data.value
+                        if old_value ~= new_value then
+                            data.value = new_value
+                            type_fixed = type_fixed + 1
+                            changed = true
+                            moon.info(string.format(
+                                "[RankLogic] MigrateValues: type=%d uid=%s old=%s new=%s (df=%s ts=%s ct=%s)",
+                                rank_type, tostring(uid), tostring(old_value), tostring(new_value),
+                                tostring(df), tostring(ts), tostring(ct)))
+                        end
+                    end
+                end
+                if changed then
+                    RankLogic.SortRank(rank)
+                end
+            end
+            total_checked = total_checked + type_checked
+            total_fixed = total_fixed + type_fixed
+            if type_fixed > 0 then
+                dirty_cnt = dirty_cnt + 1
+                moon.info(string.format("[RankLogic] MigrateValues: rank_type=%d checked=%d fixed=%d, rewritten to redis",
+                    rank_type, type_checked, type_fixed))
+                RankLogic.SaveRankDataToRedis(rank_type)
+            end
+        end
+    end
+    moon.info(string.format(
+        "[RankLogic] MigrateValues done: dirty_types=%d checked=%d fixed=%d elapsed=%dms (0 fixed = clean, nothing written)",
+        dirty_cnt, total_checked, total_fixed, math.floor((moon.clock() - t0) * 1000)))
 end
 
 -- 获取玩家/宗门所在的流动榜
