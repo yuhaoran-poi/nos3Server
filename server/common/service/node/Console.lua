@@ -94,6 +94,7 @@ Command List:
 	free_user_ban <uid> #解封玩家. free_user_ban 1234567 解封玩家1234567
 	trigger_mission <uid> <cond_id> (params) (change_cnt) #触发任务埋点. 1234567 44 "{}" 1 给玩家1234567触发条件44埋点增加1次, params为json数组如"[5,0]"
 	add_week_score <uid> <activity_id> <count> #增加周天轮转活动积分(仅当周活动, 可负数扣减). 1234567 7001 999 给玩家1234567的7001活动加999积分
+	finish_antique_equip <uid> #一键仓库古董装备开光/鉴定满(测试). U1234567 finish_antique_equip: 堆叠古董转换+鉴定满, 装备开光满词条拉满
 	]]
 
 function Console.help()
@@ -530,6 +531,22 @@ function Console.add_chosen_ticket(uid, box_id, num)
 		return Response(0, "OK")
 	else
 		return Response(444, "Failed", string.format("%d %d %d", uid, box_id, num))
+	end
+end
+
+-- 一键把仓库所有古董和装备开光/鉴定到满(测试用: 堆叠古董逐件转换+鉴定满, 装备开光满)
+function Console.finish_antique_equip(uid)
+	local res, err = context.call_user(uid, "Bag.GMFinishAntiqueAndEquip")
+	if err then
+		-- 通信层错误(玩家不在线等)
+		return Response(444, tostring(err), tostring(uid))
+	end
+
+	if res and res.ok then
+		return Response(0, "OK", string.format("convert=%d antique=%d equip=%d",
+			res.convert or 0, res.antique or 0, res.equip or 0))
+	else
+		return Response(444, "Failed", (res and res.msg) or "unknown")
 	end
 end
 

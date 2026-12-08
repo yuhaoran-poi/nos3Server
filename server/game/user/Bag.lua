@@ -3758,6 +3758,186 @@ function Bag.GetSpecialItemFromCommonItem(srcBagType, srcPos, item_id)
     return ErrorCode.None, change_log
 end
 
+-- GM(测试): 一键把仓库所有古董和装备开光/鉴定到满(免消耗免随机失败, 直接改数据)
+-- 古董: 堆叠形态(未开光)逐件转换成唯一古董(走真实转换含容量检查), 然后remain=0/is_fake=0/价格重置初始价/词条补满identifynum个
+-- 装备(法器/图纸/戒指): light_cnt拉满LightInfo.tagnum, tags从主池补满(去重+互斥, val随机min~max); ability_tag保留不动
+-- 仅处理仓库(Cangku); 变更走SaveAndLog(reason=65), 客户端收到PBBagUpdateSyncCmd
+-- 返回: {ok=true, convert, antique, equip} / {ok=false, msg}(call_user多返回值会错位err, 恒返回单table)
+function Bag.GMFinishAntiqueAndEquip()
+    local bagdata = scripts.UserModel.GetBagData()
+    if not bagdata then
+        return { ok = false, msg = "bag data not found" }
+    end
+    local baginfo = bagdata[BagDef.BagType.Cangku]
+    if not baginfo then
+        return { ok = false, msg = "cangku not found" }
+    end
+
+    local change_logs = {}
+    local stat = { convert = 0, antique = 0, equip = 0 }
+
+    -- 第一轮: 堆叠古董(未开光形态)逐件转换成唯一古董(转换出的新件由第二轮扫描统一设满)
+    local convert_tasks = {}
+    for pos, item in pairs(baginfo.items) do
+        if item.itype == ItemDefine.EItemSmallType.StackAntique then
+            table.insert(convert_tasks, { pos = pos, item_id = item.common_info.config_id, count = item.common_info.item_count })
+        end
+    end
+    for _, task in ipairs(convert_tasks) do
+        for _i = 1, task.count do
+            local err, c_log = Bag.GetSpecialItemFromCommonItem(BagDef.BagType.Cangku, task.pos, task.item_id)
+            if err ~= ErrorCode.None then
+                break -- 容量不足等: 该格剩余件保留堆叠形态
+            end
+            stat.convert = stat.convert + 1
+            if c_log then
+                for bag_type, logs in pairs(c_log) do
+                    change_logs[bag_type] = change_logs[bag_type] or {}
+                    for p, old_item in pairs(logs) do
+                        change_logs[bag_type][p] = old_item
+                    end
+                end
+            end
+        end
+    end
+
+    -- 去重+互斥过滤后按池子权重随机挑一个词条id(池子耗尽返回nil)
+    local function pick_tag_id(pool_weight, existing_ids)
+        local cands = {}
+        for tag_id, weight in pairs(pool_weight or {}) do
+            if not existing_ids[tag_id] then
+                local excluded = false
+                local tag_cfg = GameCfg.AllTag[tag_id]
+                if tag_cfg and tag_cfg.exclusion then
+                    for _, ex_tag_id in pairs(tag_cfg.exclusion) do
+                        if existing_ids[ex_tag_id] then
+                            excluded = true
+                            break
+                        end
+                    end
+                end
+                if not excluded then
+                    cands[tag_id] = weight
+                end
+            end
+        end
+        if next(cands) == nil then
+            return nil
+        end
+        return scripts.Item.RangeTags(cands)
+    end
+
+    -- 第二轮: 全仓扫描逐件设满(转换产生的新古董也在此覆盖)
+    for pos, item in pairs(baginfo.items) do
+        local old_item = table.copy(item, true)
+        local changed = false
+
+        if item.special_info and item.special_info.antique_item then
+            -- 唯一古董: 鉴定满
+            local a = item.special_info.antique_item
+            local a_cfg = GameCfg.AntiqueItem[item.common_info.config_id]
+            if a_cfg then
+                if (a.remain_identify_num or 0) > 0 or (a.is_fake or 0) == 1 then
+                    a.remain_identify_num = 0
+                    a.is_fake = 0
+                    a.price = a.price or {}
+                    for coin_id, cnt in pairs(a_cfg.initprice or {}) do
+                        a.price.coin_id = coin_id
+                        a.price.coin_count = cnt
+                    end
+                    changed = true
+                end
+                -- 词条补满: 每次真品鉴定+1个, 满=identifynum个; 池子按品质匹配AntiquePriceTagChangeRate(取第一个价格档)
+                -- 低品质池子实际可出词条常少于identifynum(与真实鉴定同限制: 去重互斥耗尽即停),
+                -- 只有实际插入了词条才置changed(幂等复跑池子空时不虚报修正/不触发无谓回写)
+                a.tags = a.tags or {}
+                local target_cnt = a_cfg.identifynum or 0
+                if #a.tags < target_cnt then
+                    local pool_weight = nil
+                    for _, ptc in pairs(GameCfg.AntiquePriceTagChangeRate or {}) do
+                        if ptc.type == (a.quality or a_cfg.quality) and ptc.pooltype and next(ptc.pooltype) ~= nil then
+                            pool_weight = ptc.pooltype
+                            break
+                        end
+                    end
+                    if pool_weight then
+                        local existing = {}
+                        for _, t in ipairs(a.tags) do existing[t.tag_id] = true end
+                        local added = 0
+                        while #a.tags < target_cnt do
+                            local tag_id = pick_tag_id(pool_weight, existing)
+                            local tag_cfg = tag_id and GameCfg.AllTag[tag_id]
+                            if not tag_cfg then break end
+                            table.insert(a.tags, { tag_id = tag_id, val = math.random(tag_cfg.min, tag_cfg.max) })
+                            existing[tag_id] = true
+                            added = added + 1
+                        end
+                        if added > 0 then
+                            changed = true
+                        end
+                    end
+                end
+                if changed then
+                    stat.antique = stat.antique + 1
+                end
+            end
+        elseif item.itype == ItemDefine.EItemSmallType.MagicItem
+            or item.itype == ItemDefine.EItemSmallType.HumanDiagrams
+            or item.itype == ItemDefine.EItemSmallType.GhostDiagrams
+            or item.itype == ItemDefine.EItemSmallType.SpaceRing then
+            -- 装备类(法器/图纸/戒指): 开光满
+            local si = nil
+            if item.itype == ItemDefine.EItemSmallType.MagicItem then
+                si = item.special_info and item.special_info.magic_item
+            elseif item.itype == ItemDefine.EItemSmallType.SpaceRing then
+                si = item.special_info and item.special_info.space_ring
+            else
+                si = item.special_info and item.special_info.diagrams_item
+            end
+            local light_cfg = GameCfg.LightInfo[item.common_info.config_id]
+            if si and light_cfg then
+                local target = light_cfg.tagnum or 0
+                if (si.light_cnt or 0) < target then
+                    si.light_cnt = target
+                    si.tags = si.tags or {}
+                    local existing = {}
+                    for _, t in ipairs(si.tags) do existing[t.tag_id] = true end
+                    for _, t in ipairs(si.ability_tag or {}) do existing[t.tag_id] = true end
+                    while #si.tags < target do
+                        local tag_id = pick_tag_id(light_cfg.lightpooltype, existing)
+                        local tag_cfg = tag_id and GameCfg.AllTag[tag_id]
+                        if not tag_cfg then break end
+                        if tag_id >= AbilityTagIdMin then
+                            -- 特殊词条真实开光分进ability_tag, GM不补: 标记已选防止死循环
+                            existing[tag_id] = true
+                        else
+                            table.insert(si.tags, { tag_id = tag_id, val = math.random(tag_cfg.min, tag_cfg.max) })
+                            existing[tag_id] = true
+                        end
+                    end
+                    changed = true
+                    stat.equip = stat.equip + 1
+                end
+            end
+        end
+
+        if changed then
+            if not change_logs[BagDef.BagType.Cangku] then
+                change_logs[BagDef.BagType.Cangku] = {}
+            end
+            Bag.AddLog(change_logs[BagDef.BagType.Cangku], pos, old_item)
+        end
+    end
+
+    if table.size(change_logs) > 0 then
+        Bag.SaveAndLog(change_logs, ItemDef.ChangeReason.GMFinishAntiqueEquip)
+    end
+
+    moon.info(string.format("[GM] GMFinishAntiqueAndEquip uid=%d convert=%d antique=%d equip=%d",
+        context.uid, stat.convert, stat.antique, stat.equip))
+    return { ok = true, convert = stat.convert, antique = stat.antique, equip = stat.equip }
+end
+
 function Bag.Light(op_itemdata)
     if not op_itemdata then
         return ErrorCode.ItemNotExist
