@@ -320,7 +320,7 @@ function _M.loginuser(addr, authkey, is_demo)
         SELECT '%s','%s','%s', %d FROM DUAL
         WHERE NOT EXISTS (SELECT 1 FROM mgame.account WHERE authkey = '%s')
         ON DUPLICATE KEY UPDATE user_id = LAST_INSERT_ID(user_id);
-        SELECT user_id, ban_end_ts, is_demo FROM mgame.account WHERE authkey = '%s';
+        SELECT user_id, ban_end_ts, is_demo, ban_trade_ts, ban_auction_ts FROM mgame.account WHERE authkey = '%s';
     ]], authkey, authkey, "", is_demo, authkey, authkey)
     -- "_reserved": 登录前置校验专用保留连接, 突增登录业务池被 User.Load 打满时仍秒回
     return moon.call("lua", addr, "_reserved", cmd)
@@ -329,7 +329,7 @@ end
 -- 获取用户ID方法
 function _M.getuserbyauthkey(addr, authkey)
     local cmd = string.format([[
-        SELECT user_id, username, password_hash, last_login, ban_end_ts FROM mgame.account WHERE authkey = '%s';
+        SELECT user_id, username, password_hash, last_login, ban_end_ts, ban_trade_ts, ban_auction_ts FROM mgame.account WHERE authkey = '%s';
     ]], authkey)
     return moon.call("lua", addr, "_reserved", cmd)
 end
@@ -338,6 +338,20 @@ function _M.setuserbants(addr, user_id, ban_end_ts)
     local cmd = string.format([[
         UPDATE mgame.account SET ban_end_ts = %d WHERE user_id = %d;
     ]], ban_end_ts, user_id)
+    moon.send("lua", addr, cmd)
+end
+
+function _M.setusertradebants(addr, user_id, ban_trade_ts)
+    local cmd = string.format([[
+        UPDATE mgame.account SET ban_trade_ts = %d WHERE user_id = %d;
+    ]], ban_trade_ts, user_id)
+    moon.send("lua", addr, cmd)
+end
+
+function _M.setuserauctionbants(addr, user_id, ban_auction_ts)
+    local cmd = string.format([[
+        UPDATE mgame.account SET ban_auction_ts = %d WHERE user_id = %d;
+    ]], ban_auction_ts, user_id)
     moon.send("lua", addr, cmd)
 end
 

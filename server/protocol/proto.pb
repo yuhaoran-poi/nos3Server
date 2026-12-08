@@ -1841,13 +1841,14 @@ unlock_idx (R	unlockIdx"
 error (	Rerror
 uid (Ruid(
 	god_block (2.PBGodBlockRgodBlockbproto3
-ÒJ
+šK
 
 user.protocommon.proto
 item.proto	bag.proto
 role.protoghost.protograde.proto
 shop.protoaweitem.protoseason.proto
-gods.proto"ò	
+gods.proto"º
+
 
 PBUserAttr
 uid (Ruid!
@@ -1888,7 +1889,10 @@ buff_datas (2.PBUserAttr.BuffDatasEntryR	buffDatas*
 last_fresh_mode_ts (RlastFreshModeTs/
 last_energy_fresh_ts (RlastEnergyFreshTs,
 battle_role_energy (RbattleRoleEnergy
-is_demo (RisDemoI
+is_demo (RisDemo 
+ban_trade_ts  (R
+banTradeTs$
+ban_auction_ts! (RbanAuctionTsI
 BuffDatasEntry
 key (Rkey!
 value (2.PBBuffDataRvalue:8"/

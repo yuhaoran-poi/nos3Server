@@ -118,6 +118,8 @@ local UserAttrType = {
     last_energy_fresh_ts = "last_energy_fresh_ts", -- 最后一次精力每日恢复时间(每日6点判定)
     battle_role_energy = "battle_role_energy", -- 当前出战角色精力(显示镜像, 权威在角色energy字段)
     is_demo = "is_demo",
+    ban_trade_ts = "ban_trade_ts",
+    ban_auction_ts = "ban_auction_ts",
 }
 
 

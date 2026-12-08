@@ -193,6 +193,14 @@ function User.Load(req)
         if req.is_demo and req.is_demo ~= now_attr.is_demo then
             now_attr.is_demo = req.is_demo
         end
+        -- 同步ban_trade_ts
+        if req.ban_trade_ts and req.ban_trade_ts ~= now_attr.ban_trade_ts then
+            now_attr.ban_trade_ts = req.ban_trade_ts
+        end
+        -- 同步ban_auction_ts
+        if req.ban_auction_ts and req.ban_auction_ts ~= now_attr.ban_auction_ts then
+            now_attr.ban_auction_ts = req.ban_auction_ts
+        end
 
         -- 强制整改超长昵称: 长度>10字符改为"违规昵称"+uid
         -- (该前缀玩家不可主动取, 见PBModNickNameReqCmd; 下方updateusernickname会随之落库)
@@ -649,6 +657,8 @@ function User.InPlay(msg)
     local update_user_attr = {}
     update_user_attr[ProtoEnum.UserAttrType.is_online] = UserAttrDef.ONLINE_STATE.IN_GAME
     User.SetUserAttr(update_user_attr, true)
+    -- 同步游戏中状态到好友
+    scripts.Friend.InGame()
 end
 
 function User.OutPlay(out_data)
@@ -674,6 +684,8 @@ function User.OutPlay(out_data)
         local update_user_attr = {}
         update_user_attr[ProtoEnum.UserAttrType.is_online] = UserAttrDef.ONLINE_STATE.ONLINE
         User.SetUserAttr(update_user_attr, true)
+        -- 同步离开游戏中状态到好友 置为ONLINE
+        scripts.Friend.Online()
 
         -- 退出队伍频道
         local chat_ret = ChatLogic.LeaveRoomChannel(out_data.roomid, context.uid)
@@ -693,6 +705,8 @@ function User.OutPlay(out_data)
             local update_user_attr = {}
             update_user_attr[ProtoEnum.UserAttrType.is_online] = UserAttrDef.ONLINE_STATE.IN_ROOM
             User.SetUserAttr(update_user_attr, true)
+            -- 同步离开游戏中状态到好友 置为ONLINE
+            scripts.Friend.Online()
         end
     end
     

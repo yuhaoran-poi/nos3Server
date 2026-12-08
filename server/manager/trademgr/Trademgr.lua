@@ -645,6 +645,33 @@ function Trademgr.RecycleProduct()
         moon.info(string.format("RecycleProduct recycled=%d trade_ids=%s", #del_redis_ids,
             table.concat(del_redis_ids, ",")))
     end
+
+    -- for trade_id, trade_product in pairs(Trademgr.wait_recycle_trades) do
+    --     Trademgr.change_product_num_state[trade_id] = {
+    --         sale_num = trade_product.trade_data.sale_num + trade_product.trade_data.now_num,
+    --         now_num = 0,
+    --         state = TradeDef.StateType.CLOSE,
+    --     }
+
+    --     -- 添加交易日志到Trademgr.trade_logs
+    --     local trade_log = TradeDef.newTradeLogData()
+    --     trade_log.trade_id = trade_product.trade_id
+    --     trade_log.config_id = trade_product.config_id
+    --     trade_log.deal_num = trade_product.trade_data.now_num
+    --     trade_log.deal_price = trade_product.trade_data.single_price
+    --     trade_log.seller_uid = trade_product.seller_uid
+    --     trade_log.buyer_uid = GM_UID
+    --     trade_log.trade_ts = now_ts
+    --     -- 计算税费
+    --     local trade_cfg = GameCfg.TransactionConfig[1]
+    --     if trade_cfg and trade_cfg.service_charge then
+    --         -- 向上取整
+    --         trade_log.trade_tax = math.ceil(trade_log.deal_price * trade_log.deal_num * trade_cfg.service_charge / 10000)
+    --     end
+    --     table.insert(Trademgr.add_trade_logs, trade_log)
+    -- end
+
+    -- Trademgr.wait_recycle_trades = {}
 end
 
 function Trademgr.UpdateProductNumState()
@@ -1195,9 +1222,11 @@ end
 --     return true
 -- end
 
--- function Trademgr.GMTradeSetBan(uid, ban_trade_ts)
---     Database.setusertradebants(context.addr_db_game, uid, ban_trade_ts)
--- end
+function Trademgr.GMTradeSetBan(uid, ban_trade_ts)
+    Database.setusertradebants(context.addr_db_game, uid, ban_trade_ts)
+    context.send_user(uid, "Trade.GMBanTrade", ban_trade_ts)
+    return true
+end
 
 function Trademgr.Shutdown()
     -- for _, n in pairs(context.rooms) do

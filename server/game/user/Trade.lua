@@ -664,7 +664,8 @@ function Trade.PBTradeSaleReqCmd(req)
     end
 
     local user_attr = scripts.UserModel.GetUserAttr()
-    if user_attr and user_attr.is_demo and user_attr.is_demo == 1 then
+    if (user_attr and user_attr.is_demo and user_attr.is_demo == 1)
+        or (user_attr and user_attr.ban_trade_ts and user_attr.ban_trade_ts > moon.time()) then
         return context.S2C(context.net_id, CmdCode.PBTradeSaleRspCmd,
             { code = ErrorCode.TradeItemNotAllowed, error = "账号不允许交易", uid = context.uid }, req.msg_context.stub_id)
     end
@@ -1005,7 +1006,8 @@ function Trade.PBTradeBuyReqCmd(req)
     end
 
     local user_attr = scripts.UserModel.GetUserAttr()
-    if user_attr and user_attr.is_demo and user_attr.is_demo == 1 then
+    if (user_attr and user_attr.is_demo and user_attr.is_demo == 1)
+        or (user_attr and user_attr.ban_trade_ts and user_attr.ban_trade_ts > moon.time()) then
         return context.S2C(context.net_id, CmdCode.PBTradeBuyRspCmd,
             { code = ErrorCode.TradeItemNotAllowed, error = "账号不允许交易", uid = context.uid }, req.msg_context.stub_id)
     end
@@ -1214,7 +1216,8 @@ function Trade.PBTradeTakeOffProductReqCmd(req)
     end
 
     local user_attr = scripts.UserModel.GetUserAttr()
-    if user_attr and user_attr.is_demo and user_attr.is_demo == 1 then
+    if (user_attr and user_attr.is_demo and user_attr.is_demo == 1)
+        or (user_attr and user_attr.ban_trade_ts and user_attr.ban_trade_ts > moon.time()) then
         return context.S2C(context.net_id, CmdCode.PBTradeTakeOffProductRspCmd,
             { code = ErrorCode.TradeItemNotAllowed, error = "账号不允许交易", uid = context.uid }, req.msg_context.stub_id)
     end
@@ -1273,7 +1276,8 @@ function Trade.PBTradeChangeFocusIdReqCmd(req)
     end
 
     local user_attr = scripts.UserModel.GetUserAttr()
-    if user_attr and user_attr.is_demo and user_attr.is_demo == 1 then
+    if (user_attr and user_attr.is_demo and user_attr.is_demo == 1)
+        or (user_attr and user_attr.ban_trade_ts and user_attr.ban_trade_ts > moon.time()) then
         return context.S2C(context.net_id, CmdCode.PBTradeChangeFocusIdRspCmd,
             { code = ErrorCode.TradeItemNotAllowed, error = "账号不允许交易", uid = context.uid }, req.msg_context.stub_id)
     end
@@ -1665,12 +1669,9 @@ function Trade.PBSearchTradeProductOnSaleReqCmd(req)
     end
 end
 
--- -- GM命令: 设置/解除交易封禁开关(ban_trade_ts存0/1开关值, 而非时间戳)
--- -- 封禁期间PBTradeSale/Buy/TakeOffProduct/ChangeFocusId等交易命令入口统一拒绝
--- -- 必须存数值: 存布尔会导致入口处ban_trade_ts>0的比较抛"attempt to compare boolean with number"
--- function Trade.GMTradeSetBan(is_ban)
---     local now_attr = scripts.UserModel.MutGetUserAttr()
---     now_attr.ban_trade_ts = is_ban and 1 or 0
--- end
+function Trade.GMBanTrade(ban_trade_ts)
+    local now_attr = scripts.UserModel.MutGetUserAttr()
+    now_attr.ban_trade_ts = ban_trade_ts
+end
 
 return Trade

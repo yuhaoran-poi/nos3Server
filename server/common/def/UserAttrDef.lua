@@ -95,6 +95,8 @@ local defaultPBUserAttr = {
     last_energy_fresh_ts = 0,                                          --最后一次精力每日恢复时间
     battle_role_energy = 0,                                              --当前出战角色精力(显示镜像)
     is_demo = 0,                                                         --是否是demo账号 0-否 1-是
+    ban_trade_ts = 0,                                                    --交易行被禁用
+    ban_auction_ts = 0,                                                  --拍卖行被禁用
 }
 
 ---@return PBBuffData

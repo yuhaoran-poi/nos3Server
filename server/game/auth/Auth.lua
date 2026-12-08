@@ -540,15 +540,15 @@ Auth.Init = function()
 
     fishsteam.CheckFishSteam()
     local rgubTicket =
-    "080210C8CC93A108180420522A8001F4F43E49CD856FC8070912D10580998E03EF9A166501D63D6A96D6DEFA624E2822FF7E8EE2C513C9E89D41BA5089706003D50F635650F4E20D4D00FE000B46A64DA2A5D7E1E332FDFB82FCF13643C14A0228A78A3AD3ACB17B103F0396D196C4639C6AFDBE3EB7A552BF061FD7E172CEB8F9D9A32F6AEA247D985938E40B6523"
+    "0802109F8796D208180420522A800115B4E251CF811321A10799CD612658F6393A7B449AEFF9D523A2B4E6405CF8580DEF4434A4E8D9FB4E89DB45E5F201DFC8D74360272AEE9B95081550F5098039E6BD12B35E3AAFD2612E7612423AFBF919F3FB010CC7D26467BEA334D1DCDB7C626F87CF4AB26F516125FBE503F04456E2B59CE69B4AE5A83E798A153A97111C"
     local ticket_length = string.len(rgubTicket)
     local appKey = serverconf.STEAM_APP_KEY
     local appId = serverconf.STEAM_APP_ID
     local now = moon.time()
-    local begValidTimem = now - 60
-    local endValidTime = now + 60
-    begValidTimem = 1755174198
-    endValidTime = 1755174798
+    local begValidTimem = now - 6000
+    local endValidTime = now + 6000
+    -- begValidTimem = 1755174198
+    -- endValidTime = 1755174798
     local steam_id = fishsteam.CheckSteamAuthSessionTicket(rgubTicket, ticket_length, appKey, appId, begValidTimem,
     endValidTime, 0)
     moon.warn("Auth.Init steam_id = ", steam_id)
@@ -725,6 +725,8 @@ Auth.PBClientLoginReqCmd = function(req)
 
         req.uid = rows[1].user_id
         req.is_demo = rows[1].is_demo
+        req.ban_trade_ts = rows[1].ban_trade_ts or 0
+        req.ban_auction_ts = rows[1].ban_auction_ts or 0
 
         -- 登录重载段并发限流: 前置校验(走保留连接)已完成, req.uid已确定,
         -- 仅对 doAuth(User.Load ~25条SQL+RPC)排队。

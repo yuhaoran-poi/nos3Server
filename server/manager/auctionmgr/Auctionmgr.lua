@@ -481,6 +481,12 @@ function Auctionmgr.GetAuctionNowInfos(auction_ids)
     return res
 end
 
+function Auctionmgr.GMAuctionSetBan(uid, ban_end_ts)
+    Database.setuserauctionbants(context.addr_db_game, uid, ban_end_ts)
+    context.send_user(uid, "Auction.GMBanAuction", ban_end_ts)
+    return true
+end
+
 function Auctionmgr.Shutdown()
     -- for _, n in pairs(context.rooms) do
     --     socket.close(n.fd)

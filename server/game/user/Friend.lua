@@ -76,12 +76,26 @@ function Friend.Offline()
     clusterd.send(3999, "friendmgr", "Friendmgr.FriendOffline", context.uid)
 end
 
+function Friend.InGame()
+    local friends = scripts.UserModel.GetFriends()
+    if not friends then
+        return
+    end
+
+    clusterd.send(3999, "friendmgr", "Friendmgr.FriendInGame", context.uid)
+end
+
 function Friend.OtherOnline(uid)
     context.S2C(context.net_id, CmdCode["PBFriendOnlineSyncCmd"], { change_uid = uid, is_online = UserAttrDef.ONLINE_STATE.ONLINE}, 0)
 end
 
 function Friend.OtherOffline(uid)
     context.S2C(context.net_id, CmdCode["PBFriendOnlineSyncCmd"], {change_uid = uid, is_online = UserAttrDef.ONLINE_STATE.OFFLINE}, 0)
+end
+
+function Friend.OtherInGame(uid)
+    context.S2C(context.net_id, CmdCode["PBFriendOnlineSyncCmd"],
+        { change_uid = uid, is_online = UserAttrDef.ONLINE_STATE.IN_GAME }, 0)
 end
 
 function Friend.DealRelations()

@@ -820,30 +820,32 @@ function Console.remove_game_mode_ban(game_mode_id)
 	return Response(0, "OK")
 end
 
--- function Console.set_trade_ban(uid, is_ban)
---     is_ban = math.tointeger(is_ban)
--- 	if is_ban ~= 0 or is_ban ~= 1 then
--- 		return Response(444, "Invalid is_ban", string.format("%d %s", uid, tostring(is_ban)))
--- 	end
--- 	local res, err = context.call_user(uid, "Trade.GMTradeSetBan", is_ban)
--- 	if err then
--- 		return Response(444, err, string.format("%d %d", uid, is_ban))
--- 	end
+function Console.set_trade_ban(uid, ban_end_ts)
+	ban_end_ts = moon.time() + tonumber(ban_end_ts)
+	local res, err = clusterd.call(3999, "trademgr", "Trademgr.GMTradeSetBan", uid, ban_end_ts)
+	if err then
+		return Response(444, err, uid)
+	end
 
--- 	return Response(0, "OK")
--- end
+	if res then
+		return Response(0, "OK")
+	else
+		return Response(444, "Failed", uid)
+	end
+end
 
--- function Console.set_auction_ban(uid, is_ban)
--- 	is_ban = math.tointeger(is_ban)
--- 	if is_ban ~= 0 or is_ban ~= 1 then
--- 		return Response(444, "Invalid is_ban", string.format("%d %s", uid, tostring(is_ban)))
--- 	end
--- 	local res, err = context.call_user(uid, "Auction.GMAuctionSetBan", is_ban)
--- 	if err then
--- 		return Response(444, err, string.format("%d %d", uid, is_ban))
--- 	end
+function Console.set_auction_ban(uid, ban_end_ts)
+	ban_end_ts = moon.time() + tonumber(ban_end_ts)
+	local res, err = clusterd.call(3999, "auctionmgr", "Auctionmgr.GMAuctionSetBan", uid, ban_end_ts)
+	if err then
+		return Response(444, err, uid)
+	end
 
--- 	return Response(0, "OK")
--- end
+	if res then
+		return Response(0, "OK")
+	else
+		return Response(444, "Failed", uid)
+	end
+end
 
 return Console

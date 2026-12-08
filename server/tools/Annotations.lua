@@ -4517,6 +4517,8 @@
 ---@field public last_energy_fresh_ts integer @最后一次精力每日恢复时间(每日6点判定)
 ---@field public battle_role_energy integer @当前出战角色精力(显示镜像, 权威在角色energy字段)
 ---@field public is_demo integer
+---@field public ban_trade_ts integer
+---@field public ban_auction_ts integer
 
 
 ---@class PBClientGetUsrSimInfoReqCmd
@@ -4975,6 +4977,7 @@
 ---@field Season Season
 ---@field SeasonPass SeasonPass
 ---@field Shop Shop
+---@field SkinTrade SkinTrade
 ---@field Team Team
 ---@field Trade Trade
 ---@field User User
@@ -5073,6 +5076,10 @@
 
 ---@class shopmgr_scripts
 ---@field Shopmgr Shopmgr
+
+
+---@class skintrademgr_scripts
+---@field SkinTrademgr SkinTrademgr
 
 
 ---@class teammgr_scripts
