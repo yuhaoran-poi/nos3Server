@@ -24,6 +24,35 @@ local function is_board_enabled(rank_type)
     return get_board_cfg(rank_type) ~= nil
 end
 
+-- [2026-12 修复]Redis JSON恢复的键类型归一: JSON object键必为字符串, decode后"5"/"33891"与
+-- 运行期数字键(刷新写入的period/上报写入的uid)混合→ps[数字uid]取不到条目、json.encode抛错、
+-- 数字比较抛错(见LoadRankDataFromRedis恢复处注释)。只转"可tonumber的字符串键", 其余原样保留。
+-- 返回新表(遍历中不可原地改键, 调用方以返回值替换引用)。
+local function normalize_numeric_keys(t)
+    if type(t) ~= "table" then
+        return t
+    end
+    local has_str_num_key = false
+    for k in pairs(t) do
+        if type(k) == "string" and tonumber(k) ~= nil then
+            has_str_num_key = true
+            break
+        end
+    end
+    if not has_str_num_key then
+        return t
+    end
+    local new_t = {}
+    for k, v in pairs(t) do
+        if type(k) == "string" and tonumber(k) ~= nil then
+            new_t[tonumber(k)] = v
+        else
+            new_t[k] = v
+        end
+    end
+    return new_t
+end
+
 -- 排行榜数据
 local rank_data = {}
 
@@ -601,8 +630,13 @@ function RankLogic.SaveRankDataToRedis(rank_type)
     end
 
     -- 保存排行榜数据
+    -- [2026-12 修复]encode包pcall: 混合键/异常数据时抛错曾直接炸掉调用链(如领奖confirm)
     local rank_key = string.format("rank:%d", rank_type)
-    local rank_json = json.encode(rank_data[rank_type])
+    local ok_json, rank_json = pcall(json.encode, rank_data[rank_type])
+    if not ok_json then
+        moon.error(string.format("[RankLogic] SaveRankDataToRedis encode failed: rank_type=%d, err=%s", rank_type, rank_json))
+        return ErrorCode.ServerInternalError
+    end
     local res, err = pcall(Database.saveserverdata_with_key, addr_db, rank_key, rank_json)
     if not res then
         moon.error(string.format("[RankLogic] SaveRankDataToRedis failed: rank_type=%d, err=%s", rank_type, err))
@@ -621,7 +655,13 @@ function RankLogic.SaveRankRewardToRedis(rank_type)
 
     local reward_key = string.format("rank_reward:%d", rank_type)
     if rank_reward_data[rank_type] then
-        local reward_json = json.encode(rank_reward_data[rank_type])
+        -- [2026-12 修复]encode包pcall: 曾在此抛错炸掉ConfirmBoardReward, 后续子榜没打claimed标
+        -- (打标已在内存完成, 保存失败仅影响重启后的Redis状态, 返回错误由调用方记日志继续)
+        local ok_json, reward_json = pcall(json.encode, rank_reward_data[rank_type])
+        if not ok_json then
+            moon.error(string.format("[RankLogic] SaveRankRewardToRedis encode failed: rank_type=%d, err=%s", rank_type, reward_json))
+            return ErrorCode.ServerInternalError
+        end
         local res, err = pcall(Database.saveserverdata_with_key, addr_db, reward_key, reward_json)
         if not res then
             moon.error("Save rank reward data to redis failed:", err)
@@ -700,12 +740,35 @@ function RankLogic.LoadRankDataFromRedis()
             moon.info(string.format("[RankLogic] No rank data found for type %d", rank_type))
         end
 
+        -- [2026-12 修复]恢复数据键类型归一: JSON object的key必为字符串, Redis恢复后
+        -- period键/ps玩家键全变字符串, 与运行期数字键混合会造成三类问题:
+        -- ①ps[数字uid]取不到字符串键条目(聚合领奖/打标取不到→防重失效, 同标签可重复领取)
+        -- ②json.encode混合键表抛错→ConfirmBoardReward保存中断, 后面的子榜没打claimed标
+        -- ③CleanExpiredPeriods的period数字比较遇字符串键直接抛错
+        -- 恢复后统一把可数字化的字符串键转回数字键
+        if rank_data[rank_type] then
+            for _, rank in ipairs(rank_data[rank_type]) do
+                rank.ps = normalize_numeric_keys(rank.ps)
+            end
+        end
+
         -- 加载奖励数据
         local reward_key = string.format("rank_reward:%d", rank_type)
         local res_ex, reward_json = pcall(Database.loadserverdata_with_key, addr_db, reward_key)
         if res_ex and reward_json and reward_json ~= nil and reward_json ~= "" then
             local ok, decoded = pcall(json.decode, reward_json)
             if ok then
+                -- [2026-12 修复]键归一: 期数键(period)+各子榜ps玩家键
+                decoded = normalize_numeric_keys(decoded)
+                for _, rd in pairs(decoded) do
+                    if rd and rd.sr then
+                        for _, sub_rank in pairs(rd.sr) do
+                            if sub_rank and sub_rank.ps then
+                                sub_rank.ps = normalize_numeric_keys(sub_rank.ps)
+                            end
+                        end
+                    end
+                end
                 rank_reward_data[rank_type] = decoded
             else
                 moon.error(string.format("[RankLogic] Failed to decode reward data for type %d", rank_type))
@@ -1077,7 +1140,13 @@ function RankLogic.ConfirmBoardReward(category, uid)
                     end
                 end
                 if changed then
-                    RankLogic.SaveRankRewardToRedis(rank_type)
+                    -- [2026-12 修复]保存失败只记日志继续下一个榜: 打标已在内存生效(防重立即有效),
+                    -- 保存失败仅影响重启后的Redis状态; 曾因encode抛错在此中断, 后面的子榜全部漏打标→可重复领奖
+                    local save_err = RankLogic.SaveRankRewardToRedis(rank_type)
+                    if save_err ~= ErrorCode.None then
+                        moon.error(string.format("[RankLogic] ConfirmBoardReward save failed: rank_type=%d uid=%s err=%d (claimed标记已在内存生效)",
+                            rank_type, tostring(uid), save_err))
+                    end
                 end
             end
         end

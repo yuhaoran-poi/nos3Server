@@ -465,22 +465,24 @@ end
 --===========================================================================
 
 local function confirmBoardRewardClaim(category, uid)
-    local ok, err = pcall(clusterd.call, 3004, "rank", "RankMgr.ConfirmBoardReward", {
+    local ok, res, err = pcall(clusterd.call, 3004, "rank", "RankMgr.ConfirmBoardReward", {
         category = category,
         uid = uid,
     })
-    if not ok then
-        -- 确认失败仅记录日志(快照残留可重新领取), 不影响已入包的奖励
+    -- [2026-12 修复]双通道失败检查: ①pcall异常(ok=false) ②RPC返回错误(res=nil, err≠nil——
+    -- moon cluster call远端抛错走此通道, 旧代码只查pcall异常, 这类失败被静默吞掉,
+    -- claimed标记没打全导致同标签可重复领奖(线上多发事故)。两路都打日志观测
+    if not ok or res == nil then
         moon.error(string.format("[Rank] ConfirmBoardReward failed: uid=%d, category=%d, err=%s", uid, category, tostring(err)))
     end
 end
 
 local function cancelBoardRewardClaim(category, uid)
-    local ok, err = pcall(clusterd.call, 3004, "rank", "RankMgr.CancelBoardRewardClaim", {
+    local ok, res, err = pcall(clusterd.call, 3004, "rank", "RankMgr.CancelBoardRewardClaim", {
         category = category,
         uid = uid,
     })
-    if not ok then
+    if not ok or res == nil then
         moon.error(string.format("[Rank] CancelBoardRewardClaim failed: uid=%d, category=%d, err=%s", uid, category, tostring(err)))
     end
 end
