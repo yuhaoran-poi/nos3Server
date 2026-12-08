@@ -236,6 +236,9 @@ return {
 [222] = { id=222,price1={[3]=25800},price2={},prop={[661282]=1},treasurechest={},validity_time_stamp={1764570414,1806560814},quota_type=1,quota_num=0,limited_type=1,limited_num=0,default_price1={},default_price2={} },
 [223] = { id=223,price1={[3]=3800},price2={},prop={[661283]=1},treasurechest={},validity_time_stamp={1764570414,1806560814},quota_type=1,quota_num=0,limited_type=1,limited_num=0,default_price1={},default_price2={} },
 [224] = { id=224,price1={[3]=2800},price2={},prop={[661284]=1},treasurechest={},validity_time_stamp={1764570414,1806560814},quota_type=1,quota_num=0,limited_type=1,limited_num=0,default_price1={},default_price2={} },
+[225] = { id=225,price1={},price2={},prop={[661285]=1},treasurechest={},validity_time_stamp={1764570414,1806560814},quota_type=1,quota_num=0,limited_type=1,limited_num=0,default_price1={},default_price2={} },
+[226] = { id=226,price1={},price2={},prop={[661286]=1},treasurechest={},validity_time_stamp={1764570414,1806560814},quota_type=1,quota_num=0,limited_type=1,limited_num=0,default_price1={},default_price2={} },
+[227] = { id=227,price1={},price2={},prop={[661287]=1},treasurechest={},validity_time_stamp={1764570414,1806560814},quota_type=1,quota_num=0,limited_type=1,limited_num=0,default_price1={},default_price2={} },
 [70001] = { id=70001,price1={[42]=0},price2={},prop={[841000]=1},treasurechest={},validity_time_stamp={1764570414,1806560814},quota_type=1,quota_num=0,limited_type=1,limited_num=0,default_price1={},default_price2={} },
 [70002] = { id=70002,price1={[42]=0},price2={},prop={[841001]=1},treasurechest={},validity_time_stamp={1764570414,1806560814},quota_type=1,quota_num=0,limited_type=1,limited_num=0,default_price1={},default_price2={} },
 [70003] = { id=70003,price1={[42]=0},price2={},prop={[841002]=1},treasurechest={},validity_time_stamp={1764570414,1806560814},quota_type=1,quota_num=0,limited_type=1,limited_num=0,default_price1={},default_price2={} },
@@ -339,5 +342,6 @@ return {
 [1000003] = { id=1000003,price1={},price2={},prop={[1000003]=1},treasurechest={},validity_time_stamp={1764570414,1806560814},quota_type=2,quota_num=1,limited_type=1,limited_num=0,default_price1={},default_price2={} },
 [1000004] = { id=1000004,price1={},price2={},prop={[1000004]=1},treasurechest={},validity_time_stamp={1764570414,1806560814},quota_type=2,quota_num=1,limited_type=1,limited_num=0,default_price1={},default_price2={} },
 [1000005] = { id=1000005,price1={},price2={},prop={[1000005]=1},treasurechest={},validity_time_stamp={1764570414,1806560814},quota_type=2,quota_num=1,limited_type=1,limited_num=0,default_price1={},default_price2={} },
-[1000007] = { id=1000007,price1={},price2={},prop={[1000007]=1},treasurechest={},validity_time_stamp={1764570414,1806560814},quota_type=2,quota_num=1,limited_type=1,limited_num=0,default_price1={},default_price2={} }
+[1000007] = { id=1000007,price1={},price2={},prop={[1000007]=1},treasurechest={},validity_time_stamp={1764570414,1806560814},quota_type=2,quota_num=1,limited_type=1,limited_num=0,default_price1={},default_price2={} },
+[1000008] = { id=1000008,price1={},price2={},prop={[1000008]=1},treasurechest={},validity_time_stamp={1764570414,1806560814},quota_type=2,quota_num=1,limited_type=1,limited_num=0,default_price1={},default_price2={} }
 }
