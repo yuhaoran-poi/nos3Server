@@ -127,6 +127,15 @@ function Usermgr.NotifyLogout(msg)
         return { error = "failed" }
     end
 
+    -- 同节点新旧user服务nid相同, 仅凭nid无法区分;
+    -- 注销方携带addr_user且与当前注册不符时, 说明是旧服务的过期注销, 忽略之
+    -- (不带addr_user的旧调用方走原nid校验, 保持兼容)
+    if msg.addr_user and old.addr_user and old.addr_user ~= msg.addr_user then
+        moon.warn(string.format("Usermgr.NotifyLogout ignore stale logout uid:%d old_addr:%d msg_addr:%d",
+            msg.uid, old.addr_user, msg.addr_user))
+        return { error = "success" }
+    end
+
     if context.node_info[msg.nid] then
         context.node_info[msg.nid].user_num = context.node_info[msg.nid].user_num - 1
     end

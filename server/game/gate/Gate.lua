@@ -74,13 +74,21 @@ function Gate.Kick(uid, fd, ignore_socket_event)
             -- if c.net_id then
             --     context.net_id_map[c.net_id] = nil
             -- end
-        end
 
-        if ignore_socket_event then
-            context.fd_map[c.fd] = nil
-            context.uid_map[uid] = nil
-            context.net_id_map[c.net_id] = nil
-            moon.error(string.format("Gate.Kick net_id = %d", c.net_id))
+            -- 必须在 if c 内: c 为 nil 时访问 c.fd 必崩;
+            -- 条件删除: 只清理仍指向本连接的表项, 防止误删新登录的注册
+            if ignore_socket_event then
+                if context.fd_map[c.fd] == c then
+                    context.fd_map[c.fd] = nil
+                end
+                if context.uid_map[uid] == c then
+                    context.uid_map[uid] = nil
+                end
+                if context.net_id_map[c.net_id] == c then
+                    context.net_id_map[c.net_id] = nil
+                end
+                moon.error(string.format("Gate.Kick net_id = %d", c.net_id))
+            end
         end
     end
 
@@ -121,6 +129,11 @@ function Gate.BindUser(req)
 end
 
 function Gate.BindGnId(req)
+    -- 与BindUser同模式校验: fd的auth_watch签名不符说明连接已被关闭/替换,
+    -- 拒绝其占用net_id映射, 防止伪造请求覆盖gate注册表
+    if req.sign and context.auth_watch[req.fd] ~= req.sign then
+        return false
+    end
     local c = {
         fd = req.fd,
         net_id = req.net_id

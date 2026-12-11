@@ -882,7 +882,15 @@ function User.OnDay()
     -- body
 end
 
+local exit_started = false
+
 function User.Exit()
+    -- 幂等保护: QuitOneUser与顶号等路径可能先后触发Exit,
+    -- 重复执行会双倍落库与双次NotifyLogout, 第二次直接返回
+    if exit_started then
+        return true
+    end
+    exit_started = true
     moon.warn("User.Exit uid = ", context.uid)
     local ok, err = xpcall(scripts.UserModel.Save, debug.traceback)
     if not ok then
@@ -901,8 +909,9 @@ function User.Exit()
 
     User.Logout()
 
-    -- 通知usermgr
-    local res, err_umg = clusterd.call(3999, "usermgr", "Usermgr.NotifyLogout", { uid = context.uid, nid = moon.env("NODE") })
+    -- 通知usermgr(带addr_user=moon.id: 同节点新旧user服务nid相同,
+    -- usermgr凭addr_user识别过期注销, 防止误删新登录的注册)
+    local res, err_umg = clusterd.call(3999, "usermgr", "Usermgr.NotifyLogout", { uid = context.uid, nid = moon.env("NODE"), addr_user = moon.id })
     if err_umg then
         moon.error(string.format("User.Exit err_umg = %s", json.pretty_encode(err_umg)))
     end

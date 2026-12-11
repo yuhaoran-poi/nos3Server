@@ -103,13 +103,15 @@ socket.on("close", function(fd, msg)
         context.S2D(c.ds_net_id, CmdCode["dsgatepb.DisconnectGateCmd"], DisconnectGateCmd, 0)
     end
     context.fd_map[fd] = nil
-    if c.uid then
+    -- 条件删除: 顶号后旧连接的close不应删掉新登录写入的注册表项
+    if c.uid and context.uid_map[c.uid] == c then
         context.uid_map[c.uid] = nil -- body
     end
-    if c.net_id then
+    if c.net_id and context.net_id_map[c.net_id] == c then
         context.net_id_map[c.net_id] = nil
     end
-    moon.send('lua', context.addr_auth, "Auth.Disconnect", c.uid)
+    -- 透传net_id: Auth侧按连接比对, 旧连接断开不再把新登录顶下线
+    moon.send('lua', context.addr_auth, "Auth.Disconnect", c.uid, c.net_id)
     print("client: close", fd, c.uid, data)
 end)
 

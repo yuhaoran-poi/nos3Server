@@ -317,7 +317,7 @@ local function doDSAuth(req)
         -- moon.send("lua", context.addr_dgate, "DGate.Kick", 0, req.fd)
         moon.kill(addr_dsnode)
         context.net_id_map[req.net_id] = nil
-        return { code = 2003, error = err }
+        return { code = ErrorCode.ServerInternalError, error = err }
     end
 
     if not u then
@@ -361,39 +361,41 @@ local function doAuth(req, plateform_id)
     -- moon.warn(string.format("req.uid %d", req.uid))
     -- moon.error(string.format("doAuth context.uid_map = %s", json.pretty_encode(context.uid_map)))
     local addr_user
-    if not u then
-        moon.warn(string.format("doAuth uid = %d not found", req.uid))
-        local conf = {
-            name = "user" .. req.uid,
-            file = "game/service_user.lua"
-        }
-        addr_user = moon.new_service(conf)
-        if addr_user == 0 then
-            context.openid_map[req.msg.login_data.authkey] = nil
-            return { code = 2001, error = "create user service failed!" }
-        end
-        req.addr_user = addr_user
-        req.plateform_id = plateform_id
+    if u then
+        -- 本节点顶号: 旧会话仍挂在线(在线/断线残留/幽灵会话), 主动退出旧会话后
+        -- 本次登录继续创建新服务, 不再直接拒绝, 玩家无需等60秒超时清理才能重进
+        -- 时序安全: Gate.Kick按gate侧uid_map定位旧连接踢fd; 旧连接的close事件走
+        -- net_id比对(Disconnect)与uid_map条件删除, 不会误伤本次新会话;
+        -- 旧User.Exit的NotifyLogout带旧addr_user, usermgr按addr_user忽略过期注销
+        moon.warn(string.format("doAuth take over uid = %d, old net_id = %d, new net_id = %d",
+            req.uid, u.net_id, req.net_id))
+        moon.send("lua", context.addr_gate, "Gate.Kick", req.uid)
+        QuitOneUser(u)
+    end
 
-        local ok, err = moon.call("lua", addr_user, "User.Load", req)
-        if not ok then
-            moon.error(string.format("doAuth User.Load err = %s", json.pretty_encode(err)))
-            -- User.Load 开头已向 usermgr 注册过 ApplyLogin, 杀服务前必须注销:
-            -- 否则 user_node[uid] 残留, 该玩家后续登录会被 "user already login" 拒绝
-            clusterd.send(3999, "usermgr", "Usermgr.NotifyLogout", { uid = req.uid, nid = NODE })
-            moon.kill(addr_user)
-            context.uid_map[req.uid] = nil
-            context.openid_map[req.msg.login_data.authkey] = nil
-            return { code = 2002, error = err }
-        end
-    else
-        -- 本节点顶号登录，直接重定向
-        -- moon.send("lua", context.addr_gate, "Gate.Kick", req.uid)
-        -- addr_user = u.addr_user
-        -- req.addr_user = addr_user
+    local conf = {
+        name = "user" .. req.uid,
+        file = "game/service_user.lua"
+    }
+    addr_user = moon.new_service(conf)
+    if addr_user == 0 then
         context.openid_map[req.msg.login_data.authkey] = nil
-        moon.warn(string.format("doAuth player online uid = %d context.uid_map = %s", req.uid, json.pretty_encode(context.uid_map)))
-        return { code = 2005, error = "player online" }
+        return { code = ErrorCode.ServerInternalError, error = "create user service failed!" }
+    end
+    req.addr_user = addr_user
+    req.plateform_id = plateform_id
+
+    local ok, err = moon.call("lua", addr_user, "User.Load", req)
+    if not ok then
+        moon.error(string.format("doAuth User.Load err = %s", json.pretty_encode(err)))
+        -- User.Load 开头已向 usermgr 注册过 ApplyLogin, 杀服务前必须注销:
+        -- 否则 user_node[uid] 残留, 该玩家后续登录会被 "user already login" 拒绝
+        -- 带 addr_user 供 usermgr 区分新旧服务, 忽略过期注销, 防止误删新登录的注册
+        clusterd.send(3999, "usermgr", "Usermgr.NotifyLogout", { uid = req.uid, nid = NODE, addr_user = req.addr_user })
+        moon.kill(addr_user)
+        context.uid_map[req.uid] = nil
+        context.openid_map[req.msg.login_data.authkey] = nil
+        return { code = ErrorCode.ServerInternalError, error = err }
     end
 
     local authkey, err = moon.call("lua", addr_user, "User.Login", req)
@@ -402,11 +404,12 @@ local function doAuth(req, plateform_id)
         print(authkey, err)
         --moon.send("lua", context.addr_gate, "Gate.Kick", 0, req.fd)
         -- 同上: ApplyLogin 注册残留清理
-        clusterd.send(3999, "usermgr", "Usermgr.NotifyLogout", { uid = req.uid, nid = NODE })
+        -- 带 addr_user 供 usermgr 区分新旧服务, 忽略过期注销, 防止误删新登录的注册
+        clusterd.send(3999, "usermgr", "Usermgr.NotifyLogout", { uid = req.uid, nid = NODE, addr_user = req.addr_user })
         moon.kill(addr_user)
         context.uid_map[req.uid] = nil
         context.openid_map[req.msg.login_data.authkey] = nil
-        return { code = 2003, error = err }
+        return { code = ErrorCode.ServerInternalError, error = err }
     end
 
     u = {
@@ -428,7 +431,7 @@ local function doAuth(req, plateform_id)
     if req.pull then
         print("doAuth pull", req.uid, req.net_id)
         context.openid_map[req.msg.login_data.authkey] = nil
-        return { code = 2004, error = "req.pull is true" }
+        return { code = ErrorCode.ServerInternalError, error = "req.pull is true" }
     end
 
     --req.addr_user = addr_user
@@ -442,8 +445,28 @@ local function doAuth(req, plateform_id)
     -- end
 
     db.updatelogin(context.addr_db_game, req.uid)
-    moon.send("lua", context.addr_gate, "Gate.BindUser", req)
-    
+    -- 改同步调用: BindUser失败(登录完成前客户端已断开, gate侧auth_watch已被
+    -- close事件清空)必须在此感知并回收, 否则uid_map/usermgr注册/user服务
+    -- 残留成幽灵会话, 玩家重连撞在线判定被拒, 要等60秒超时清理才能重进
+    -- BindUser为gate内纯内存操作, 正常路径同节点call往返为微秒级
+    local bind_ok, bind_err = moon.call("lua", context.addr_gate, "Gate.BindUser", req)
+    if not bind_ok then
+        -- bind_ok==false: 客户端登录中途断开; bind_ok==nil: gate通信异常
+        moon.warn(string.format("doAuth BindUser failed uid = %d, err = %s", req.uid, tostring(bind_err)))
+        -- 同User.Load失败分支的清理链(NotifyLogout带addr_user防误删新注册);
+        -- 此处uid_map/net_id_map已写入, 用条件删除防误删并发新会话的注册
+        clusterd.send(3999, "usermgr", "Usermgr.NotifyLogout", { uid = req.uid, nid = NODE, addr_user = req.addr_user })
+        moon.kill(addr_user)
+        if context.uid_map[req.uid] == u then
+            context.uid_map[req.uid] = nil
+        end
+        if context.net_id_map[req.net_id] == u then
+            context.net_id_map[req.net_id] = nil
+        end
+        context.openid_map[req.msg.login_data.authkey] = nil
+        return { code = ErrorCode.ServerInternalError, error = "bind gate failed" }
+    end
+
     -- 初始化检查数据
     moon.send("lua", addr_user, "User.InitCheckData")
 
@@ -939,10 +962,14 @@ function Auth.BindGateSuccess(uid)
     end
 end
 
-function Auth.Disconnect(uid)
+function Auth.Disconnect(uid, net_id)
     local u = context.uid_map[uid]
     -- moon.error(string.format("Auth.Disconnect begin context.uid_map = %s", json.pretty_encode(context.uid_map)))
     -- moon.error(string.format("Auth.Disconnect begin context.net_id_map = %s", json.pretty_encode(context.net_id_map)))
+    -- 带 net_id 时只处理匹配该连接的记录: 旧连接(已被顶号)的断开不应把新登录顶下线
+    if u and net_id and u.net_id ~= net_id then
+        return
+    end
     if u then
         u.logouttime = moon.time()
         QuitOneUser(u)
