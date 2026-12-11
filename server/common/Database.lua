@@ -3699,11 +3699,11 @@ function _M.addbillorder(addr, order_info)
 
     local cmd = string.format([[
         INSERT INTO mgame.bill_order (orderid, transid, steamid, uid, bill_id, bill_num,
-        bill_amount, create_ts, is_sanbox, state, update_ts)
-        VALUES (%d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d);
+        bill_amount, create_ts, is_sanbox, state, update_ts, bill_demo)
+        VALUES (%d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d);
     ]], order_info.orderid, order_info.transid, order_info.steamid, order_info.uid, order_info.bill_id,
         order_info.bill_num, order_info.bill_amount, order_info.create_ts, order_info.is_sanbox, order_info.state,
-        moon.time())
+        moon.time(), order_info.bill_demo or 0)
 
     local res, err = moon.call("lua", addr, cmd)
     if err then
@@ -3744,7 +3744,7 @@ end
 function _M.loadbillorder(addr, orderid)
     local cmd = string.format([[
         SELECT orderid, transid, steamid, uid, bill_id, bill_num,
-        bill_amount, create_ts, is_sanbox, state FROM mgame.bill_order WHERE orderid = %d;
+        bill_amount, create_ts, is_sanbox, state, bill_demo FROM mgame.bill_order WHERE orderid = %d;
     ]], orderid)
     local res, err = moon.call("lua", addr, cmd)
     if res and #res == 1 then
@@ -3759,7 +3759,7 @@ end
 function _M.loadprocessingbillorders(addr, uid, min_create_ts)
     local cmd = string.format([[
         SELECT orderid, transid, steamid, uid, bill_id, bill_num,
-        bill_amount, create_ts, is_sanbox, state FROM mgame.bill_order
+        bill_amount, create_ts, is_sanbox, state, bill_demo FROM mgame.bill_order
         WHERE uid = %d AND state IN (%d, %d) AND create_ts >= %d
         ORDER BY create_ts;
     ]], uid, BillDef.orderStatus.WAIT, BillDef.orderStatus.PAID, min_create_ts)

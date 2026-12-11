@@ -73,6 +73,9 @@ function Billmgr.CheckOrder()
                 orderid = check_data.order_info.orderid,
                 transid = check_data.order_info.transid,
             }
+            if check_data.order_info.bill_demo and check_data.order_info.bill_demo == 1 then
+                order_form.appid = serverconf.DEMO_APP_ID
+            end
             local param_tbl = {}
             for k, v in pairs(order_form) do
                 table.insert(param_tbl, string.format("%s=%s", escape(k), escape(v)))
@@ -96,7 +99,7 @@ function Billmgr.CheckOrder()
                     if rsp_data.response.params.status == 'Init' then
                         moon.info("Billmgr.CheckOrder orderid = %s, status = %s", orderid, rsp_data.response.params.status)
                     elseif rsp_data.response.params.status == 'Approved' then
-                        context.send_user(check_data.order_info.uid, "Bill.FinalizeOrder", check_data.order_info.orderid)
+                        context.send_user(check_data.order_info.uid, "Bill.FinalizeOrder", check_data.order_info.orderid, check_data.order_info.bill_demo)
                         moon.info("Billmgr.CheckOrder Approved orderid = %s, status = %s", orderid,
                             rsp_data.response.params.status)
                     elseif rsp_data.response.params.status == 'Succeeded' then

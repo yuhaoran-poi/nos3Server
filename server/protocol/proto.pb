@@ -1045,7 +1045,7 @@ lockUniqId!
 UniqItemLockEntry
 key (Rkey
 value (Rvalue:8bproto3
-Ö
+ó
 
 Bill.proto"D
 PBHeavenlyRewardCoinClaimLog
@@ -1093,11 +1093,12 @@ claimCoins
 error (	Rerror
 uid (Ruid*
 
-bills_data (2.PBBillDataR	billsData"^
+bills_data (2.PBBillDataR	billsData"{
 PBApplyBillOrderReqCmd
 uid (Ruid
 bill_id (RbillId
-bill_num (RbillNum"t
+bill_num (RbillNum
+	bill_demo (RbillDemo"t
 PBApplyBillOrderRspCmd
 code (Rcode
 error (	Rerror

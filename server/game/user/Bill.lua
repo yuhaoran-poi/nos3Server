@@ -176,7 +176,7 @@ end
 -- 单笔在途订单对账: 以Steam实时状态推进. 发货唯一入口是Bill.BillDeliver,
 -- 其内部的DB条件UPDATE(WHERE state=旧值)保证同一订单只有一个赢家, 不会重复发货
 local function ReconcileOrder(bills, order_info)
-    local json_success, rsp_data = Bill.QueryOrder(order_info.orderid, order_info.transid)
+    local json_success, rsp_data = Bill.QueryOrder(order_info.orderid, order_info.transid, order_info.bill_demo)
     if not json_success then
         moon.error("uid ReconcileOrder 查询订单失败: ", order_info.uid, order_info.orderid, tostring(rsp_data))
         return
@@ -191,7 +191,7 @@ local function ReconcileOrder(bills, order_info)
         clusterd.send(3999, "billmgr", "Billmgr.AddBill", order_info)
 
     elseif status == 'Approved' then
-        Bill.FinalizeOrder(order_info.orderid)
+        Bill.FinalizeOrder(order_info.orderid, order_info.bill_demo)
         -- finalize后由billmgr轮询收尾(下轮查到Succeeded即发货)
         clusterd.send(3999, "billmgr", "Billmgr.AddBill", order_info)
 
@@ -480,13 +480,16 @@ function Bill.BillRefund(order_info)
     return order_info.state
 end
 
-function Bill.QueryOrder(orderid, transid)
+function Bill.QueryOrder(orderid, transid, bill_demo)
     local order_form = {
         key = serverconf.STEAM_CONF.order_key,
         appid = serverconf.STEAM_CONF.appId,
         orderid = orderid,
         transid = transid,
     }
+    if bill_demo and bill_demo == 1 then
+        order_form.appid = serverconf.DEMO_APP_ID
+    end
     local param_tbl = {}
     for k, v in pairs(order_form) do
         table.insert(param_tbl, string.format("%s=%s", escape(k), escape(v)))
@@ -508,12 +511,15 @@ function Bill.QueryOrder(orderid, transid)
     return json_success, rsp_data
 end
 
-function Bill.FinalizeOrder(orderid)
+function Bill.FinalizeOrder(orderid, bill_demo)
     local order_form = {
         key = serverconf.STEAM_CONF.order_key,
         orderid = orderid,
         appid = serverconf.STEAM_CONF.appId,
     }
+    if bill_demo and bill_demo == 1 then
+        order_form.appid = serverconf.DEMO_APP_ID
+    end
     local use_url = serverconf.STEAM_CONF.finish_order_url
     if serverconf.STEAM_CONF.is_sandbox and serverconf.STEAM_CONF.is_sandbox == 1 then
         use_url = serverconf.STEAM_CONF.sandbox_finish_order_url
@@ -737,7 +743,7 @@ function Bill.PBApplyBillOrderReqCmd(req)
 
         if bills.on_order_id > 0 and cur_order_info then
             -- local ret_status = cur_order_info.state
-            local json_success, rsp_data = Bill.QueryOrder(bills.on_order_id, cur_order_info.transid)
+            local json_success, rsp_data = Bill.QueryOrder(bills.on_order_id, cur_order_info.transid, cur_order_info.bill_demo)
             if not json_success or not rsp_data then
                 return context.S2C(context.net_id, CmdCode.PBApplyBillOrderRspCmd, {
                     code = ErrorCode.OrderParsingFailed,
@@ -762,7 +768,7 @@ function Bill.PBApplyBillOrderReqCmd(req)
                         end
                         cur_order_info.state = BillDef.orderStatus.WAIT
                     elseif rsp_data.response.params.status == 'Approved' then
-                        Bill.FinalizeOrder(cur_order_info.orderid)
+                        Bill.FinalizeOrder(cur_order_info.orderid, cur_order_info.bill_demo)
 
                         cur_order_info.state = BillDef.orderStatus.WAIT
                     elseif rsp_data.response.params.status == 'Succeeded' then
@@ -859,6 +865,9 @@ function Bill.PBApplyBillOrderReqCmd(req)
         ['amount[0]'] = amount,
         ['description[0]'] = bill_cfg.description or "test bill",
     }
+    if req.msg.bill_demo and req.msg.bill_demo == 1 then
+        order_form.appid = serverconf.DEMO_APP_ID
+    end
     local use_url = serverconf.STEAM_CONF.create_order_url
     if serverconf.STEAM_CONF.is_sandbox and serverconf.STEAM_CONF.is_sandbox == 1 then
         use_url = serverconf.STEAM_CONF.sandbox_create_order_url
@@ -894,6 +903,7 @@ function Bill.PBApplyBillOrderReqCmd(req)
             create_ts = moon.time(),
             is_sanbox = serverconf.STEAM_CONF.is_sandbox or 0,
             state = BillDef.orderStatus.WAIT,
+            bill_demo = req.msg.bill_demo or 0,
         }
         local ret_rows = Database.addbillorder(context.addr_db_user, order_info)
         if ret_rows <= 0 then
@@ -957,7 +967,7 @@ function Bill.PBCheckBillOrderReqCmd(req)
     end
 
     local ret_status = cur_order_info.state
-    local json_success, rsp_data = Bill.QueryOrder(bills.on_order_id, cur_order_info.transid)
+    local json_success, rsp_data = Bill.QueryOrder(bills.on_order_id, cur_order_info.transid, cur_order_info.bill_demo)
     if not json_success or not rsp_data then
         return context.S2C(context.net_id, CmdCode.PBCheckBillOrderRspCmd, {
             code = ErrorCode.OrderParsingFailed,
@@ -971,7 +981,7 @@ function Bill.PBCheckBillOrderReqCmd(req)
                 cur_order_info.state = BillDef.orderStatus.WAIT
                 ret_status = cur_order_info.state
             elseif rsp_data.response.params.status == 'Approved' then
-                Bill.FinalizeOrder(cur_order_info.orderid)
+                Bill.FinalizeOrder(cur_order_info.orderid, cur_order_info.bill_demo)
 
                 cur_order_info.state = BillDef.orderStatus.WAIT
                 ret_status = cur_order_info.state

@@ -75,6 +75,7 @@ message PBApplyBillOrderReqCmd
     int64 uid   = 1;
     int32 bill_id   = 2;
     int32 bill_num  = 3;
+    int32 bill_demo = 4;
 }
 
 message PBApplyBillOrderRspCmd

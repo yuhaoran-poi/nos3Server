@@ -648,6 +648,7 @@
 ---@field public uid integer
 ---@field public bill_id integer
 ---@field public bill_num integer
+---@field public bill_demo integer
 
 
 ---@class PBApplyBillOrderRspCmd
