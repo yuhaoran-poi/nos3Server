@@ -57,5 +57,6 @@ return {
 [107] = { id=107,max_num=1000,day_num=10000,weak_num=50000,year_num=100000,coin_bound=0 },
 [108] = { id=108,max_num=7,day_num=10000,weak_num=50000,year_num=100000,coin_bound=107 },
 [200] = { id=200,max_num=10000,day_num=10000,weak_num=50000,year_num=100000,coin_bound=0 },
-[201] = { id=201,max_num=10000,day_num=10000,weak_num=50000,year_num=100000,coin_bound=0 }
+[201] = { id=201,max_num=10000,day_num=10000,weak_num=50000,year_num=100000,coin_bound=0 },
+[202] = { id=202,max_num=10000,day_num=10000,weak_num=50000,year_num=100000,coin_bound=0 }
 }
