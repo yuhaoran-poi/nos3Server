@@ -3497,7 +3497,7 @@ function User.OpenGift(item_cfg, msg_data, bag_change_log, add_roles)
         end
     end
     if table.size(deal_coins) > 0 then
-        err_code = scripts.Bag.DealCoins(deal_coins, bag_change_log)
+        err_code = scripts.Bag.DealCoins(deal_coins, bag_change_log, true)
         if err_code ~= ErrorCode.None then
             scripts.Bag.RollBackWithChange(bag_change_log)
             moon.error(string.format("User.OpenGift DealCoins err:\n%s", json.pretty_encode(deal_coins)))
