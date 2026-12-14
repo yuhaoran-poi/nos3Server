@@ -26,7 +26,12 @@ local maxplayers = 5
 
 -- 卡死房间自愈参数: 兜底任何原因导致的state=1僵尸房间(玩家卡号)
 local STUCK_CHECK_INTERVAL = 30  -- 僵尸房间巡检周期(秒)
-local DS_CONNECT_TIMEOUT = 60    -- DS地址下发给玩家后, DS登录中心服(ConnectRoomDS登记)的超时
+-- DS地址下发给玩家后, DS登录中心服(ConnectRoomDS登记)的超时。
+-- 注意: DS有可能从未与中心服建连(网络不可达/配置错/崩溃在loadmap后), 此时ConnectRoomDS
+-- 一直不被调用, 断链救场链(DsNode.Exit补发)不存在, 该超时是此场景的唯一兜底(不是冗余)。
+-- 时长对齐waitds原有等待窗口: failcnt>10共11次查询×≥10s间隔≈110s; 超时后房间复位,
+-- 之后才连上的迟到DS由ConnectRoomDS的state校验拒绝并击杀
+local DS_CONNECT_TIMEOUT = 110
 local ROOM_MAX_PLAY_TIME = 7200  -- 整局最大时长(秒), 超时判死锁兜底复位(副本时长上限需策划确认)
 
 ---@class Roommgr
@@ -1895,6 +1900,17 @@ function Roommgr.ConnectRoomDS(msg)
     if not room then
         moon.error("Roommgr.ConnectRoomDS room not found, roomid = ", msg.roomid)
         return { code = ErrorCode.RoomNotFound, error = "房间不存在" }
+    end
+
+    -- 迟到DS保护: DS可能极慢启动, 在启动失败自愈(110s)/GM强结/正常结束之后才连上中心服。
+    -- 此时房间已复位, 该DS上跑的是已废弃对局——拒绝注册并令其退出(ConnectRoomDS是
+    -- clusterd.send异步调用, 返回错误码无人消费, 必须主动杀)。不拦的话:
+    -- 1)注册表残留/覆盖错乱该房间救场链; 2)该DS注册后无人再杀它, Agones Pod泄漏
+    if room.room_data.state ~= 1 then
+        moon.error(string.format("Roommgr.ConnectRoomDS room not in game(late ds), roomid = %d, state = %d",
+            msg.roomid, room.room_data.state))
+        cluster.send(msg.nid, msg.addr_dsnode, "DsNode.Exit", { silent = true })
+        return { code = ErrorCode.RoomInvalidState, error = "房间不在游戏中(迟到DS)" }
     end
 
     context.roomid_addr_dsnode[msg.roomid] = {
