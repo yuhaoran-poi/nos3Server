@@ -24,6 +24,11 @@ local context = ...
 local listenfd
 local maxplayers = 5
 
+-- 卡死房间自愈参数: 兜底任何原因导致的state=1僵尸房间(玩家卡号)
+local STUCK_CHECK_INTERVAL = 30  -- 僵尸房间巡检周期(秒)
+local DS_CONNECT_TIMEOUT = 60    -- DS地址下发给玩家后, DS登录中心服(ConnectRoomDS登记)的超时
+local ROOM_MAX_PLAY_TIME = 7200  -- 整局最大时长(秒), 超时判死锁兜底复位(副本时长上限需策划确认)
+
 ---@class Roommgr
 local Roommgr = {
     notify_uids = {},
@@ -56,6 +61,13 @@ function Roommgr.Init()
         while true do
             moon.sleep(30000) -- 每30秒检查一次
             Roommgr.CheckAwayPlayers()
+        end
+    end)
+    -- 卡死房间自愈巡检: 兜底DS启动失败/网络分区/DS假死等导致的state=1僵尸房间
+    moon.async(function()
+        while true do
+            moon.sleep(STUCK_CHECK_INTERVAL * 1000)
+            Roommgr.CheckStuckRooms()
         end
     end)
 
@@ -185,13 +197,20 @@ function Roommgr.CheckWaitDSRooms()
     return allocated_rooms, fail_rooms
 end
 
+-- 强制结束一局(卡死房间自愈/GM命令共用), 前向声明: NotifyDsRooms的fail分支
+-- (分配失败)也要复用, 定义在下方
+local force_end_play
+
 function Roommgr.NotifyDsRooms(allocated_rooms, fail_rooms)
     for roomid, allocate_info in pairs(allocated_rooms) do
-        
+
         local room = context.rooms[roomid]
-        if room then
+        -- state==1防御: 房间可能已被GM强结/自愈复位(waitds残留场景), 不下发死地址
+        if room and room.room_data.state == 1 then
             room.room_data.ds_address = allocate_info.ds_address
             room.room_data.ds_ip = allocate_info.ds_ip
+            -- 记地址下发时刻: 供卡死房间巡检判定"DS超时未登录中心服"的启动失败型
+            room.room_data.ds_notify_ts = moon.time()
 
             local notify_uids = {}
             for _, player in pairs(room.players) do
@@ -212,22 +231,11 @@ function Roommgr.NotifyDsRooms(allocated_rooms, fail_rooms)
     for roomid, fail_info in pairs(fail_rooms) do
         local room = context.rooms[roomid]
         if room then
-            local notify_uids = {}
-            for _, player in pairs(room.players) do
-                table.insert(notify_uids, player.mem_info.uid)
-            end
-            -- context.send_users(notify_uids, {}, "Room.OnEnterDs", {
-            --     roomid = roomid,
-            --     ds_address = fail_info.ds_address,
-            --     ds_ip = fail_info.ds_ip,
-            -- })
-            context.send_users(notify_uids, {}, "Room.OnRoomInfoSync", {
-                roomid = room.room_data.roomid,
-                sync_type = RoomDef.SyncType.GameStartFailed,
-            })
-
-            room.room_data.state = 0
-            room.room_data.is_open = room.room_data.last_start_is_open
+            -- 分配失败与启动失败共用复位路径(force_end_play的启动失败型分支):
+            -- GameStartFailed通知/非暂离保持ready/暂离者补进定时退出列表/清early_retreat/
+            -- 复位start_ts与redis持久化。此前fail分支不处理暂离者, 预备期离线玩家
+            -- 会挂着is_ready=2卡死下次开局的全员is_ready==1校验
+            force_end_play(roomid, "waitds:allocate_failed")
         end
     end
 end
@@ -1760,6 +1768,7 @@ function Roommgr.StartGame(req)
 
     -- 更新房间状态
     room.room_data.state = 1   -- 游戏中状态
+    room.room_data.start_ts = moon.time() -- 开局时刻: 供卡死房间巡检判定整局超时(死锁兜底)
     room.room_data.last_start_is_open = room.room_data.is_open
     room.room_data.is_open = 0 -- 游戏开始后关闭房间
 
@@ -1896,6 +1905,131 @@ function Roommgr.ConnectRoomDS(msg)
     return { code = ErrorCode.None, error = "连接房间DS成功" }
 end
 
+-- 强制结束一局(卡死房间自愈/GM命令共用): 复位语义与正常PlayEnd严格对齐
+-- 房间: state=0, is_open恢复开局前值, 清ds_address/ds_ip与时间戳
+-- 玩家: 整局死锁型(DS已登记)走PlayEnd语义——NotifyPlayEnd拉玩家回房间态,
+--       ready重置(房主1/成员0), 暂离者(is_ready=2)进定时退出列表, 清early_retreat;
+--       启动失败型(DS从未登记)走waitds分配失败分支语义——GameStartFailed通知,
+--       不动ready(全员仍为准备态, 玩家可立即重开, 与NotifyDsRooms fail分支一致)
+-- DS:   清roomid_addr_dsnode并以silent通知DsNode.Exit让其自杀交还Agones(不复位后
+--       不补发PlayEnd); 若此后仍有旧PlayEnd到达, 会被state~=1与roomid_addr_dsnode双重校验拦截
+-- 竞态: 入口二次校验state==1——扫描到复位之间对局可能已正常结束, 已复位则跳过
+force_end_play = function(roomid, reason)
+    local room = context.rooms[roomid]
+    if not room or room.room_data.state ~= 1 then
+        return false, "room not in game"
+    end
+
+    -- 作废waitds中的分配请求(GM可强结分配中的房间): 不清的话分配结果稍后到达,
+    -- NotifyDsRooms会把死地址下发给已复位的房间
+    context.waitds_roomids[roomid] = nil
+
+    local addr_info = context.roomid_addr_dsnode[roomid]
+    local notify_uids = {}
+    for _, player in pairs(room.players) do
+        table.insert(notify_uids, player.mem_info.uid)
+    end
+
+    if addr_info then
+        -- 整局死锁型: 对齐PlayEnd的玩家通知(客户端从DS回房间态, OutPlay会
+        -- 通知DS退出并恢复is_online/好友状态, GameEnd sync解锁lock_item_role)
+        context.send_users(notify_uids, {}, "User.NotifyPlayEnd", {
+            roomid = roomid,
+            need_exit_room = false,
+        })
+    else
+        -- 启动失败型: 玩家拿死地址卡在进副本, 对齐分配失败分支(客户端已处理:
+        -- GameStartFailed sync会解锁lock_item_role并回到房间界面)
+        context.send_users(notify_uids, {}, "Room.OnRoomInfoSync", {
+            roomid = roomid,
+            sync_type = RoomDef.SyncType.GameStartFailed,
+        })
+    end
+
+    -- 玩家状态复位(两种类型统一处理暂离与提前撤退残留):
+    -- AwayRoom无state检查, 战斗预备期(分配等待/下发等待)即可标is_ready=2且不进
+    -- away列表——不补录会永远挂着暂离态, 卡死下次开局的全员is_ready==1校验;
+    -- EarlyRetreat只查state==1, 预备期也可设置, 残留必须清零
+    for _, player in pairs(room.players) do
+        if player.is_ready == 2 then
+            -- 暂离玩家补进定时退出列表(与PlayEnd的away_room一致, 5分钟后SystemKick)
+            local scope <close> = lock_away_uid()
+            context.away_uids[player.mem_info.uid] = {
+                roomid = roomid,
+                away_time = moon.time(),
+            }
+        elseif addr_info then
+            -- 整局死锁型: 战后回未准备态(房主默认就绪, 与PlayEnd一致)
+            if player.mem_info.uid == room.room_data.master_id then
+                player.is_ready = 1
+            else
+                player.is_ready = 0
+            end
+        end
+        -- else 启动失败型: 非暂离玩家保持ready(开局时全员1, 可立即重开,
+        -- 与waitds分配失败分支语义一致)
+        player.is_early_retreat = 0
+    end
+
+    -- 房间状态复位(两种类型共用, 与PlayEnd一致)
+    -- 注: room_data为const保护表, 时间戳清零用0而非nil(nil会让key缺失, 再写触发只读保护)
+    room.room_data.state = 0
+    room.room_data.is_open = room.room_data.last_start_is_open
+    room.room_data.ds_address = ""
+    room.room_data.ds_ip = ""
+    room.room_data.start_ts = 0
+    room.room_data.ds_notify_ts = 0
+
+    -- redis持久化(与PlayEnd一致)
+    local room_tags = {
+        is_open = room.room_data.is_open,
+        chapter = room.room_data.chapter,
+        difficulty = room.room_data.difficulty,
+    }
+    local redis_data = table.copy(room.room_data, true)
+    redis_data.pwd = nil
+    redis_data.playercnt = #room.players
+    redis_data.master_id = room.master_id
+    redis_data.master_name = room.master_name
+    Database.upsert_room(context.addr_db_server, roomid, room_tags, redis_data)
+
+    -- 清DS注册并通知DS退出(silent: 复位已在中心服完成, DS无需再补发PlayEnd)
+    context.roomid_addr_dsnode[roomid] = nil
+    if addr_info then
+        cluster.send(addr_info.nid, addr_info.addr_dsnode, "DsNode.Exit", { silent = true })
+    end
+
+    moon.error(string.format("Roommgr force_end_play roomid = %d, reason = %s, players = %d",
+        roomid, reason, #notify_uids))
+    return true
+end
+
+-- 卡死房间巡检: 兜底任何原因导致的state=1僵尸房间
+--  a) 启动失败型: DS地址已下发, 但超时未登录中心服(未登记roomid_addr_dsnode)
+--     ——覆盖DS启动阶段崩溃/Pod被杀, dgate无条目可报的窗口
+--  b) 整局死锁型: DS已登记但整局远超最大时长——覆盖半开连接/UE5假死,
+--     dgate收不到close事件、断链救场链(DsNode.Exit补发PlayEnd)永不触发的窗口
+-- 不误杀: waitds分配中的房间、正常时长内、无时间戳的存量局(0=未打点, 改动上线前已在打的旧房间)
+function Roommgr.CheckStuckRooms()
+    local now = moon.time()
+    local stuck = {}
+    for roomid, room in pairs(context.rooms) do
+        if room.room_data.state == 1 and not context.waitds_roomids[roomid] then
+            if not context.roomid_addr_dsnode[roomid] then
+                if room.room_data.ds_notify_ts > 0 and now - room.room_data.ds_notify_ts > DS_CONNECT_TIMEOUT then
+                    stuck[#stuck + 1] = { roomid = roomid, reason = "ds_not_connected" }
+                end
+            elseif room.room_data.start_ts > 0 and now - room.room_data.start_ts > ROOM_MAX_PLAY_TIME then
+                stuck[#stuck + 1] = { roomid = roomid, reason = "play_timeout" }
+            end
+        end
+    end
+    for _, item in ipairs(stuck) do
+        force_end_play(item.roomid, "stuck:" .. item.reason)
+    end
+    return #stuck
+end
+
 function Roommgr.PlayEnd(msg)
     moon.warn("Roommgr.PlayEnd roomid = ", msg.roomid)
     local room = context.rooms[msg.roomid]
@@ -1925,6 +2059,9 @@ function Roommgr.PlayEnd(msg)
     room.room_data.is_open = room.room_data.last_start_is_open -- 游戏结束后恢复房间
     room.room_data.ds_address = ""
     room.room_data.ds_ip = ""
+    -- 清自愈巡检时间戳(用0而非nil, const表key缺失后再写会触发只读保护)
+    room.room_data.start_ts = 0
+    room.room_data.ds_notify_ts = 0
 
     local send_data = {
         roomid = msg.roomid,
@@ -2374,6 +2511,22 @@ end
 
 function Roommgr.GMAddBanGameMode(game_mode_id)
     context.ban_game_modes[game_mode_id] = true
+end
+
+-- GM强制结束一局: 传roomid, 或传uid经uid_roomid定位, 紧急解卡死号, 无需重启roommgr
+-- 复位语义与自愈巡检一致(玩家/房间状态恢复对齐PlayEnd/分配失败分支)
+function Roommgr.GMForceEndRoom(roomid, uid)
+    if not roomid and uid then
+        roomid = context.uid_roomid[uid]
+    end
+    if not roomid then
+        return { code = ErrorCode.RoomNotFound, error = "房间不存在(uid未在房间或roomid无效)" }
+    end
+    local ok, reason = force_end_play(roomid, "gm_force")
+    if not ok then
+        return { code = ErrorCode.RoomInvalidState, error = "房间不在游戏中或不存在" }
+    end
+    return { code = ErrorCode.None, error = "强制结束成功", roomid = roomid }
 end
 
 function Roommgr.GMRemoveBanGameMode(game_mode_id)

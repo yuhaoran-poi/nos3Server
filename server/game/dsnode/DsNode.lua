@@ -146,11 +146,15 @@ end
 
 -- moon.quit()
 -- return true
-function DsNode.Exit()
+function DsNode.Exit(msg)
     -- 如果是副本则通知RoomMgr
     if context.dsid > 10000 then
         if context.is_end then
             moon.warn("ds is play end", context.dsid)
+        elseif msg and msg.silent then
+            -- 中心服主动强杀(卡死房间自愈/GM强结): 复位已在中心服完成, 不补发PlayEnd
+            -- (此前强杀链路也会补发一次, 到达中心服后被注册校验拦截, 行为无害但语义多余)
+            moon.warn("ds force exit by center, roomid = ", context.dsid)
         else
             -- 补发救场: 该 dsnode 未处理过结束上报(is_end=false)连接即断开。
             -- 注意此路径假设"连接断开=对局死亡", 若 DS 只是闪断后重连, 会把进行中的

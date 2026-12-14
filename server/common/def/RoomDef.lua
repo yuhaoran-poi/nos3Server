@@ -56,6 +56,10 @@ local defaultPBRoomInfo = {
     ds_ip = "",
     last_start_is_open = 0,
     use_tags = 1,
+    -- 卡死房间自愈巡检时间戳(PBRoomInfo经LuaExt.const只读保护, 新增key会触发
+    -- __newindex报错, 必须在模板中预置; 0=未打点)
+    start_ts = 0,     -- 本局开局时刻
+    ds_notify_ts = 0, -- DS地址下发给玩家的时刻
 }
 
 local defaultPBRoomWholeInfo = {
