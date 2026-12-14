@@ -177,6 +177,7 @@ local function isNewRefreshTime(lastTime)
     return false
 end
 
+-- 修改
 -- 判断是否是新的一周（周一0点后）
 -- 修复(2026-12): 原实现的"wday回退=跨周"在周日(wday=1, Lua星期起点)恒比周内任何一天小,
 -- 导致每个周日凌晨误判跨周提前刷新(玩家周日凌晨即可领上期奖励, 且周一会再刷一次,
