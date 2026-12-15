@@ -513,7 +513,8 @@ function User.InitCheckData()
     User.NotifyGameReturnItems()
     -- test
     scripts.Bill.CheckDLC()
-    scripts.ChatProxy.PushHistoryMsgs()
+    -- 注: 聊天历史消息推送在ChatProxy.Online(客户端Login的Online批次)触发,
+    -- 此处(Auth.BindUser后立即执行)chat_online未置位, 推早了永远不生效
 end
 
 function User.Init()
@@ -863,15 +864,15 @@ function User.NotifyGameReturnItems()
         end
         -- LPOP即删, 发放失败必须回推队尾留待下次登录重试, 否则道具丢失;
         -- break防止同因失败(如邮件配置错误)在同一次循环里反复失败
-        -- local ok, ret = xpcall(scripts.Room.GameReturnItems, debug.traceback, return_info)
-        -- if not ok then
-        --     moon.error("NotifyGameReturnItems xpcall err:", ret)
-        --     ret = false
-        -- end
-        -- if ret ~= true then
-        --     Database.BattleListPushRight(context.addr_db_redis, Database.GetBattleReturnKey(), context.uid, return_info)
-        --     break
-        -- end
+        local ok, ret = xpcall(scripts.Room.GameReturnItems, debug.traceback, return_info)
+        if not ok then
+            moon.error("NotifyGameReturnItems xpcall err:", ret)
+            ret = false
+        end
+        if ret ~= true then
+            Database.BattleListPushRight(context.addr_db_redis, Database.GetBattleReturnKey(), context.uid, return_info)
+            break
+        end
     end
 end
 

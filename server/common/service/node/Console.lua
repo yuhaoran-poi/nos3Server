@@ -848,4 +848,25 @@ function Console.set_auction_ban(uid, ban_end_ts)
 	end
 end
 
+-- GM强制结束指定房间(解卡死号): 参数为roomid或uid(二选一, 传uid时经uid_roomid定位)
+-- 复位语义与卡死房间自愈巡检一致: 玩家收结束通知回房间态, 房间恢复开局前状态
+function Console.force_end_room(roomid, uid)
+	local rid, u
+	if roomid and tonumber(roomid) then
+		rid = tonumber(roomid)
+	elseif uid and tonumber(uid) then
+		u = tonumber(uid)
+	else
+		return Response(444, "roomid or uid required")
+	end
+	local res, err = clusterd.call(3999, "roommgr", "Roommgr.GMForceEndRoom", rid, u)
+	if err then
+		return Response(444, err)
+	end
+	if res and res.code == 0 then
+		return Response(0, "OK", res.roomid)
+	end
+	return Response(444, res and res.error or "Failed")
+end
+
 return Console

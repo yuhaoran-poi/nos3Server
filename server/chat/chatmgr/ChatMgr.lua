@@ -40,9 +40,9 @@ function ChatMgr.Start()
     -- 创建系统聊天频道
     ChatMgr.CreateSystemChannel()
     -- 创建世界聊天频道
-    ChatMgr.CreateWorldChannel(serverconf.WORLD_ID or 100)
+    ChatMgr.CreateWorldChannel(serverconf.WORLD_ID or 1)
     -- 创建招募聊天频道
-    ChatMgr.CreateRecruitChannel(serverconf.RECRUIT_CHANNEL_ID or 101)
+    ChatMgr.CreateRecruitChannel(serverconf.RECRUIT_CHANNEL_ID or 1)
     return true
 end
 

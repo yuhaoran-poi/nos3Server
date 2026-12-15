@@ -41,7 +41,7 @@ function Client:enter_city()
         uid = 10001,
         cityid = 1
     }
-    local retxx = LuaPanda and LuaPanda.BP and LuaPanda.BP()
+    -- local retxx = LuaPanda and LuaPanda.BP and LuaPanda.BP()
     self:send("PBEnterCityReqCmd", req_msg, function(msg)
         print("rpc PBEnterCityRspCmd ret = ", self.index, msg)
         print_r(msg)
@@ -118,7 +118,7 @@ function Client:add_items_city_player(uid, cityid)
     table.insert(req_msg.simple_items, item_8)
     table.insert(req_msg.simple_items, item_9)
 
-    local retxx = LuaPanda and LuaPanda.BP and LuaPanda.BP()
+    -- local retxx = LuaPanda and LuaPanda.BP and LuaPanda.BP()
     self:send("PBAddItemsCityPlayerReqCmd", req_msg, function(msg)
         print("rpc PBAddItemsCityPlayerRspCmd ret = ", self.index, msg)
         print_r(msg)

@@ -273,6 +273,10 @@ function ChatProxy.Online()
     if DB.guild_id ~= 0 then
         ChatLogic.JoinGuildChannel(DB.guild_id, context.uid)
     end
+    -- 登录在线批次的最后推送历史消息: 必须在此处(而非User.InitCheckData)调用——
+    -- InitCheckData在Auth.BindUser后立即执行, 早于客户端Login触发Online批次,
+    -- 那时chat_online尚未置位, PushHistoryMsgs的开头校验会直接return, 推送永不触发
+    ChatProxy.PushHistoryMsgs()
 end
 
 function ChatProxy.PushHistoryMsgs()

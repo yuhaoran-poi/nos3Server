@@ -172,7 +172,7 @@ function Client:addlogin(index)
 end
 
 function Client:addbot(index,isds)
-    local ret = LuaPanda and LuaPanda.BP and LuaPanda.BP()
+    -- local ret = LuaPanda and LuaPanda.BP and LuaPanda.BP()
     index = tonumber(index) or 1
     local robot = nil
     if isds then

@@ -159,6 +159,22 @@ local function run(node_conf)
         -- }
     }
 
+    local function register_chat_channels()
+        local ChatLogic = require("common.logic.ChatLogic") --聊天逻辑
+        local world_id = serverconf.WORLD_ID or 1
+        local recruit_id = serverconf.RECRUIT_CHANNEL_ID or 1
+        local node_id = moon.env("NODE")
+        local addr_gate = moon.queryservice("gate")
+        local ok_code = common.ErrorCode.None
+        local res_w = ChatLogic.AddWorldChannelGameNode(node_id, addr_gate, world_id)
+        local res = ChatLogic.AddSystemChannelGameNode(node_id, addr_gate)
+        local res_recruit = ChatLogic.AddRecruitChannelGameNode(node_id, addr_gate, recruit_id)
+        return res_w and res_w.code == ok_code
+            and res and res.code == ok_code
+            and res_recruit and res_recruit.code == ok_code
+    end
+
+    local chat_reg_ok = false
     local function Start()
         if moon.queryservice("db_game") > 0 then
             CreateTable(moon.queryservice("db_game"))
@@ -199,11 +215,8 @@ local function run(node_conf)
             addr_gate = moon.queryservice("gate"),
         }
         assert(moon.call("lua", moon.queryservice("node"), "Console.Notify_nodemgr", nodeinfo))
-        local ChatLogic = require("common.logic.ChatLogic") --聊天逻辑
-        -- 加入世界聊天频道
-        local res_w = ChatLogic.AddWorldChannelGameNode(moon.env("NODE"), moon.queryservice("gate"), serverconf.WORLD_ID)
-        local res = ChatLogic.AddSystemChannelGameNode(moon.env("NODE"), moon.queryservice("gate"))
-        local res_recruit = ChatLogic.AddRecruitChannelGameNode(moon.env("NODE"), moon.queryservice("gate"), serverconf.RECRUIT_CHANNEL_ID)
+        -- 加入世界/系统/招募聊天频道，并在chat服务重启或晚起时自动重试/保活
+        chat_reg_ok = register_chat_channels()
 
         -- local retxx = LuaPanda and LuaPanda.BP and LuaPanda.BP()
         -- GameCfg.Load()
@@ -224,6 +237,7 @@ local function run(node_conf)
     end
 
     local server_ok = false
+    local shutting_down = false
     local addrs = {}
 
     moon.async(function()
@@ -244,18 +258,30 @@ local function run(node_conf)
             return
         end
         server_ok = true
+
+        moon.async(function()
+            local all_ok = chat_reg_ok
+            while not shutting_down do
+                moon.sleep(all_ok and 30000 or 3000)
+                if shutting_down then
+                    break
+                end
+                all_ok = register_chat_channels()
+            end
+        end)
     end)
 
     ---注册进程退出信号处理
     moon.shutdown(function()
         print("receive shutdown")
+        shutting_down = true
         moon.async(function()
             if server_ok then
                 -- 退出世界聊天频道
                 local ChatLogic = require("common.logic.ChatLogic") --聊天逻辑
-                ChatLogic.RemoveWorldChannelGameNode(moon.env("NODE"), serverconf.WORLD_ID)
+                ChatLogic.RemoveWorldChannelGameNode(moon.env("NODE"), serverconf.WORLD_ID or 1)
                 ChatLogic.RemoveSystemChannelGameNode(moon.env("NODE"))
-                ChatLogic.RemoveRecruitChannelGameNode(moon.env("NODE"), serverconf.RECRUIT_CHANNEL_ID)
+                ChatLogic.RemoveRecruitChannelGameNode(moon.env("NODE"), serverconf.RECRUIT_CHANNEL_ID or 1)
                 -- 通知节点管理器
                 assert(moon.call("lua", moon.queryservice("dgate"), "DGate.Shutdown"))
                 assert(moon.call("lua", moon.queryservice("gate"), "Gate.Shutdown"))
