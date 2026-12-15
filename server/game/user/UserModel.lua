@@ -28,12 +28,20 @@ function UserModel.Create(data)
     return data
 end
 
+---是否存在待存档数据: 属性脏(dirty)或任一业务模块脏(dirty_module)。
+---定时存档必须同时检查两套标记——此前只查dirty, 纯模块修改(读邮件/任务等
+---84处AddDirtyModule调用)在属性不变期间永远不会定时落库, 只能靠退出时全量保存,
+---服务器崩溃时丢失窗口=整个会话时长
+local function HasDirtyData()
+    return dirty or next(UserModel.dirty_module) ~= nil
+end
+
 function UserModel.SaveRun()
     ---定义自动存储
     moon.async(function()
         while true do
             moon.sleep(10000)
-            if dirty then
+            if HasDirtyData() then
                 local ok, err = xpcall(UserModel.Save, debug.traceback, true)
                 if not ok then
                     moon.error(err)
@@ -46,24 +54,30 @@ end
 ---需要立刻保存重要数据时,使用这个函数,参数使用默认值即可
 ---@param checkDirty? boolean
 function UserModel.Save(checkDirty)
-    if checkDirty and not dirty then
+    if checkDirty and not HasDirtyData() then
         return
     end
 
     --Database.saveuserdata(context.addr_db_user, DBData.user_data.user_id, DBData.user_data)
     if dirty then
-        Database.saveuser_attr(context.addr_db_user, DBData.user_attr.uid, DBData.user_attr)
+        -- 先清标记再存档: saveuser_attr是moon.call, 等待DB返回(yield)期间本服务其他协程
+        -- 可能修改属性并重新置dirty; 若存完再清, 会把等待期间置的新标记覆盖掉——
+        -- 该次修改既不在本次快照(编码于yield前)又丢失重存标记
         dirty = false
+        Database.saveuser_attr(context.addr_db_user, DBData.user_attr.uid, DBData.user_attr)
     end
-    if table.size(UserModel.dirty_module) > 0 then
-        for module_name, extra_params in pairs(UserModel.dirty_module) do
+    if next(UserModel.dirty_module) then
+        -- 先换新表再存档(快照语义): 当前各模块TimingSave均为moon.send无yield, 但若未来
+        -- 某模块改用moon.call, yield期间AddDirtyModule写入的标记会被循环后的整表替换吞掉
+        local dirty_modules = UserModel.dirty_module
+        UserModel.dirty_module = {}
+        for module_name, extra_params in pairs(dirty_modules) do
             if module_name == "Bag" then
                 scripts.Bag.TimingSave(extra_params)
             else
                 scripts[module_name].TimingSave()
             end
         end
-        UserModel.dirty_module = {}
     end
 end
 
