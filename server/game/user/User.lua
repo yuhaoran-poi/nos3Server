@@ -513,6 +513,7 @@ function User.InitCheckData()
     User.NotifyGameReturnItems()
     -- test
     scripts.Bill.CheckDLC()
+    scripts.ChatProxy.PushHistoryMsgs()
 end
 
 function User.Init()

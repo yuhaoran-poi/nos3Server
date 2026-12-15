@@ -21,8 +21,39 @@ local scripts = context.scripts
 
 
 
+local BROADCAST_INTERVAL_MS = 200
+local WORLD_HISTORY_MAX = 30
+local RECRUIT_HISTORY_MAX = 20
+local RECRUIT_HISTORY_TTL = 600 -- 10分钟有效期
+
 ---@class ChatChannel
 local ChatChannel = {}
+
+local function prune_history(now_ts)
+    if context.channel_type == ChatEnum.EChannelType.CHANNEL_TYPE_RECRUIT then
+        local valid_msgs = {}
+        for _, v in ipairs(context.history_msgs) do
+            local send_time = v.chat_msg and v.chat_msg.send_time
+            if not send_time or (now_ts - send_time <= RECRUIT_HISTORY_TTL) then
+                table.insert(valid_msgs, v)
+            end
+        end
+        context.history_msgs = valid_msgs
+    end
+
+    local max_len = 0
+    if context.channel_type == ChatEnum.EChannelType.CHANNEL_TYPE_WORLD then
+        max_len = WORLD_HISTORY_MAX
+    elseif context.channel_type == ChatEnum.EChannelType.CHANNEL_TYPE_RECRUIT then
+        max_len = RECRUIT_HISTORY_MAX
+    end
+
+    if max_len > 0 then
+        while #context.history_msgs > max_len do
+            table.remove(context.history_msgs, 1)
+        end
+    end
+end
 
 function ChatChannel.Init()
     return true
@@ -37,10 +68,11 @@ function ChatChannel.InitData(channel_id, channel_type, channel_addr)
     context.channel_id = channel_id
     context.channel_type = channel_type
     context.channel_addr = channel_addr
-    -- 创建一个协程，每秒发送并清空频道消息
+    context.history_msgs = context.history_msgs or {}
+    -- 创建一个协程，定时发送并清空频道消息
     moon.async(function()
         while true do
-            moon.sleep(1000) -- 每秒发送一次
+            moon.sleep(BROADCAST_INTERVAL_MS) -- 缩短广播攒批间隔，降低发送延迟
             local scope <close> = lock()
             if #context.channel_msgs > 0 then
                 -- 判断是否系统消息频道
@@ -91,14 +123,34 @@ end
 function ChatChannel.AddMsg(msg)
     local scope <close> = lock()
     table.insert(context.channel_msgs, msg)
+    if context.channel_type == ChatEnum.EChannelType.CHANNEL_TYPE_WORLD
+        or context.channel_type == ChatEnum.EChannelType.CHANNEL_TYPE_RECRUIT then
+        table.insert(context.history_msgs, msg)
+        prune_history(moon.time())
+    end
     moon.info("ChatChannel.AddMsg msg = ", msg, " channel_id = ", context.channel_id, " channel_type = ",
     context.channel_type)
     return true
 end
+function ChatChannel.GetHistoryMsgs(uid)
+    local scope <close> = lock()
+    local now_ts = moon.time()
+    prune_history(now_ts)
+    local infos = {}
+    for _, v in ipairs(context.history_msgs) do
+        if v.chat_msg and (not v.blacks or not v.blacks[uid]) then
+            table.insert(infos, v.chat_msg)
+        end
+    end
+    return infos
+end
 function ChatChannel.AddGameNode(node_id,gate_addr)
     local scope <close> = lock()
+    local changed = context.game_nodes[node_id] ~= gate_addr
     context.game_nodes[node_id] = gate_addr
-    moon.info("ChatChannel.AddGameNode node_id = ", node_id, " gate_addr = ", gate_addr, " channel_id = ", context.channel_id, " channel_type = ", context.channel_type)
+    if changed then
+        moon.info("ChatChannel.AddGameNode node_id = ", node_id, " gate_addr = ", gate_addr, " channel_id = ", context.channel_id, " channel_type = ", context.channel_type)
+    end
     return true
 end
 function ChatChannel.RemoveGameNode(node_id)

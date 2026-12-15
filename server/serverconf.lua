@@ -28,6 +28,7 @@ local conf = {
     STEAM_APP_ID = 2490960,
     STEAM_APP_KEY = "b29fb75dd1a08b2fe5ddac3d57f610ec5abebc8492d1c1d6d699ff341902d650",
     WORLD_ID = 100,
+    RECRUIT_CHANNEL_ID = 101,
     TEST_MODE = true,
     STEAM_CONF = {
         order_key = "DF94964FDF6066DEA240B8ED9FCF9CDE",

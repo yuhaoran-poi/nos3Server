@@ -267,13 +267,48 @@ function ChatProxy.OnLeaveChannel(channel_type)
 end
 
 function ChatProxy.Online()
+    context.chat_online = true
+    context.chat_online_seq = (context.chat_online_seq or 0) + 1
     local DB = scripts.UserModel.GetUserAttr()
     if DB.guild_id ~= 0 then
         ChatLogic.JoinGuildChannel(DB.guild_id, context.uid)
     end
 end
 
+function ChatProxy.PushHistoryMsgs()
+    local seq = context.chat_online_seq
+    local net_id = context.net_id
+    local uid = context.uid
+    if not context.chat_online or not net_id or net_id == 0 then
+        return
+    end
+
+    moon.async(function()
+        local world_infos = ChatLogic.GetWorldHistoryMsgs(uid)
+        local recruit_infos = ChatLogic.GetRecruitHistoryMsgs(uid)
+        if not context.chat_online or context.chat_online_seq ~= seq or context.net_id ~= net_id then
+            return
+        end
+
+        local all_infos = {}
+        for _, info in ipairs(world_infos) do
+            table.insert(all_infos, info)
+        end
+        for _, info in ipairs(recruit_infos) do
+            table.insert(all_infos, info)
+        end
+        if #all_infos > 0 then
+            table.sort(all_infos, function(a, b)
+                return (a.send_time or 0) < (b.send_time or 0)
+            end)
+            context.S2C(net_id, CmdCode.PBChatSynCmd, { infos = all_infos }, 0)
+        end
+    end)
+end
+
 function ChatProxy.Offline()
+    context.chat_online = false
+    context.chat_online_seq = (context.chat_online_seq or 0) + 1
     local DB = scripts.UserModel.GetUserAttr()
     if DB.guild_id ~= 0 then
         ChatLogic.LeaveGuildChannel(DB.guild_id, context.uid)

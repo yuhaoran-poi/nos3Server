@@ -10,6 +10,7 @@ local context = {
     channel_addr = 0,
     memember_uids = {}, -- 频道玩家
     channel_msgs = {},  -- 频道消息
+    history_msgs = {},  -- 历史频道消息
     game_nodes = {},    -- 游戏节点
     scripts = {},
 }

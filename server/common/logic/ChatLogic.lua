@@ -66,12 +66,40 @@ function ChatLogic.SendMsgToChannel(channel_addr, to_msg)
 end
 
 function ChatLogic.SendMsgToWorld(to_msg)
-    cluster.send(CmdEnum.FixedNodeId.CHAT, "chatmgr", "ChatMgr.SendWorldChannelMsg", to_msg, serverconf.WORLD_ID)
+    cluster.send(CmdEnum.FixedNodeId.CHAT, "chatmgr", "ChatMgr.SendWorldChannelMsg", to_msg, serverconf.WORLD_ID or 100)
 end
 
 -- 发送消息到招募频道
 function ChatLogic.SendMsgToRecruit(to_msg)
-    cluster.send(CmdEnum.FixedNodeId.CHAT, "chatmgr", "ChatMgr.SendRecruitChannelMsg", to_msg, serverconf.RECRUIT_CHANNEL_ID)
+    cluster.send(CmdEnum.FixedNodeId.CHAT, "chatmgr", "ChatMgr.SendRecruitChannelMsg", to_msg, serverconf.RECRUIT_CHANNEL_ID or 101)
+end
+
+-- 拉取世界频道历史消息
+function ChatLogic.GetWorldHistoryMsgs(uid)
+    local res, err = cluster.call(CmdEnum.FixedNodeId.CHAT, "chatmgr", "ChatMgr.GetWorldHistoryMsgs", serverconf.WORLD_ID or 100, uid)
+    if not res then
+        moon.warn("get world history msgs failed: ", err)
+        return {}
+    end
+    if res.code ~= ErrorCode.None then
+        moon.warn("get world history msgs error code: ", res.code)
+        return {}
+    end
+    return res.infos or {}
+end
+
+-- 拉取招募频道历史消息
+function ChatLogic.GetRecruitHistoryMsgs(uid)
+    local res, err = cluster.call(CmdEnum.FixedNodeId.CHAT, "chatmgr", "ChatMgr.GetRecruitHistoryMsgs", serverconf.RECRUIT_CHANNEL_ID or 101, uid)
+    if not res then
+        moon.warn("get recruit history msgs failed: ", err)
+        return {}
+    end
+    if res.code ~= ErrorCode.None then
+        moon.warn("get recruit history msgs error code: ", res.code)
+        return {}
+    end
+    return res.infos or {}
 end
 
 -- 创建队伍频道

@@ -40,9 +40,9 @@ function ChatMgr.Start()
     -- 创建系统聊天频道
     ChatMgr.CreateSystemChannel()
     -- 创建世界聊天频道
-    ChatMgr.CreateWorldChannel(serverconf.WORLD_ID)
+    ChatMgr.CreateWorldChannel(serverconf.WORLD_ID or 100)
     -- 创建招募聊天频道
-    ChatMgr.CreateRecruitChannel(serverconf.RECRUIT_CHANNEL_ID)
+    ChatMgr.CreateRecruitChannel(serverconf.RECRUIT_CHANNEL_ID or 101)
     return true
 end
 
@@ -208,6 +208,21 @@ function ChatMgr.SendWorldChannelMsg(to_msg, world_id)
 
     moon.send("lua", channel.addr_channel, "ChatChannel.AddMsg", to_msg)
     return { code = ErrorCode.None }
+end
+
+-- 获取世界频道历史消息
+function ChatMgr.GetWorldHistoryMsgs(world_id, uid)
+    local channel = context.Channels[ChatEnum.EChannelType.CHANNEL_TYPE_WORLD][world_id]
+    if not channel then
+        moon.warn("get world chat history failed: channel not found! world_id = ", world_id)
+        return { code = ErrorCode.ChannelNotExists, infos = {} }
+    end
+    local infos, err = moon.call("lua", channel.addr_channel, "ChatChannel.GetHistoryMsgs", uid)
+    if not infos then
+        moon.error("get world chat history failed: ", err)
+        return { code = ErrorCode.ServerInternalError, infos = {} }
+    end
+    return { code = ErrorCode.None, infos = infos }
 end
  
 -- 新增公会频道
@@ -566,6 +581,21 @@ function ChatMgr.SendRecruitChannelMsg(to_msg, recruit_id)
 
     moon.send("lua", channel.addr_channel, "ChatChannel.AddMsg", to_msg)
     return { code = ErrorCode.None }
+end
+
+-- 获取招募频道历史消息
+function ChatMgr.GetRecruitHistoryMsgs(recruit_id, uid)
+    local channel = context.Channels[ChatEnum.EChannelType.CHANNEL_TYPE_RECRUIT][recruit_id]
+    if not channel then
+        moon.warn("get recruit chat history failed: channel not found! recruit_id = ", recruit_id)
+        return { code = ErrorCode.ChannelNotExists, infos = {} }
+    end
+    local infos, err = moon.call("lua", channel.addr_channel, "ChatChannel.GetHistoryMsgs", uid)
+    if not infos then
+        moon.error("get recruit chat history failed: ", err)
+        return { code = ErrorCode.ServerInternalError, infos = {} }
+    end
+    return { code = ErrorCode.None, infos = infos }
 end
  
 return ChatMgr
