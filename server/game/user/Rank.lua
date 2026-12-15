@@ -9,6 +9,7 @@ local GameCfg = common.GameCfg
 local ItemDefine = require("common.logic.ItemDefine")
 local BagDef = require("common.def.BagDef")
 local ItemDef = require("common.def.ItemDef")
+local serverconf = require("serverconf")
 
 ---@type user_context
 local context = ...
@@ -617,6 +618,12 @@ end
 
 -- 测试命令(仅测试环境): 直接驱动新三榜上报入口(与Room.GameSettle/AntiqueShowcase挂点同一函数) / 触发榜期刷新
 function Rank.PBTestRankBoardSettleReqCmd(req)
+    if not serverconf.TEST_MODE then
+        return context.S2C(context.net_id, CmdCode.PBTestRankBoardSettleRspCmd, {
+            code = ErrorCode.RankDataNotExist, error = "测试环境", uid = context.uid, applied = 0,
+        }, req.msg_context.stub_id)
+    end
+    
     local kind = req.msg.kind or 0
     local times = tonumber(req.msg.times) or 1
     if times < 1 then times = 1 end
