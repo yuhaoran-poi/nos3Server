@@ -22,6 +22,7 @@ message PBSimpleRoleData
     int32 config_id					= 1;// 配置ID
     map<int32, int32> skins	= 2;// 穿戴皮肤
 	int32 magic_item_id				= 3;// 携带法器id
+	int32 star_level				= 4;// 角色星级/品级
 }
 
 // 装备分页方案(每角色最多3套, 见 RoleDef.EquipSlotType)

@@ -1207,7 +1207,7 @@ ds_address (	R	dsAddress
 CityNumListEntry
 key (Rkey
 value (Rvalue:8bproto3
-ÒC
+êD
 
 role.proto
 item.proto"4
@@ -1218,11 +1218,13 @@ item.proto"4
 
 start_time (R	startTime
 end_time (RendTime
-now_time (RnowTime"¡
+now_time (RnowTime"‡
 PBSimpleRoleData
 	config_id (RconfigId2
 skins (2.PBSimpleRoleData.SkinsEntryRskins"
-magic_item_id (RmagicItemId8
+magic_item_id (RmagicItemId
+
+star_level (R	starLevel8
 
 SkinsEntry
 key (Rkey

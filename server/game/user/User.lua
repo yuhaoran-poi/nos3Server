@@ -442,6 +442,16 @@ function User.GetUsrRoomBriefData()
         ProtoEnum.UserAttrType.account_exp,
     }
     local room_member_data = User.GetOnlineUserAttr(room_member_fields)
+    if room_member_data and room_member_data.cur_show_role
+        and room_member_data.cur_show_role.config_id
+        and room_member_data.cur_show_role.config_id > 0 then
+        local role_data = scripts.Role.GetRoleInfo(room_member_data.cur_show_role.config_id)
+        if role_data then
+            local show_role = table.copy(room_member_data.cur_show_role, true)
+            show_role.star_level = role_data.star_level or 0
+            room_member_data.cur_show_role = show_role
+        end
+    end
 
     return room_member_data
 end

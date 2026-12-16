@@ -102,6 +102,8 @@ function Role.Start(isnew)
 
     -- 精力: 存量角色补默认值 + 出战角色精力镜像同步到 user_attr
     Role.CalibrateEnergy()
+    -- 星级: 存量角色展示摘要补齐/校准 star_level，保证跨分线房间同步读取准确
+    Role.CalibrateShowRoleStarLevel()
 end
 
 function Role.SaveRolesNow()
@@ -210,6 +212,7 @@ function Role.SaveAndLog(change_roles)
                 local show_role = RoleDef.newSimpleRoleData()
                 show_role.config_id = roleinfo.config_id
                 show_role.skins = roleinfo.skins
+                show_role.star_level = roleinfo.star_level or 0
                 if roleinfo.magic_item and roleinfo.magic_item.common_info then
                     show_role.magic_item_id = roleinfo.magic_item.common_info.config_id
                 end
@@ -222,6 +225,9 @@ function Role.SaveAndLog(change_roles)
                     update_user_attr[ProtoEnum.UserAttrType.cur_model_role] = show_role
                 end
                 scripts.User.SetUserAttr(update_user_attr, true)
+                if roleid == roles.battle_role_id and reason == "UpStar" then
+                    scripts.Room.SyncRoleInfo(roleinfo)
+                end
             end
         end
     end
@@ -559,6 +565,7 @@ function Role.SetRoleBattle(roleid, sync_client)
         local show_role = RoleDef.newSimpleRoleData()
         show_role.config_id = role_info.config_id
         show_role.skins = role_info.skins
+        show_role.star_level = role_info.star_level or 0
         if role_info.magic_item and role_info.magic_item.common_info then
             show_role.magic_item_id = role_info.magic_item.common_info.config_id
         end
@@ -588,6 +595,7 @@ function Role.SetRoleModel(roleid, sync_client)
         local show_role = RoleDef.newSimpleRoleData()
         show_role.config_id = role_info.config_id
         show_role.skins = role_info.skins
+        show_role.star_level = role_info.star_level or 0
         if role_info.magic_item and role_info.magic_item.common_info then
             show_role.magic_item_id = role_info.magic_item.common_info.config_id
         end
@@ -925,6 +933,54 @@ function Role.SyncBattleRoleEnergyAttr()
     scripts.User.SetUserAttr(update_user_attr, true)
 end
 
+-- 登录校准 cur_show_role / cur_model_role 的 star_level（兼容存量旧号数据）
+function Role.CalibrateShowRoleStarLevel()
+    local roles = scripts.UserModel.GetRoles()
+    local user_attr = scripts.UserModel.GetUserAttr()
+    if not roles or not roles.role_list or not user_attr then
+        return
+    end
+
+    local update_user_attr = {}
+    if roles.battle_role_id and roles.role_list[roles.battle_role_id] then
+        local battle_role = roles.role_list[roles.battle_role_id]
+        local battle_star = battle_role.star_level or 0
+        local cur_show = user_attr.cur_show_role
+        if not cur_show or cur_show.config_id ~= battle_role.config_id or cur_show.star_level ~= battle_star then
+            local show_role = cur_show and table.copy(cur_show, true) or RoleDef.newSimpleRoleData()
+            show_role.config_id = battle_role.config_id
+            show_role.skins = battle_role.skins
+            if battle_role.magic_item and battle_role.magic_item.common_info then
+                show_role.magic_item_id = battle_role.magic_item.common_info.config_id
+            else
+                show_role.magic_item_id = 0
+            end
+            show_role.star_level = battle_star
+            update_user_attr[ProtoEnum.UserAttrType.cur_show_role] = show_role
+        end
+    end
+    if roles.model_role_id and roles.role_list[roles.model_role_id] then
+        local model_role = roles.role_list[roles.model_role_id]
+        local model_star = model_role.star_level or 0
+        local cur_model = user_attr.cur_model_role
+        if not cur_model or cur_model.config_id ~= model_role.config_id or cur_model.star_level ~= model_star then
+            local show_role = cur_model and table.copy(cur_model, true) or RoleDef.newSimpleRoleData()
+            show_role.config_id = model_role.config_id
+            show_role.skins = model_role.skins
+            if model_role.magic_item and model_role.magic_item.common_info then
+                show_role.magic_item_id = model_role.magic_item.common_info.config_id
+            else
+                show_role.magic_item_id = 0
+            end
+            show_role.star_level = model_star
+            update_user_attr[ProtoEnum.UserAttrType.cur_model_role] = show_role
+        end
+    end
+    if table.size(update_user_attr) > 0 then
+        scripts.User.SetUserAttr(update_user_attr, false)
+    end
+end
+
 -- 门票模式判定: 返回该局的精力消耗(门票模式), 非门票模式返回 nil
 -- conf_idx = GameChapter 表 id; 消耗走 GameChapter.energy 中 coin 41(出战精力)的配置值
 -- (energy 为空表 = 该章节/难度不扣精力, 由策划在表中控制哪些模式哪些难度扣)
@@ -1170,6 +1226,7 @@ function Role.ChangeEquipment(battle_role_id, model_role_id, role_info, config_i
             local show_role = RoleDef.newSimpleRoleData()
             show_role.config_id = role_info.config_id
             show_role.skins = role_info.skins
+            show_role.star_level = role_info.star_level or 0
             if role_info.magic_item and role_info.magic_item.common_info then
                 show_role.magic_item_id = role_info.magic_item.common_info.config_id
             else
@@ -2272,6 +2329,7 @@ function Role.PBRoleSwitchEquipSchemeReqCmd(req)
         local show_role = RoleDef.newSimpleRoleData()
         show_role.config_id = role_info.config_id
         show_role.skins = role_info.skins
+        show_role.star_level = role_info.star_level or 0
         if role_info.magic_item and role_info.magic_item.common_info then
             show_role.magic_item_id = role_info.magic_item.common_info.config_id
         end

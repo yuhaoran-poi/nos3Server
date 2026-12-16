@@ -3037,6 +3037,7 @@ function Roommgr.MemberChangeRoleInfo(msg)
         config_id = msg.role_info.config_id,
         skins = msg.role_info.skins,
         magic_item_id = magic_item_id,
+        star_level = msg.role_info.star_level or 0,
     }
     moon.info(string.format("Roommgr.MemberChangeRoleInfo room.players[member_index].mem_info.cur_show_role:\n%s",
         json.pretty_encode(room.players[member_index].mem_info.cur_show_role)))

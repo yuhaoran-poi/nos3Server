@@ -1,5 +1,5 @@
 --- Automatically generated,do not modify.
---- Proto version: 1441519715
+--- Proto version: 718905019
 
 local M={
     ["PBPacketCmd"] = 1,
@@ -551,7 +551,7 @@ local M={
     ["PBWeekRotationNotifyCmd"] = 638,
     ["PBWeekRotationSyncCmd"] = 639,
 
-    CrC = "1441519715",
+    CrC = "718905019",
 }
 
 local forward = {
