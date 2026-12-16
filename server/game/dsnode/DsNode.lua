@@ -5,6 +5,7 @@ local GameCfg = common.GameCfg
 local ErrorCode = common.ErrorCode
 local Database = common.Database
 local clusterd = require("cluster")
+local serverconf = require("serverconf")
 local json = require "json"
 local UserAttrLogic = require("common.logic.UserAttrLogic")
 
@@ -873,6 +874,19 @@ function DsNode.PBGetDsUserAweItemReqCmd(req)
 end
 
 function DsNode.PBDsTestGameSettleReqCmd(req)
+    local allow_test = (serverconf.ENABLE_TEST_CMD == true)
+        or (serverconf.TEST_MODE == true and serverconf.ENABLE_TEST_CMD ~= false)
+    if not allow_test then
+        moon.warn(string.format("[DsNode] blocked PBDsTestGameSettleReqCmd dsid=%s roomid=%s uid=%s",
+            tostring(context.dsid), tostring(req.msg and req.msg.roomid), tostring(req.msg and req.msg.uid)))
+        return context.S2D(context.net_id, CmdCode.PBDsTestGameSettleRspCmd, {
+            code = ErrorCode.OperationNotPermit,
+            error = "test cmd disabled",
+            roomid = (req.msg and req.msg.roomid) or 0,
+            uid = (req.msg and req.msg.uid) or 0,
+            settle_str = "",
+        }, req.msg_context.stub_id)
+    end
     local roomid = req.msg.roomid or 0
     local uid = req.msg.uid or 0
     local player_settle = req.msg.player_settle

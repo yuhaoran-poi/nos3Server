@@ -99,7 +99,7 @@ local function run(node_conf)
             name = "auth",
             file = "game/service_auth.lua",
             threadid = 3,
-            ds_ticket = "TicketCityDS"
+            ds_ticket = serverconf.DS_TICKET or os.getenv("NOS_DS_TICKET") or "TicketCityDS"
         },
         {
             unique = true,

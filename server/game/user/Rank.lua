@@ -4,6 +4,7 @@ local common = require "common"
 local clusterd = require("cluster")
 local ErrorCode = common.ErrorCode
 local CmdCode = common.CmdCode
+local serverconf = require "serverconf"
 local RankDef = require "common.def.RankDef"
 local GameCfg = common.GameCfg
 local ItemDefine = require("common.logic.ItemDefine")
@@ -618,12 +619,18 @@ end
 
 -- 测试命令(仅测试环境): 直接驱动新三榜上报入口(与Room.GameSettle/AntiqueShowcase挂点同一函数) / 触发榜期刷新
 function Rank.PBTestRankBoardSettleReqCmd(req)
-    if not serverconf.TEST_MODE then
+    local allow_test = (serverconf.ENABLE_TEST_CMD == true)
+        or (serverconf.TEST_MODE == true and serverconf.ENABLE_TEST_CMD ~= false)
+    if not allow_test then
+        moon.warn(string.format("[Rank] blocked PBTestRankBoardSettleReqCmd uid=%s kind=%s",
+            tostring(context.uid), tostring(req.msg and req.msg.kind)))
         return context.S2C(context.net_id, CmdCode.PBTestRankBoardSettleRspCmd, {
-            code = ErrorCode.RankDataNotExist, error = "测试环境", uid = context.uid, applied = 0,
+            code = ErrorCode.OperationNotPermit,
+            error = "test cmd disabled",
+            uid = context.uid,
+            applied = 0,
         }, req.msg_context.stub_id)
     end
-    
     local kind = req.msg.kind or 0
     local times = tonumber(req.msg.times) or 1
     if times < 1 then times = 1 end

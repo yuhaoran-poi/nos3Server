@@ -18,6 +18,7 @@ local ItemDefine = require("common.logic.ItemDefine")
 local CommonCfgDef = require("common.def.CommonCfgDef")
 local MissionDef = require("common.def.MissionDef")
 local Rank = require("game.user.Rank")
+local serverconf = require("serverconf")
 
 local MAX_REPORT_SIZE = 6
 local MIN_MAINLINE_CHAPTERID = 1
@@ -1601,8 +1602,11 @@ function Room.GameSettle(settle_info)
         -- 检查是否为主线章节
         local now_time = moon.time()
         -- 用时口径: DS回传的结算时刻(局内精确用时, 不含DS上报链路延迟); 缺失时兜底服务端当前时刻
-        local clear_time = (settle_info.end_game_ts or now_time) - settle_info.start_game_ts
-        if clear_time > 0 then
+        local clear_time = 0
+        if settle_info.start_game_ts and settle_info.start_game_ts > 0 then
+            clear_time = (settle_info.end_game_ts or now_time) - settle_info.start_game_ts
+        end
+        if clear_time > 0 and clear_time < 1000000 then
             -- (主线榜/封塔榜旧榜上报已删除: 旧14榜下线)
             -- 鬼王竞速榜(新): 地狱难度(5,含)及以上+带词条通关才计入, 服务端权威口径(难度6+随DS回传自动支持)
             -- 鬼王ID来自 DS 结算的 ghost_king_kills; 词条来自 mode_tags(DS带回开局实际生效的词条, 未开词条为空)
@@ -1610,8 +1614,23 @@ function Room.GameSettle(settle_info)
                 and settle_info.difficulty >= 5
                 and settle_info.ghost_king_kills and table.size(settle_info.ghost_king_kills) > 0
                 and settle_info.mode_tags and table.size(settle_info.mode_tags) > 0 then
-                scripts.Rank.OnGhostKingSettle(settle_info.chapter_id, clear_time,
-                    settle_info.ghost_king_kills, settle_info.mode_tags, settle_info.difficulty)
+                local warn_clear_sec = tonumber(serverconf.WARN_GHOST_KING_CLEAR_SECONDS) or 60
+                local min_rank_sec = tonumber(serverconf.MIN_GHOST_KING_RANK_SECONDS) or 15
+                if clear_time < warn_clear_sec then
+                    moon.warn(string.format(
+                        "[AntiCheat][SettleAnomaly] fast_ghost_king_clear uid=%s chapter=%s diff=%s clear_time=%s dmg=%s booty=%s kills=%s",
+                        tostring(context.uid), tostring(settle_info.chapter_id), tostring(settle_info.difficulty),
+                        tostring(clear_time), tostring(settle_info.damage_value), tostring(settle_info.booty_value),
+                        json.encode(settle_info.ghost_king_kills)))
+                end
+                if clear_time >= min_rank_sec then
+                    scripts.Rank.OnGhostKingSettle(settle_info.chapter_id, clear_time,
+                        settle_info.ghost_king_kills, settle_info.mode_tags, settle_info.difficulty)
+                else
+                    moon.warn(string.format(
+                        "[AntiCheat][SettleBlocked] skip_rank_ghost_king uid=%s clear_time=%s min_rank_sec=%s",
+                        tostring(context.uid), tostring(clear_time), tostring(min_rank_sec)))
+                end
             end
         end
     end

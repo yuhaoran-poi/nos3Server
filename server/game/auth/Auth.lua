@@ -684,8 +684,16 @@ Auth.PBClientLoginReqCmd = function(req)
     local function processLogin()
         -- local retxx = LuaPanda and LuaPanda.BP and LuaPanda.BP()
         local plateform_id = req.msg.login_data.authkey
+        local allow_robot = (serverconf.ALLOW_ROBOT_LOGIN == true)
+            or (serverconf.TEST_MODE == true and serverconf.ALLOW_ROBOT_LOGIN ~= false)
         if plateform_id and string.sub(plateform_id, 1, 5) == "robot" then
-            moon.debug("robot login ", plateform_id)
+            if not allow_robot then
+                moon.warn(string.format("[Auth] blocked robot login prefix in non-test mode fd=%s key=%s",
+                    tostring(req.fd), tostring(plateform_id)))
+                context.openid_map[req.msg.login_data.authkey] = nil
+                return { code = ErrorCode.ParamInvalid, error = "INVALID_USERNAME_OR_PASSWORD" }
+            end
+            moon.warn("robot login ", plateform_id)
         else
             local steam_id = checkSteamTicket()
             if not steam_id or steam_id <= 10 then
