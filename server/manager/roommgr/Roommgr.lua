@@ -917,7 +917,9 @@ function Roommgr.SearchOpenRooms(req)
             and not context.ban_game_modes[game_mode]
             and count_online_players(room) > 0
             and is_master_online(room) then
-            local match_chapter = (chapter == 0 or room.room_data.chapter == chapter)
+            local match_chapter = (chapter == 0)
+                or (chapter < 0 and game_mode == -chapter)
+                or (room.room_data.chapter == chapter)
             local match_diff = (difficulty == 0 or room.room_data.difficulty == difficulty)
             if match_chapter and match_diff then
                 local idle = context.room_idle[roomid]
@@ -1015,17 +1017,20 @@ function Roommgr.QuickJoinRoom(req)
     local candidates = {}
 
     for roomid, room in pairs(context.rooms) do
+        local game_mode = RoomDef.GetModeIdFromChapterId(room.room_data.chapter)
+        local match_chapter = (chapter == 0)
+            or (chapter < 0 and game_mode == -chapter)
+            or (room.room_data.chapter == chapter)
         if room.room_data.state == 0
             and room.room_data.is_open == 1
             and room.room_data.needpwd == 0
             and room.room_data.needcheck == 0
             and #room.players < maxplayers
-            and (chapter == 0 or room.room_data.chapter == chapter)
+            and match_chapter
             and (difficulty == 0 or room.room_data.difficulty == difficulty)
             and count_online_players(room) >= 1
             and is_master_online(room)
             and not is_recent_left_room(uid, roomid, now) then
-            local game_mode = RoomDef.GetModeIdFromChapterId(room.room_data.chapter)
             local idle = context.room_idle[roomid]
             local account_exp = req.mem_info and req.mem_info.account_exp
             if not context.ban_game_modes[game_mode]
