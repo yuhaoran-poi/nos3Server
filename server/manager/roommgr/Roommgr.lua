@@ -1770,6 +1770,10 @@ function Roommgr.ExitRoom(req)
                     end
                 end
             else
+                local fallback_master = room.players[1]
+                room.room_data.master_id = fallback_master.mem_info.uid
+                room.master_id = fallback_master.mem_info.uid
+                room.master_name = fallback_master.mem_info.nick_name
                 clear_idle_warn(room, false)
             end
         end
