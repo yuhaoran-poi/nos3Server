@@ -17,6 +17,15 @@ local RoomDef = {
         PlayerChangeModeMonsterTags = 13, -- 玩家变更模式怪物词条
         MasterChange = 14, -- 房主变更
         PlayerChangeAccountExp = 15, -- 玩家变更账号经验
+        IdleWarning = 16, -- 挂机/未准备/房主离线预警(countdown_sec=0表示取消预警)
+        SystemAutoKick = 17, -- 系统自动移出(房主挂机/单人房解散/队员未准备/离线超时)
+    },
+    IdleReason = {
+        MasterAllReady = 1, -- 全员就绪但房主未开局
+        MasterNoAction = 2, -- 房主长时间无操作
+        SoloTimeout    = 3, -- 单人房/私密房超时解散
+        MemberUnready  = 4, -- 队员长时间未准备
+        OfflineTimeout = 5, -- 离线超时移出
     },
     GameMode = {
         STORY_MODE = 1,

@@ -3810,7 +3810,7 @@ difficulty"s
 error (	Rerror
 uid (Ruid
 applied (Rappliedbproto3
-ü5
+æ9
 
 room.proto
 user.protoghost.proto"­
@@ -3954,11 +3954,15 @@ difficulty
 chapter (Rchapter
 
 difficulty (R
-difficulty"s
+difficulty"Ú
 PBRoomSyncCmd
 roomid (Rroomid
 	sync_type (RsyncType-
-	sync_info (2.PBRoomWholeInfoRsyncInfo"=
+	sync_info (2.PBRoomWholeInfoRsyncInfo!
+extra_reason (RextraReason#
+countdown_sec (RcountdownSec
+
+target_uid (R	targetUid"=
 PBApplyRoomReqCmd
 uid (Ruid
 roomid (Rroomid"U
@@ -4104,7 +4108,25 @@ ds_address (	R	dsAddress
 PBChangeNeedUseTagsRspCmd
 code (Rcode
 error (	Rerror
-use_tags (RuseTagsbproto3
+use_tags (RuseTags"A
+PBRoomKeepAliveReqCmd
+uid (Ruid
+roomid (Rroomid"k
+PBRoomKeepAliveRspCmd
+code (Rcode
+error (	Rerror(
+remain_renew_cnt (RremainRenewCnt"c
+PBQuickJoinRoomReqCmd
+uid (Ruid
+chapter (Rchapter
+
+difficulty (R
+difficulty"k
+PBQuickJoinRoomRspCmd
+code (Rcode
+error (	Rerror
+uid (Ruid
+roomid (Rroomidbproto3
 Ã
 seasonpass.proto"l
 PBSeasonPassData

@@ -169,6 +169,10 @@ local ErrorCode = {
     GameModeBan = 921,
     ---玩家已在其他游戏中
     OtherRoomInGame = 922,
+    ---房间续期次数已达上限
+    RoomKeepAliveLimit = 923,
+    ---当前暂无可快速加入的公开房间
+    RoomQuickJoinNotFound = 924,
 
     ---公会相关错误码
     ---已在公会中

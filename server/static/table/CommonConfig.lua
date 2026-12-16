@@ -35,5 +35,19 @@ return {
 [30] = { id=30,name="WeeklyTaskCount",value=3,items={} },
 [31] = { id=31,name="ReplaceableDailyMission",value=5,items={} },
 [32] = { id=32,name="ActivityExpireMail",value=2000023,items={} },
-[33] = { id=33,name="ItemReturnMail",value=2000024,items={} }
+[33] = { id=33,name="ItemReturnMail",value=2000024,items={} },
+[34] = { id=34,name="RoomAllReadyIdleTimeout",value=90,items={} },
+[35] = { id=35,name="RoomAllReadyIdleWarn",value=30,items={} },
+[36] = { id=36,name="RoomMasterIdleTimeout",value=300,items={} },
+[37] = { id=37,name="RoomMasterIdleWarn",value=60,items={} },
+[38] = { id=38,name="RoomSoloIdleTimeout",value=600,items={} },
+[39] = { id=39,name="RoomSoloIdleWarn",value=60,items={} },
+[40] = { id=40,name="RoomPrivateIdleTimeout",value=1800,items={} },
+[41] = { id=41,name="RoomMemberUnreadyTimeout",value=180,items={} },
+[42] = { id=42,name="RoomMemberUnreadyWarn",value=30,items={} },
+[43] = { id=43,name="RoomAwayMasterTimeout",value=45,items={} },
+[44] = { id=44,name="RoomAwayMemberTimeout",value=60,items={} },
+[45] = { id=45,name="RoomAwayAllOfflineTimeout",value=30,items={} },
+[46] = { id=46,name="RoomKeepAliveMaxCount",value=2,items={} },
+[47] = { id=47,name="RoomQuickJoinCooldown",value=60,items={} }
 }
