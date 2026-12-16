@@ -2411,11 +2411,14 @@ function User.PBGetOtherDetailReqCmd(req)
             gods_data = res.gods_data,
         }, req.msg_context.stub_id)
     else
+        local season_data, grade_show_infos = UserAttrLogic.GetOtherOfflineSeasonAndGrade(context, req.msg.quest_uid)
         return context.S2C(context.net_id, CmdCode.PBGetOtherDetailRspCmd, {
             code = ErrorCode.UserOffline,
             error = "用户离线",
             uid = context.uid,
             quest_uid = req.msg.quest_uid or 0,
+            grade_show_infos = grade_show_infos,
+            season_data = season_data,
         }, req.msg_context.stub_id)
     end
 end
