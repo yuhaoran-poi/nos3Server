@@ -843,8 +843,11 @@ Auth.PBDSLoginReqCmd = function(req)
     --local retxx = LuaPanda and LuaPanda.BP and LuaPanda.BP()
     local function processLogin()
         -- DS连接验证
-        if req.msg.login_data.authkey == ""
-            or req.msg.login_data.auth_ticket ~= context.conf.ds_ticket then
+        local expected_ticket = context.conf and context.conf.ds_ticket
+        if type(expected_ticket) ~= "string" or expected_ticket == ""
+            or type(req.msg.login_data.authkey) ~= "string" or req.msg.login_data.authkey == ""
+            or type(req.msg.login_data.auth_ticket) ~= "string" or req.msg.login_data.auth_ticket == ""
+            or req.msg.login_data.auth_ticket ~= expected_ticket then
             return { code = ErrorCode.CityVerifyFailed, error = "验证不通过" }
         end
 

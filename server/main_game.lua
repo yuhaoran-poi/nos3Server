@@ -56,6 +56,16 @@ local function run(node_conf)
 
     local db_conf = serverconf.db[node_conf.node]
 
+    local function pick_nonempty_str(v)
+        return (type(v) == "string" and v ~= "") and v or nil
+    end
+    local resolved_ds_ticket = pick_nonempty_str(serverconf.DS_TICKET)
+        or pick_nonempty_str(os.getenv("NOS_DS_TICKET"))
+        or "TicketCityDS"
+    if not serverconf.TEST_MODE and resolved_ds_ticket == "TicketCityDS" then
+        moon.error("[Security] Production server is using default ds_ticket 'TicketCityDS'. Configure serverconf.DS_TICKET or NOS_DS_TICKET.")
+    end
+
     local services = {
         {
             unique = true,
@@ -99,7 +109,7 @@ local function run(node_conf)
             name = "auth",
             file = "game/service_auth.lua",
             threadid = 3,
-            ds_ticket = serverconf.DS_TICKET or os.getenv("NOS_DS_TICKET") or "TicketCityDS"
+            ds_ticket = resolved_ds_ticket
         },
         {
             unique = true,

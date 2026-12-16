@@ -10,7 +10,6 @@ local GameCfg = common.GameCfg
 local ItemDefine = require("common.logic.ItemDefine")
 local BagDef = require("common.def.BagDef")
 local ItemDef = require("common.def.ItemDef")
-local serverconf = require("serverconf")
 
 ---@type user_context
 local context = ...
