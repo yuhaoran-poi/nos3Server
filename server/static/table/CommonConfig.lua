@@ -34,5 +34,6 @@ return {
 [29] = { id=29,name="DailyTaskCount",value=5,items={} },
 [30] = { id=30,name="WeeklyTaskCount",value=3,items={} },
 [31] = { id=31,name="ReplaceableDailyMission",value=5,items={} },
-[32] = { id=32,name="ActivityExpireMail",value=2000023,items={} }
+[32] = { id=32,name="ActivityExpireMail",value=2000023,items={} },
+[33] = { id=33,name="ItemReturnMail",value=2000024,items={} }
 }

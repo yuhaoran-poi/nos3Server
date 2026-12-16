@@ -1924,27 +1924,40 @@ function Room.GameSettle(settle_info)
 end
 
 function Room.GameReturnItems(return_info)
-    local mail_id_cfg = CommonCfgDef.getConf("DungeonAwardEmailId")
+    local mail_id_cfg = CommonCfgDef.getConf("ItemReturnMail")
     if not mail_id_cfg then
-        moon.error("GameReturnItems err: DungeonAwardEmailId cfg missing")
+        moon.error("GameReturnItems err: ItemReturnMail cfg missing")
         return false
     end
 
     -- 发送邮件
-    -- 只有唯一道具
     local item_datas = {}
+    local items_simple = {}
     for _, item_data in pairs(return_info) do
         local itype = ItemDefine.GetItemType(item_data.common_info.config_id)
         local item_type = 0
         local item_cfg = GameCfg.Item[item_data.common_info.config_id]
         if item_cfg then
-            item_type = item_cfg.type1
+            local item_simple = items_simple[item_cfg.id]
+            if not item_simple then
+                item_simple = ItemDef.newItemSimple()
+                item_simple.config_id = item_cfg.id
+                items_simple[item_cfg.id] = item_simple
+            end
+            item_simple.item_count = item_simple.item_count + item_data.common_info.item_count
+        else
+            local uniqitem_cfg = GameCfg.UniqueItem[item_data.common_info.config_id]
+            if uniqitem_cfg then
+                local new_item_data = ItemDef.newItemDataFromData(item_data, itype, item_type)
+                table.insert(item_datas, new_item_data)
+            else
+                moon.error(string.format("GameReturnItems err: item_cfg not found, config_id: %d", item_data.common_info.config_id))
+                return false
+            end
         end
-        local new_item_data = ItemDef.newItemDataFromData(item_data, itype, item_type)
-        table.insert(item_datas, new_item_data)
     end
 
-    local mail_ret = scripts.Mail.RecvImmediateMail(mail_id_cfg.value, {}, item_datas, {})
+    local mail_ret = scripts.Mail.RecvImmediateMail(mail_id_cfg.value, items_simple, item_datas, {})
     if not mail_ret then
         moon.error(string.format("GameReturnItems mail_ret err:\n%s", json.pretty_encode(item_datas)))
         return false
