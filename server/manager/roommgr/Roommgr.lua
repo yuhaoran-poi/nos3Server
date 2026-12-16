@@ -1083,7 +1083,8 @@ function Roommgr.QuickJoinRoom(req)
     idle.member_warned[uid] = nil
     if prev_online <= 1 and count_online_players(room) >= 2 then
         idle.master_active_ts = now
-        if idle.warn_reason == RoomDef.IdleReason.SoloTimeout then
+        if idle.warn_reason == RoomDef.IdleReason.SoloTimeout
+            or idle.warn_reason == RoomDef.IdleReason.MasterNoAction then
             clear_idle_warn(room, true)
         end
     end
@@ -1418,7 +1419,8 @@ function Roommgr.DealApply(req)
         idle.member_warned[req.deal_uid] = nil
         if prev_online <= 1 and count_online_players(room) >= 2 then
             idle.master_active_ts = now
-            if idle.warn_reason == RoomDef.IdleReason.SoloTimeout then
+            if idle.warn_reason == RoomDef.IdleReason.SoloTimeout
+                or idle.warn_reason == RoomDef.IdleReason.MasterNoAction then
                 clear_idle_warn(room, true)
             end
         end
@@ -1543,7 +1545,8 @@ function Roommgr.EnterRoom(req)
     idle.member_warned[req.msg.uid] = nil
     if prev_online <= 1 and count_online_players(room) >= 2 then
         idle.master_active_ts = now
-        if idle.warn_reason == RoomDef.IdleReason.SoloTimeout then
+        if idle.warn_reason == RoomDef.IdleReason.SoloTimeout
+            or idle.warn_reason == RoomDef.IdleReason.MasterNoAction then
             clear_idle_warn(room, true)
         end
     end
@@ -2183,7 +2186,8 @@ function Roommgr.DealInvite(req)
         idle.member_warned[req.msg.uid] = nil
         if prev_online <= 1 and count_online_players(room) >= 2 then
             idle.master_active_ts = now
-            if idle.warn_reason == RoomDef.IdleReason.SoloTimeout then
+            if idle.warn_reason == RoomDef.IdleReason.SoloTimeout
+                or idle.warn_reason == RoomDef.IdleReason.MasterNoAction then
                 clear_idle_warn(room, true)
             end
         end
@@ -2223,12 +2227,13 @@ function Roommgr.DealInvite(req)
         })
         context.send_users(notify_uids, {}, "Room.OnRoomInfoSync", sync_msg)
     else
-        local notify_uids = {}
-        table.insert(notify_uids, invite_data.mem_info)
-        context.send_users(notify_uids, {}, "Room.OnDealInviteRoomSync", {
-            invite_uid = invite_data.inviter_uid,
-            deal_op = req.msg.deal_op,
-        })
+        if invite_data.mem_uid and invite_data.mem_uid > 0 then
+            local notify_uids = { invite_data.mem_uid }
+            context.send_users(notify_uids, {}, "Room.OnDealInviteRoomSync", {
+                invite_uid = invite_data.invite_uid or req.msg.uid,
+                deal_op = req.msg.deal_op,
+            })
+        end
     end
 
     return { code = ErrorCode.None, error = "", uid = req.msg.uid, roomid = req.msg.roomid, deal_op = req.msg.deal_op }
