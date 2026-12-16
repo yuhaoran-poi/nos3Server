@@ -11,6 +11,7 @@ local lock_away_uid = require("moon.queue")()
 local moon_queue = require("moon.queue")
 local room_redis_locks = {}
 local room_redis_refs = {}
+local creating_room_uids = {}
 local away_token_seq = 0
 local httpc = require("moon.http.client")
 local json = require("json")
@@ -581,17 +582,38 @@ end
 
 local function mark_member_away(room, uid, now)
     local ts = now or moon.time()
+    local roomid = room.room_data.roomid
     away_token_seq = away_token_seq + 1
     local token = away_token_seq
     for _, player in pairs(room.players) do
         if player.mem_info.uid == uid then
             player.away_token = token
+            player.away_time = ts
             break
         end
     end
     local scope <close> = lock_away_uid()
+    if context.rooms[roomid] ~= room or room.is_dissolved then
+        return nil
+    end
+    local still_away = false
+    for _, player in pairs(room.players) do
+        if player.mem_info.uid == uid then
+            if player.is_ready == 2 then
+                player.away_token = token
+                player.away_time = ts
+                still_away = true
+            else
+                player.away_token = nil
+            end
+            break
+        end
+    end
+    if not still_away then
+        return nil
+    end
     context.away_uids[uid] = {
-        roomid = room.room_data.roomid,
+        roomid = roomid,
         away_time = ts,
         away_token = token,
     }
@@ -609,9 +631,18 @@ local function clear_away_uid(uid, roomid, expected_token)
 end
 
 local function dissolve_room(roomid, room, notify_uids, sync_msg)
+    if not room or room.is_dissolved then
+        return
+    end
+    -- 先同步摘除可访问状态再触发可能让出协程的通知与频道/Redis清理，杜绝解散期间新人加入占坑
+    room.is_dissolved = true
+    context.rooms[roomid] = nil
+    context.room_idle[roomid] = nil
     for _, player in pairs(room.players) do
         local p_uid = player.mem_info.uid
-        context.uid_roomid[p_uid] = nil
+        if context.uid_roomid[p_uid] == roomid then
+            context.uid_roomid[p_uid] = nil
+        end
         clear_away_uid(p_uid, roomid)
     end
     room.players = {}
@@ -623,14 +654,12 @@ local function dissolve_room(roomid, room, notify_uids, sync_msg)
     if res.code ~= ErrorCode.None then
         moon.error(string.format("RemoveRoomChannel roomid:%d, code:%d, error:%s", roomid, res.code, res.error))
     end
-    context.rooms[roomid] = nil
-    context.room_idle[roomid] = nil
     delete_room_redis(roomid)
 end
 
 local function system_remove_member(roomid, kick_uid, idle_reason, expected_away_token)
     local room = context.rooms[roomid]
-    if not room then
+    if not room or room.is_dissolved then
         return { code = ErrorCode.RoomNotFound, error = "房间不存在" }
     end
     if room.room_data.state ~= 0 then
@@ -652,6 +681,14 @@ local function system_remove_member(roomid, kick_uid, idle_reason, expected_away
     if expected_away_token then
         if kick_member.is_ready ~= 2 or kick_member.away_token ~= expected_away_token then
             return { code = ErrorCode.None, error = "玩家已重连或离开，跳过本次离线清理", roomid = roomid, kick_uid = kick_uid }
+        end
+        if count_online_players(room) == 0 then
+            local all_offline_timeout = get_idle_cfg("RoomAwayAllOfflineTimeout", 30)
+            local cur_idle = context.room_idle[roomid]
+            local off_ts = (cur_idle and cur_idle.all_offline_ts > 0) and cur_idle.all_offline_ts or (kick_member.away_time or 0)
+            if moon.time() - off_ts < all_offline_timeout then
+                return { code = ErrorCode.None, error = "全员离线保留时长未满，暂缓清理", roomid = roomid, kick_uid = kick_uid }
+            end
         end
     end
 
@@ -958,7 +995,7 @@ end
 
 function Roommgr.KeepAlive(req)
     local room = context.rooms[req.roomid]
-    if not room then
+    if not room or room.is_dissolved or #room.players == 0 then
         return { code = ErrorCode.RoomNotFound, error = "房间不存在", remain_renew_cnt = 0 }
     end
     if room.room_data.state ~= 0 then
@@ -1017,14 +1054,14 @@ function Roommgr.SearchOpenRooms(req)
     local candidates = {}
     for roomid, room in pairs(context.rooms) do
         local game_mode = RoomDef.GetModeIdFromChapterId(room.room_data.chapter)
-        if room.room_data.state == 0
+        if room and not room.is_dissolved and #room.players > 0 and room.room_data.state == 0
             and room.room_data.is_open == 1
             and not context.ban_game_modes[game_mode]
             and count_online_players(room) > 0
             and is_master_online(room) then
             local match_chapter = (chapter == 0)
                 or (chapter < 0 and game_mode == -chapter)
-                or (room.room_data.chapter == chapter)
+                or (chapter > 0 and room.room_data.chapter == chapter)
             local match_diff = (difficulty == 0 or room.room_data.difficulty == difficulty)
             if match_chapter and match_diff then
                 local idle = context.room_idle[roomid]
@@ -1125,8 +1162,10 @@ function Roommgr.QuickJoinRoom(req)
         local game_mode = RoomDef.GetModeIdFromChapterId(room.room_data.chapter)
         local match_chapter = (chapter == 0)
             or (chapter < 0 and game_mode == -chapter)
-            or (room.room_data.chapter == chapter)
-        if room.room_data.state == 0
+            or (chapter > 0 and room.room_data.chapter == chapter)
+        if not room.is_dissolved
+            and #room.players > 0
+            and room.room_data.state == 0
             and room.room_data.is_open == 1
             and room.room_data.needpwd == 0
             and room.room_data.needcheck == 0
@@ -1254,8 +1293,14 @@ local function generate_roomid()
 end
 
 function Roommgr.CreateRoom(req)
-    if context.uid_roomid[req.msg.uid] then
-        return { code = ErrorCode.RoomAlreadyInRoom, error = "用户已经在房间中", roomid = context.uid_roomid[req.msg.uid] }
+    local uid = req.msg.uid
+    if context.uid_roomid[uid] or creating_room_uids[uid] then
+        return { code = ErrorCode.RoomAlreadyInRoom, error = "用户已经在房间中", roomid = context.uid_roomid[uid] or 0 }
+    end
+    creating_room_uids[uid] = true
+    local function finish_create(res_tbl)
+        creating_room_uids[uid] = nil
+        return res_tbl
     end
     --moon.info(string.format("Roommgr.CreateRoom self_info:\n%s", json.pretty_encode(req.self_info)))
     local room = RoomDef.newRoomWholeInfo()
@@ -1269,17 +1314,20 @@ function Roommgr.CreateRoom(req)
     room.room_data.chapter = req.msg.chapter
     room.room_data.difficulty = req.msg.difficulty
     room.room_data.describe = req.msg.describe
-    room.room_data.master_id = req.msg.uid
-    room.master_id = req.msg.uid
+    room.room_data.master_id = uid
+    room.master_id = uid
     room.master_name = req.self_info.nick_name
 
-    local uid_cityid, err = cluster.call(3999, "citymgr", "Citymgr.GetCityidFromUid", { req.msg.uid })
+    local uid_cityid, err = cluster.call(3999, "citymgr", "Citymgr.GetCityidFromUid", { uid })
     if err then
-        moon.error(string.format("GetCityidFromUid uid:%d, error:%s", req.msg.uid, err))
+        moon.error(string.format("GetCityidFromUid uid:%d, error:%s", uid, err))
     end
-    if uid_cityid and uid_cityid[req.msg.uid] then
+    if context.uid_roomid[uid] then
+        return finish_create({ code = ErrorCode.RoomAlreadyInRoom, error = "用户已经在房间中", roomid = context.uid_roomid[uid] })
+    end
+    if uid_cityid and uid_cityid[uid] then
         table.insert(room.players,
-            { is_ready = 1, mem_info = req.self_info, cityid = uid_cityid[req.msg.uid], is_early_retreat = 0 })
+            { is_ready = 1, mem_info = req.self_info, cityid = uid_cityid[uid], is_early_retreat = 0 })
     else
         table.insert(room.players, { is_ready = 1, mem_info = req.self_info, cityid = 0, is_early_retreat = 0 })
     end
@@ -1289,12 +1337,17 @@ function Roommgr.CreateRoom(req)
     local res = ChatLogic.NewRoomChannel(roomid)
     if res.code ~= ErrorCode.None then
         moon.error(string.format("NewRoomChannel roomid:%d, code:%d, error:%s", roomid, res.code, res.error))
-        return { code = ErrorCode.ChatChannelCreateFailed, error = "创建房间聊天频道失败", roomid = roomid }
+        return finish_create({ code = ErrorCode.ChatChannelCreateFailed, error = "创建房间聊天频道失败", roomid = roomid })
+    end
+    if context.uid_roomid[uid] then
+        ChatLogic.RemoveRoomChannel(roomid)
+        return finish_create({ code = ErrorCode.RoomAlreadyInRoom, error = "用户已经在房间中", roomid = context.uid_roomid[uid] })
     end
 
     context.rooms[roomid] = room
-    moon.debug(string.format("Roommgr.CreateRoom uid:%d, roomid:%d", req.msg.uid, roomid))
-    context.uid_roomid[req.msg.uid] = roomid
+    moon.debug(string.format("Roommgr.CreateRoom uid:%d, roomid:%d", uid, roomid))
+    context.uid_roomid[uid] = roomid
+    creating_room_uids[uid] = nil
     ensure_room_idle(roomid, room, moon.time())
     sync_room_redis(room)
     return { code = ErrorCode.None, error = "创建房间成功", roomid = roomid }
@@ -1327,7 +1380,7 @@ end
 function Roommgr.ModRoom(req)
     local room = context.rooms[req.roomid]
     -- 房间不存在
-    if not room then
+    if not room or room.is_dissolved or #room.players == 0 then
         return { code = ErrorCode.RoomNotFound, error = "房间不存在" }
     end
 
@@ -1390,7 +1443,7 @@ end
 
 function Roommgr.ApplyToRoom(req)
     local room = context.rooms[req.msg.roomid]
-    if not room then
+    if not room or room.is_dissolved or #room.players == 0 then
         return { code = ErrorCode.RoomNotFound, error = "房间不存在", roomid = req.msg.roomid }
     end
 
@@ -1437,7 +1490,7 @@ end
 
 function Roommgr.DealApply(req)
     local room = context.rooms[req.roomid]
-    if not room then
+    if not room or room.is_dissolved or #room.players == 0 then
         return { code = ErrorCode.RoomNotFound, error = "房间不存在" }
     end
 
@@ -1482,7 +1535,7 @@ function Roommgr.DealApply(req)
         if err then
             moon.error(string.format("GetCityidFromUid uid:%d, error:%s", apply_data.apply_info.uid, err))
         end
-        if context.rooms[req.roomid] ~= room or room.room_data.state ~= 0 then
+        if context.rooms[req.roomid] ~= room or room.is_dissolved or #room.players == 0 or room.room_data.state ~= 0 then
             return { code = ErrorCode.RoomNotFound, error = "房间已失效" }
         end
         if context.uid_roomid[req.deal_uid] then
@@ -1563,7 +1616,7 @@ end
 function Roommgr.EnterRoom(req)
     --local retxx = LuaPanda and LuaPanda.BP and LuaPanda.BP()
     local room = context.rooms[req.msg.roomid]
-    if not room then
+    if not room or room.is_dissolved or #room.players == 0 then
         moon.error(string.format("Roommgr.EnterRoom roomid:%d not found", req.msg.roomid))
         return { code = ErrorCode.RoomNotFound, error = "房间不存在" }
     end
@@ -1599,7 +1652,7 @@ function Roommgr.EnterRoom(req)
     if err then
         moon.error(string.format("GetCityidFromUid uid:%d, error:%s", req.mem_info.uid, err))
     end
-    if context.rooms[req.msg.roomid] ~= room or room.room_data.state ~= 0 or room.room_data.is_open == 0 then
+    if context.rooms[req.msg.roomid] ~= room or room.is_dissolved or #room.players == 0 or room.room_data.state ~= 0 or room.room_data.is_open == 0 then
         return { code = ErrorCode.RoomNotFound, error = "房间已失效" }
     end
     if context.uid_roomid[req.msg.uid] then
@@ -1666,9 +1719,10 @@ function Roommgr.ReturnRoom(req)
         return { code = ErrorCode.RoomNotFound, error = "房间不存在" }
     end
     local room = context.rooms[roomid]
-    if not room then
+    if not room or room.is_dissolved or #room.players == 0 then
         moon.debug(string.format("Roommgr.ReturnRoom room not found, uid:%d, roomid:%d", req.uid, roomid))
         context.uid_roomid[req.uid] = nil
+        clear_away_uid(req.uid, roomid)
         return { code = ErrorCode.RoomNotFound, error = "房间不存在" }
     end
 
@@ -1854,6 +1908,20 @@ function Roommgr.ExitRoom(req)
 
     clear_away_uid(req.uid, req.roomid)
 
+    if #room.players == 0 then
+        -- 先同步摘除可访问房间再触发可能让出协程的通知/频道/Redis删除
+        room.is_dissolved = true
+        context.rooms[req.roomid] = nil
+        context.room_idle[req.roomid] = nil
+        moon.warn("Roommgr.ExitRoom roomid:", req.roomid, "master_id:", req.uid)
+        local res = ChatLogic.RemoveRoomChannel(req.roomid)
+        if res.code ~= ErrorCode.None then
+            moon.error(string.format("RemoveRoomChannel roomid:%d, code:%d, error:%s", req.roomid, res.code, res.error))
+        end
+        delete_room_redis(req.roomid)
+        return { code = ErrorCode.None, error = "退出成功", uid = req.uid, roomid = req.roomid }
+    end
+
     -- 广播玩家退出
     local notify_uids = {}
     for _, player in pairs(room.players) do
@@ -1879,18 +1947,7 @@ function Roommgr.ExitRoom(req)
     })
     context.send_users(notify_uids, {}, "Room.OnRoomInfoSync", sync_msg)
 
-    if #room.players == 0 then
-        -- 销毁房间聊天频道
-        moon.warn("Roommgr.ExitRoom roomid:", req.roomid, "master_id:", req.uid)
-        local res = ChatLogic.RemoveRoomChannel(req.roomid)
-        if res.code ~= ErrorCode.None then
-            moon.error(string.format("RemoveRoomChannel roomid:%d, code:%d, error:%s", req.roomid, res.code, res.error))
-        end
-        -- 从房间列表中移除
-        context.rooms[req.roomid] = nil
-        context.room_idle[req.roomid] = nil
-        delete_room_redis(req.roomid)
-    elseif count_online_players(room) == 0 then
+    if count_online_players(room) == 0 then
         local cur_idle = ensure_room_idle(req.roomid, room, moon.time())
         if cur_idle.all_offline_ts == 0 then
             cur_idle.all_offline_ts = moon.time()
@@ -1923,7 +1980,23 @@ function Roommgr.AwayRoom(req)
     end
 
     -- 更新准备状态（0-未准备 1-准备 2-暂离）
-    room.players[member_index].is_ready = 2
+    local target_player = room.players[member_index]
+    target_player.is_ready = 2
+
+    -- 广播前先登记暂离与idle状态，避免send_users/lock_away_uid让出期间ReturnRoom回房导致残留暂离记录
+    if room.room_data.state == 0 then
+        local now = moon.time()
+        mark_member_away(room, req.uid, now)
+        if target_player.is_ready == 2 and context.rooms[req.roomid] == room and not room.is_dissolved then
+            local idle = ensure_room_idle(req.roomid, room, now)
+            idle.member_unready_ts[req.uid] = nil
+            clear_member_unready_warn(room, req.uid, false)
+            refresh_all_ready_ts(room, now)
+            if count_online_players(room) == 0 and idle.all_offline_ts == 0 then
+                idle.all_offline_ts = now
+            end
+        end
+    end
 
     -- 广播状态更新
     local notify_uids = {}
@@ -1939,28 +2012,20 @@ function Roommgr.AwayRoom(req)
     }
     table.insert(sync_msg.sync_info.players, {
         seat_idx = member_index,
-        is_ready = room.players[member_index].is_ready,
+        is_ready = target_player.is_ready,
         mem_info = {
             uid = req.uid
         },
-        is_early_retreat = room.players[member_index].is_early_retreat,
+        is_early_retreat = target_player.is_early_retreat,
     })
     context.send_users(notify_uids, {}, "Room.OnRoomInfoSync", sync_msg)
 
-    -- 暂离房间
-    if room.room_data.state == 0 then
-        -- 未开始游戏的房间内设置暂离玩家进入定时退出列表
-        local now = moon.time()
-        mark_member_away(room, req.uid, now)
-        local idle = ensure_room_idle(req.roomid, room, now)
-        idle.member_unready_ts[req.uid] = nil
-        clear_member_unready_warn(room, req.uid, false)
-        refresh_all_ready_ts(room, now)
-        if count_online_players(room) == 0 then
-            -- 全员离线立即从公开搜索列表下架, 避免路人搜到死房, 并记录全员离线起始时刻
-            if idle.all_offline_ts == 0 then
-                idle.all_offline_ts = now
-            end
+    -- 广播期间可能已重连回房或房间解散，按最新状态二次确认
+    if room.room_data.state == 0 and context.rooms[req.roomid] == room and not room.is_dissolved then
+        if target_player.is_ready ~= 2 then
+            clear_away_uid(req.uid, req.roomid)
+        elseif count_online_players(room) == 0 then
+            -- 全员离线立即从公开搜索列表下架, 避免路人搜到死房
             sync_room_redis(room, 0)
         elseif req.uid == room.master_id then
             send_idle_warning(room, RoomDef.IdleReason.OfflineTimeout,
@@ -2072,12 +2137,7 @@ function Roommgr.KickMember(req)
     end
     touch_master_active(room, now)
     refresh_all_ready_ts(room, now)
-    sync_room_redis(room)
-    -- context.send_users(notify_uids, {}, "Room.OnMemberKick", {
-    --     roomid = req.roomid,
-    --     kick_uid = req.kick_uid,
-    -- })
-    -- 广播踢人通知
+    -- 广播踢人通知需在sync_room_redis让出协程前发出，保证与并发加入事件顺序一致
     local sync_msg = {
         roomid = room.room_data.roomid,
         sync_type = RoomDef.SyncType.PlayerKick,
@@ -2094,6 +2154,7 @@ function Roommgr.KickMember(req)
         is_early_retreat = 0,
     })
     context.send_users(notify_uids, {}, "Room.OnRoomInfoSync", sync_msg)
+    sync_room_redis(room)
 
     return { code = ErrorCode.None, error = "踢出成功", roomid = req.roomid, kick_uid = req.kick_uid }
 end
@@ -2105,7 +2166,7 @@ end
 -- 新增邀请功能
 function Roommgr.InviteMember(req)
     local room = context.rooms[req.roomid]
-    if not room then
+    if not room or room.is_dissolved or #room.players == 0 then
         return { code = ErrorCode.RoomNotFound, error = "房间不存在" }
     end
     if room.room_data.state ~= 0 then
@@ -2177,15 +2238,15 @@ end
 
 function Roommgr.DealInvite(req)
     local room = context.rooms[req.msg.roomid]
-    if not room then
+    if not room or room.is_dissolved or #room.players == 0 then
         return { code = ErrorCode.RoomNotFound, error = "房间不存在" }
     end
     if room.room_data.state ~= 0 then
         return { code = ErrorCode.RoomInGame, error = "房间正在游戏中" }
     end
 
-    -- 检查是否已在其他房间
-    if context.uid_roomid[req.msg.uid] then
+    -- 仅同意邀请时拦截已在其他房间（允许拒绝旧房过期/已另入新房的邀请）
+    if req.msg.deal_op == 1 and context.uid_roomid[req.msg.uid] then
         return { code = ErrorCode.RoomAlreadyInRoom, error = "你已在其他房间" }
     end
 
@@ -2213,7 +2274,7 @@ function Roommgr.DealInvite(req)
         if err then
             moon.error(string.format("GetCityidFromUid uid:%d, error:%s", req.invite_info.uid, err))
         end
-        if context.rooms[req.msg.roomid] ~= room or room.room_data.state ~= 0 then
+        if context.rooms[req.msg.roomid] ~= room or room.is_dissolved or #room.players == 0 or room.room_data.state ~= 0 then
             return { code = ErrorCode.RoomNotFound, error = "房间已失效" }
         end
         if context.uid_roomid[req.msg.uid] then
@@ -2283,7 +2344,7 @@ end
 
 function Roommgr.UpdateReadyStatus(req)
     local room = context.rooms[req.roomid]
-    if not room then
+    if not room or room.is_dissolved or #room.players == 0 then
         return { code = ErrorCode.RoomNotFound, error = "房间不存在" }
     end
     if room.room_data.state ~= 0 then
@@ -2616,7 +2677,7 @@ end
 
 function Roommgr.StartGame(req)
     local room = context.rooms[req.roomid]
-    if not room then
+    if not room or room.is_dissolved or #room.players == 0 then
         return { code = ErrorCode.RoomNotFound, error = "房间不存在" }
     end
 
@@ -3301,7 +3362,7 @@ end
 
 function Roommgr.ModMaster(now_master_id, roomid, mod_master_id)
     local room = context.rooms[roomid]
-    if not room then
+    if not room or room.is_dissolved or #room.players == 0 then
         return ErrorCode.RoomNotFound
     end
     if room.room_data.state ~= 0 then
