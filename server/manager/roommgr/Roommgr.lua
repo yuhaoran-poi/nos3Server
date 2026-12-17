@@ -97,6 +97,13 @@ function Roommgr.Init()
     return true
 end
 
+-- 仅在实际请求时记录结果，不输出 URL、响应正文或每秒重复的等待状态。
+local function log_ds_request(roomid, action, response, json_success, wait)
+    local log = json_success and moon.info or moon.warn
+    log("Roommgr.CheckWaitDSRooms", action, "roomid", roomid, "http", response.status_code,
+        "json_ok", json_success, "status", wait.status, "failcnt", wait.failcnt)
+end
+
 function Roommgr.CheckWaitDSRooms()
     local now = moon.time()
     local scope <close> = lock_wait_room()
@@ -146,9 +153,6 @@ function Roommgr.CheckWaitDSRooms()
             
             if v.status == 0 then
                 local response = httpc.post(context.conf.allocate_url, v.allocate_data)
-                print_r(response)
-                -- moon.info(string.format("response = %s", json.pretty_encode(response)))
-                --local rsp_data = json.decode(response.body)
                 local json_success, rsp_data = pcall(json.decode, response.body or "")
                 if not json_success then
                     v.failcnt = v.failcnt + 1
@@ -165,15 +169,10 @@ function Roommgr.CheckWaitDSRooms()
                         v.failcnt = 0
                     end
                 end
+                log_ds_request(k, "allocate", response, json_success, v)
             elseif v.status == 1 then
                 local get_url = context.conf.query_url .. "?name=" .. v.region
-                -- print_r(get_url)
-                moon.info("get_url = ", get_url)
                 local response = httpc.get(get_url)
-                --
-                print_r(response)
-                -- moon.info(string.format("response = %s", json.pretty_encode(response)))
-                --local rsp_data = json.decode(response.body)
                 local json_success, rsp_data = pcall(json.decode, response.body or "")
                 if not json_success then
                     v.failcnt = v.failcnt + 1
@@ -188,8 +187,10 @@ function Roommgr.CheckWaitDSRooms()
                         v.failcnt = 0
                     end
                 end
+                log_ds_request(k, "query", response, json_success, v)
             else
                 v.failcnt = v.failcnt + 1
+                moon.warn("Roommgr.CheckWaitDSRooms invalid status", v.status, "roomid", k, "failcnt", v.failcnt)
             end
         end
     end
@@ -197,11 +198,10 @@ function Roommgr.CheckWaitDSRooms()
     local allocated_rooms = {}
     local fail_rooms = {}
     for k, v in pairs(context.waitds_roomids) do
-        moon.info("roomid = %d, status = %d, failcnt = %d", k, v.status, v.failcnt)
         if v.status == 2 then
             allocated_rooms[k] = v
         elseif v.failcnt > 10 then
-            -- table.insert(fail_rooms, k)
+            moon.warn("Roommgr.CheckWaitDSRooms failed roomid", k, "status", v.status, "failcnt", v.failcnt)
             fail_rooms[k] = v
         end
     end
@@ -211,9 +211,6 @@ function Roommgr.CheckWaitDSRooms()
     for roomid, _ in pairs(fail_rooms) do
         context.waitds_roomids[roomid] = nil
     end
-    --print("allocated_rooms")
-    --print_r(allocated_rooms)
-
     return allocated_rooms, fail_rooms
 end
 
@@ -1413,7 +1410,6 @@ function Roommgr.CreateRoom(req)
         creating_room_uids[uid] = nil
         return res_tbl
     end
-    --moon.info(string.format("Roommgr.CreateRoom self_info:\n%s", json.pretty_encode(req.self_info)))
     local room = RoomDef.newRoomWholeInfo()
     local roomid = generate_roomid()
     -- local roomid = 10001
@@ -1442,7 +1438,6 @@ function Roommgr.CreateRoom(req)
     else
         table.insert(room.players, { is_ready = 1, mem_info = req.self_info, cityid = 0, is_early_retreat = 0 })
     end
-    -- moon.info(string.format("Roommgr.CreateRoom mem_info:\n%s", json.pretty_encode(room.players[1].mem_info)))
     
     -- 创建房间聊天频道
     local res = ChatLogic.NewRoomChannel(roomid)
@@ -1805,7 +1800,7 @@ function Roommgr.EnterRoom(req)
     local prev_online = count_online_players(room)
     table.insert(room.players, { is_ready = 0, mem_info = req.mem_info, cityid = mem_cityid, is_early_retreat = 0 })
     local seat_idx = #room.players
-    moon.debug(string.format("Roommgr.EnterRoom uid:%d, roomid:%d", req.msg.uid, req.msg.roomid))
+    moon.debug("Roommgr.EnterRoom uid", req.msg.uid, "roomid", req.msg.roomid, "seat", seat_idx)
     context.uid_roomid[req.msg.uid] = req.msg.roomid
 
     local now = moon.time()
@@ -1822,7 +1817,6 @@ function Roommgr.EnterRoom(req)
         end
     end
     refresh_all_ready_ts(room, now, pending_cancels)
-    moon.debug(string.format("Roommgr.EnterRoom context.uid_roomid=%s", json.pretty_encode(context.uid_roomid)))
 
     -- 广播新成员加入(0-yield捕获后立即发出, 再发辅助取消预警与Redis同步)
     local notify_uids = {}
@@ -1977,7 +1971,6 @@ function Roommgr.ReturnRoom(req)
 
     -- 填充成员数据
     for i, member in pairs(room.players) do
-        --moon.info(string.format("Roommgr.GetRoomInfo member.mem_info:\n%s", json.pretty_encode(member.mem_info)))
         table.insert(res.member_datas, {
             seat_idx = i,
             is_ready = member.is_ready,
@@ -2637,7 +2630,6 @@ function Roommgr.GetRoomInfo(req)
 
     -- 填充成员数据
     for i, member in pairs(room.players) do
-        --moon.info(string.format("Roommgr.GetRoomInfo member.mem_info:\n%s", json.pretty_encode(member.mem_info)))
         table.insert(res.member_datas, {
             seat_idx = i,
             is_ready = member.is_ready,
@@ -2647,7 +2639,6 @@ function Roommgr.GetRoomInfo(req)
             mode_monster_tags = member.mode_monster_tags,
         })
     end
-    --moon.info(string.format("Roommgr.GetRoomInfo res:\n%s", json.pretty_encode(res)))
     return res
 end
 
@@ -2804,8 +2795,8 @@ function Roommgr.GetMasterAndChapter(room_id)
                     if not player.mem_info.account_exp
                         or player.mem_info.account_exp < tmp_conf.playerlvlimits then
                         if not player.mem_info.account_exp then
-                            moon.error(string.format("player %d account_exp is nil mem_info: %s", player.mem_info.uid,
-                                json.pretty_encode(player.mem_info)))
+                            moon.error("Roommgr.GetMasterAndChapter account_exp is nil, roomid", room_id,
+                                "uid", player.mem_info.uid)
                         end
                         moon.warn(string.format(
                             "RoomPlayerAccountExpError uid=%d chapter=%d difficulty=%d account_exp=%s playerlvlimits=%d",
@@ -2976,27 +2967,14 @@ function Roommgr.StartGame(req)
 
     if serverconf.TEST_MODE then
         -----临时通知所有玩家进入DS------------
-        moon.warn("Roommgr.StartGame test_url get")
         local test_port = math.random(room.room_data.roomid - 2000, 10000)
-        -- local test_url =
-        --     "http://192.168.2.31:8080/job/LaunchGH-DS/buildWithParameters?token=WXCY&MAP=5200&DSID=" ..
-        --     room.room_data.roomid .. "&PORT=" .. test_port
-        local test_url = "http://192.168.2.31:8080/job/LaunchGH-DS/buildWithParameters?token=WXCY&MAP=" ..
-            room.room_data.map_id ..
-            "&DSID=" ..
-            room.room_data.roomid ..
-            "&PORT=" ..
-            test_port ..
-            "&UIDS=" ..
-            table.concat(notify_uids, "p") ..
-            "&CHAPTER=" .. room.room_data.chapter .. "&DIFFICULTY=" .. room.room_data.difficulty
-        moon.info("Roommgr.StartGame test_url", test_url)
-        -- print_r(httpc.get(test_url))
+        moon.info("Roommgr.StartGame test DS roomid", req.roomid, "map", room.room_data.map_id,
+            "port", test_port, "players", #notify_uids, "chapter", room.room_data.chapter,
+            "difficulty", room.room_data.difficulty)
 
         Roommgr.notify_uids = {}
         for _, player in pairs(room.players) do
             table.insert(Roommgr.notify_uids, player.mem_info.uid)
-            moon.error("OnEnterDs ", player.mem_info.uid)
         end
         moon.async(function()
             moon.sleep(40000) -- 40秒后发送
@@ -3091,7 +3069,8 @@ function Roommgr.ConnectRoomDS(msg)
         nid = msg.nid,
         addr_dsnode = msg.addr_dsnode,
     }
-    moon.warn(string.format("ConnectRoomDS success context.rooms:\n%s", json.pretty_encode(context.rooms)))
+    moon.info("Roommgr.ConnectRoomDS success roomid", msg.roomid, "nid", msg.nid,
+        "addr_dsnode", msg.addr_dsnode, "players", #room.players)
     return { code = ErrorCode.None, error = "连接房间DS成功" }
 end
 
@@ -3327,7 +3306,6 @@ function Roommgr.MemberChangeRoleInfo(msg)
     end
 
     -- 更新角色
-    moon.warn(string.format("Roommgr.MemberChangeRoleInfo role_info:\n%s", json.pretty_encode(msg.role_info)))
     local magic_item_id = 0
     if msg.role_info.magic_item
         and msg.role_info.magic_item.common_info
@@ -3340,8 +3318,6 @@ function Roommgr.MemberChangeRoleInfo(msg)
         magic_item_id = magic_item_id,
         star_level = msg.role_info.star_level or 0,
     }
-    moon.info(string.format("Roommgr.MemberChangeRoleInfo room.players[member_index].mem_info.cur_show_role:\n%s",
-        json.pretty_encode(room.players[member_index].mem_info.cur_show_role)))
 
     -- 广播状态更新
     local notify_uids = {}
@@ -3367,7 +3343,8 @@ function Roommgr.MemberChangeRoleInfo(msg)
             cur_show_role = room.players[member_index].mem_info.cur_show_role
         },
     })
-    moon.info(string.format("Roommgr.MemberChangeRoleInfo sync_msg:\n%s", json.pretty_encode(sync_msg)))
+    moon.debug("Roommgr.MemberChangeRoleInfo roomid", msg.roomid, "uid", msg.uid,
+        "role", msg.role_info.config_id, "star", msg.role_info.star_level or 0)
     context.send_users(notify_uids, {}, "Room.OnRoomInfoSync", sync_msg)
 
     if room.room_data.state == 0 and msg.uid == room.master_id then
@@ -3426,7 +3403,7 @@ function Roommgr.MemberChangeAccountExp(msg)
             account_exp = msg.account_exp,
         },
     })
-    moon.info(string.format("Roommgr.MemberChangeAccountExp sync_msg:\n%s", json.pretty_encode(sync_msg)))
+    moon.debug("Roommgr.MemberChangeAccountExp roomid", msg.roomid, "uid", msg.uid)
     context.send_users(notify_uids, {}, "Room.OnRoomInfoSync", sync_msg)
 end
 
