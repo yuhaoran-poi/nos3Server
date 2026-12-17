@@ -43,6 +43,8 @@ local defaultPBVipInfo = {
 local defaultPBSimpleRoleData = {
     config_id = 0,
     skins = {},
+    magic_item_id = 0,
+    star_level = 0,
 }
 
 local defaultPBPinchFaceData = {

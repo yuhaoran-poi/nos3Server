@@ -12,10 +12,17 @@ function Client:dslogin()
         print("connect failed, err = ", err)
         return
     end
+    local function pick_nonempty_str(v)
+        return (type(v) == "string" and v ~= "") and v or nil
+    end
+    local ok_conf, sc = pcall(require, "serverconf")
+    local ds_ticket = pick_nonempty_str(ok_conf and type(sc) == "table" and sc.DS_TICKET or nil)
+        or pick_nonempty_str(os.getenv("NOS_DS_TICKET"))
+        or "TicketCityDS"
     local login_msg = {
         login_data = {
             authkey = self.username .. 1,
-            auth_ticket = "TicketCityDS",
+            auth_ticket = ds_ticket,
             ds_type = 1,
             ds_id = 1,
         },

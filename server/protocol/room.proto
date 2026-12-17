@@ -157,8 +157,11 @@ message PBModRoomRspCmd
 message PBRoomSyncCmd
 {
     int64 roomid    = 1;
-    int32 sync_type = 2;    // 1--修改房间信息 2--玩家加入 3--玩家退出 4--玩家被踢出 5--玩家改变准备状态 6--有玩家申请 7--游戏开始
+    int32 sync_type = 2;    // 1--修改房间信息 2--玩家加入 3--玩家退出 4--玩家被踢出 5--玩家改变准备状态 6--有玩家申请 7--游戏开始 16--挂机/离线预警 17--系统自动移出
     PBRoomWholeInfo sync_info   = 3;
+    int32 extra_reason  = 4; // 1=全员就绪未开始 2=房主长时间无操作 3=单人房/私密房超时解散 4=队员长时间未准备 5=离线超时移出
+    int32 countdown_sec = 5; // >0表示预警剩余秒数; 0表示取消当前预警
+    int64 target_uid    = 6; // 预警或被移出的目标玩家UID
 }
 
 // 客户端请求加入房间数据
@@ -438,4 +441,34 @@ message PBChangeNeedUseTagsRspCmd
     int32 code      = 1; // 服务器返回,0成功,其他失败
     string error    = 2; // 错误信息
     int32 use_tags  = 3;
+}
+
+// 房主挂机预警续期请求
+message PBRoomKeepAliveReqCmd
+{
+    int64 uid    = 1;
+    int64 roomid = 2;
+}
+
+message PBRoomKeepAliveRspCmd
+{
+    int32 code             = 1; // 服务器返回,0成功,其他失败
+    string error           = 2; // 错误信息
+    int32 remain_renew_cnt = 3; // 剩余可续期次数
+}
+
+// 一键快速加入公开房间
+message PBQuickJoinRoomReqCmd
+{
+    int64 uid        = 1;
+    int32 chapter    = 2; // 0表示不限章节
+    int32 difficulty = 3; // 0表示不限难度
+}
+
+message PBQuickJoinRoomRspCmd
+{
+    int32 code      = 1; // 0成功, RoomQuickJoinNotFound表示无可加入房间(前端可引导一键建房)
+    string error    = 2;
+    int64 uid       = 3;
+    int64 roomid    = 4;
 }

@@ -684,8 +684,16 @@ Auth.PBClientLoginReqCmd = function(req)
     local function processLogin()
         -- local retxx = LuaPanda and LuaPanda.BP and LuaPanda.BP()
         local plateform_id = req.msg.login_data.authkey
+        local allow_robot = (serverconf.ALLOW_ROBOT_LOGIN == true)
+            or (serverconf.TEST_MODE == true and serverconf.ALLOW_ROBOT_LOGIN ~= false)
         if plateform_id and string.sub(plateform_id, 1, 5) == "robot" then
-            moon.debug("robot login ", plateform_id)
+            if not allow_robot then
+                moon.warn(string.format("[Auth] blocked robot login prefix in non-test mode fd=%s key=%s",
+                    tostring(req.fd), tostring(plateform_id)))
+                context.openid_map[req.msg.login_data.authkey] = nil
+                return { code = ErrorCode.ParamInvalid, error = "INVALID_USERNAME_OR_PASSWORD" }
+            end
+            moon.warn("robot login ", plateform_id)
         else
             local steam_id = checkSteamTicket()
             if not steam_id or steam_id <= 10 then
@@ -795,7 +803,7 @@ Auth.PBClientLoginReqCmd = function(req)
         req.net_id = Auth.AllocGateNetId(0)
         moon.send("lua", context.addr_gate, "Gate.BindGnId", req)
 
-        if serverconf.CLIENT_VERSION ~= "" and req.msg.login_data.version ~= serverconf.CLIENT_VERSION then
+        if type(serverconf.CLIENT_VERSION) == "string" and serverconf.CLIENT_VERSION ~= "" and req.msg.login_data.version ~= serverconf.CLIENT_VERSION then
             moon.error("client version mismatch: client=", req.msg.login_data.version, " server=",
                 serverconf.CLIENT_VERSION)
             return { code = ErrorCode.ProtoError, error = "CLIENT_VERSION_MISMATCH" }
@@ -835,8 +843,11 @@ Auth.PBDSLoginReqCmd = function(req)
     --local retxx = LuaPanda and LuaPanda.BP and LuaPanda.BP()
     local function processLogin()
         -- DS连接验证
-        if req.msg.login_data.authkey == ""
-            or req.msg.login_data.auth_ticket ~= context.conf.ds_ticket then
+        local expected_ticket = context.conf and context.conf.ds_ticket
+        if type(expected_ticket) ~= "string" or expected_ticket == ""
+            or type(req.msg.login_data.authkey) ~= "string" or req.msg.login_data.authkey == ""
+            or type(req.msg.login_data.auth_ticket) ~= "string" or req.msg.login_data.auth_ticket == ""
+            or req.msg.login_data.auth_ticket ~= expected_ticket then
             return { code = ErrorCode.CityVerifyFailed, error = "验证不通过" }
         end
 
@@ -858,7 +869,7 @@ Auth.PBDSLoginReqCmd = function(req)
         req.net_id = Auth.AllocGateNetId(1)
         moon.send("lua", context.addr_dgate, "DGate.BindGnId", req)
 
-        if serverconf.CLIENT_VERSION ~= "" and req.msg.login_data.version ~= serverconf.CLIENT_VERSION then
+        if type(serverconf.CLIENT_VERSION) == "string" and serverconf.CLIENT_VERSION ~= "" and req.msg.login_data.version ~= serverconf.CLIENT_VERSION then
             moon.error("client version mismatch: client=", req.msg.login_data.version, " server=",
                 serverconf.CLIENT_VERSION)
             return { code = ErrorCode.ProtoError, error = "CLIENT_VERSION_MISMATCH" }

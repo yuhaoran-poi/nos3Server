@@ -1207,7 +1207,7 @@ ds_address (	R	dsAddress
 CityNumListEntry
 key (Rkey
 value (Rvalue:8bproto3
-ÒC
+êD
 
 role.proto
 item.proto"4
@@ -1218,11 +1218,13 @@ item.proto"4
 
 start_time (R	startTime
 end_time (RendTime
-now_time (RnowTime"¡
+now_time (RnowTime"‡
 PBSimpleRoleData
 	config_id (RconfigId2
 skins (2.PBSimpleRoleData.SkinsEntryRskins"
-magic_item_id (RmagicItemId8
+magic_item_id (RmagicItemId
+
+star_level (R	starLevel8
 
 SkinsEntry
 key (Rkey
@@ -3810,7 +3812,7 @@ difficulty"s
 error (	Rerror
 uid (Ruid
 applied (Rappliedbproto3
-¸5
+Ê9
 
 room.proto
 user.protoghost.proto"≠
@@ -3954,11 +3956,15 @@ difficulty
 chapter (Rchapter
 
 difficulty (R
-difficulty"s
+difficulty"⁄
 PBRoomSyncCmd
 roomid (Rroomid
 	sync_type (RsyncType-
-	sync_info (2.PBRoomWholeInfoRsyncInfo"=
+	sync_info (2.PBRoomWholeInfoRsyncInfo!
+extra_reason (RextraReason#
+countdown_sec (RcountdownSec
+
+target_uid (R	targetUid"=
 PBApplyRoomReqCmd
 uid (Ruid
 roomid (Rroomid"U
@@ -4104,7 +4110,25 @@ ds_address (	R	dsAddress
 PBChangeNeedUseTagsRspCmd
 code (Rcode
 error (	Rerror
-use_tags (RuseTagsbproto3
+use_tags (RuseTags"A
+PBRoomKeepAliveReqCmd
+uid (Ruid
+roomid (Rroomid"k
+PBRoomKeepAliveRspCmd
+code (Rcode
+error (	Rerror(
+remain_renew_cnt (RremainRenewCnt"c
+PBQuickJoinRoomReqCmd
+uid (Ruid
+chapter (Rchapter
+
+difficulty (R
+difficulty"k
+PBQuickJoinRoomRspCmd
+code (Rcode
+error (	Rerror
+uid (Ruid
+roomid (Rroomidbproto3
 √
 seasonpass.proto"l
 PBSeasonPassData

@@ -18,6 +18,7 @@ local ItemDefine = require("common.logic.ItemDefine")
 local CommonCfgDef = require("common.def.CommonCfgDef")
 local MissionDef = require("common.def.MissionDef")
 local Rank = require("game.user.Rank")
+local serverconf = require("serverconf")
 
 local MAX_REPORT_SIZE = 6
 local MIN_MAINLINE_CHAPTERID = 1
@@ -35,6 +36,65 @@ local scripts = context.scripts
 ---@class Room
 local Room = {}
 
+local function clear_room_sync_markers()
+    context.room_meta_synced_id = nil
+    context.room_channel_synced_id = nil
+end
+
+local function mark_room_left(left_roomid)
+    context.room_leave_seq = (context.room_leave_seq or 0) + 1
+    context.last_left_roomid = left_roomid
+end
+
+local function sync_room_member_meta(target_roomid, force_refresh)
+    if not target_roomid or target_roomid <= 0 or context.roomid ~= target_roomid then
+        return
+    end
+    if not force_refresh and context.room_meta_synced_id == target_roomid then
+        return
+    end
+    context.room_meta_synced_id = target_roomid
+
+    local records = scripts.Season.GetBattleRecord()
+    clusterd.send(3999, "roommgr", "Roommgr.UpdatePlayerRecord", {
+        roomid = target_roomid,
+        uid = context.uid,
+        records = records,
+    })
+
+    local mode_monster_tags = scripts.Ghost.GetNowModeTags()
+    clusterd.send(3999, "roommgr", "Roommgr.UpdatePlayerModeTags", {
+        roomid = target_roomid,
+        uid = context.uid,
+        mode_monster_tags = mode_monster_tags,
+    })
+end
+
+local function on_entered_room_local(target_roomid)
+    if not target_roomid or target_roomid <= 0 or context.roomid ~= target_roomid then
+        return
+    end
+    sync_room_member_meta(target_roomid, false)
+    if context.room_channel_synced_id == target_roomid then
+        return
+    end
+    context.room_channel_synced_id = target_roomid
+
+    local chat_ret = ChatLogic.JoinRoomChannel(target_roomid, context.uid)
+    if not chat_ret or chat_ret.code ~= ErrorCode.None then
+        moon.error(string.format("JoinRoomChannel uid:%d, roomid:%d, code:%s, error:%s", context.uid,
+            target_roomid, tostring(chat_ret and chat_ret.code), tostring(chat_ret and chat_ret.error)))
+    end
+    if context.roomid ~= target_roomid then
+        -- JoinRoomChannel 让出期间已被踢出/退房, 补退频道且不再覆盖在线态为 IN_ROOM
+        ChatLogic.LeaveRoomChannel(target_roomid, context.uid)
+        return
+    end
+    local update_user_attr = {}
+    update_user_attr[ProtoEnum.UserAttrType.is_online] = UserAttrDef.ONLINE_STATE.IN_ROOM
+    scripts.User.SetUserAttr(update_user_attr, true)
+end
+
 function Room.ForceExitRoom()
     if not context.roomid or not context.uid then
         return
@@ -48,6 +108,7 @@ function Room.ForceExitRoom()
 
     -- clusterd.send(3999, "roommgr", "Roommgr.ExitRoom", { uid = context.uid, roomid = context.roomid, is_force = true })
     -- context.roomid = nil
+    clear_room_sync_markers()
     clusterd.send(3999, "roommgr", "Roommgr.AwayRoom", { uid = context.uid, roomid = context.roomid })
 end
 
@@ -88,31 +149,7 @@ function Room.PBCreateRoomReqCmd(req)
         ---@class user_context
         ---@field roomid integer|nil
         context.roomid = res.roomid
-
-        local records = scripts.Season.GetBattleRecord()
-        clusterd.send(3999, "roommgr", "Roommgr.UpdatePlayerRecord", {
-            roomid = context.roomid,
-            uid = context.uid,
-            records = records,
-        })
-
-        local mode_monster_tags = scripts.Ghost.GetNowModeTags()
-        clusterd.send(3999, "roommgr", "Roommgr.UpdatePlayerModeTags", {
-            roomid = context.roomid,
-            uid = context.uid,
-            mode_monster_tags = mode_monster_tags,
-        })
-
-        -- 加入队伍频道
-        local chat_ret = ChatLogic.JoinRoomChannel(context.roomid, context.uid)
-        if chat_ret.code ~= ErrorCode.None then
-            moon.error(string.format("JoinRoomChannel uid:%d, roomid:%d, code:%d, error:%s", context.uid,
-                context.roomid, chat_ret.code, chat_ret.error))
-        end
-        -- 同步进入房间状态
-        local update_user_attr = {}
-        update_user_attr[ProtoEnum.UserAttrType.is_online] = UserAttrDef.ONLINE_STATE.IN_ROOM
-        scripts.User.SetUserAttr(update_user_attr, true)
+        on_entered_room_local(context.roomid)
     end
 
     return context.S2C(context.net_id, CmdCode["PBCreateRoomRspCmd"], res, req.msg_context.stub_id)
@@ -133,38 +170,19 @@ function Room.PBSearchRoomReqCmd(req)
 
         return context.S2C(context.net_id, CmdCode["PBSearchRoomRspCmd"], res, req.msg_context.stub_id)
     else
-        local conditions = {
-            is_open = 1,
-            chapter = req.msg.chapter or 0,
-            difficulty = req.msg.difficulty or 0,
-        }
-        local result = Database.search_rooms(context.addr_db_server, conditions, req.msg.start_idx, 100) -- 按房间类型划分来查询，准备通过redis直接读取
-        local res = {
-            code = ErrorCode.None,
-            error = "搜索完成",
-            roomid = req.msg.roomid or 0,
+        local res, err = clusterd.call(3999, "roommgr", "Roommgr.SearchOpenRooms", {
             chapter = req.msg.chapter or 0,
             difficulty = req.msg.difficulty or 0,
             start_idx = req.msg.start_idx or 0,
-            search_data = {}
-        }
-        if result.total > 0 then
-            for k, v in pairs(result.data) do
-                table.insert(res.search_data, {
-                    roomid = v.roomid,
-                    chapter = v.chapter,
-                    difficulty = v.difficulty,
-                    playercnt = v.playercnt,
-                    master_id = v.master_id,
-                    master_name = v.master_name,
-                    is_open = v.is_open,
-                    needcheck = v.needcheck,
-                    needpwd = v.needpwd,
-                    describe = v.describe,
-                })
-            end
+            page_size = 100,
+        })
+        if err then
+            return context.S2C(context.net_id, CmdCode["PBSearchRoomRspCmd"], {
+                code = ErrorCode.ServerInternalError,
+                error = "system error",
+            }, req.msg_context.stub_id)
         end
-        --
+
         return context.S2C(context.net_id, CmdCode["PBSearchRoomRspCmd"], res, req.msg_context.stub_id)
     end
 end
@@ -200,88 +218,134 @@ function Room.OnRoomInfoSync(sync_msg)
     -- local retxx = LuaPanda and LuaPanda.BP and LuaPanda.BP()
     if sync_msg.sync_type == RoomDef.SyncType.PlayerEnter
         and sync_msg.sync_info and sync_msg.sync_info.players then
+        if context.roomid and context.roomid ~= sync_msg.roomid then
+            moon.warn(string.format("OnRoomInfoSync stale PlayerEnter uid:%d cur_room:%d sync_room:%s",
+                context.uid, context.roomid, tostring(sync_msg.roomid)))
+            return
+        end
         for _, player_info in pairs(sync_msg.sync_info.players) do
             if player_info.mem_info and player_info.mem_info.uid == context.uid then
                 context.roomid = sync_msg.roomid
                 moon.info("OnMemberEnter roomid", context.roomid, sync_msg.roomid)
-
-                local records = scripts.Season.GetBattleRecord()
-                clusterd.send(3999, "roommgr", "Roommgr.UpdatePlayerRecord", {
-                    roomid = context.roomid,
-                    uid = context.uid,
-                    records = records,
-                })
-
-                local mode_monster_tags = scripts.Ghost.GetNowModeTags()
-                clusterd.send(3999, "roommgr", "Roommgr.UpdatePlayerModeTags", {
-                    roomid = context.roomid,
-                    uid = context.uid,
-                    mode_monster_tags = mode_monster_tags,
-                })
-
-                -- 加入队伍频道
-                local chat_ret = ChatLogic.JoinRoomChannel(sync_msg.roomid, context.uid)
-                if chat_ret.code ~= ErrorCode.None then
-                    moon.error(string.format("JoinRoomChannel uid:%d, roomid:%d, code:%d, error:%s", context.uid,
-                        sync_msg.roomid, chat_ret.code, chat_ret.error))
-                end
-                -- 同步进入房间状态
-                local update_user_attr = {}
-                update_user_attr[ProtoEnum.UserAttrType.is_online] = UserAttrDef.ONLINE_STATE.IN_ROOM
-                scripts.User.SetUserAttr(update_user_attr, true)
+                on_entered_room_local(context.roomid)
             end
         end
     elseif sync_msg.sync_type == RoomDef.SyncType.PlayerExit
         and sync_msg.sync_info and sync_msg.sync_info.players then
+        if not context.roomid or context.roomid ~= sync_msg.roomid then
+            moon.warn(string.format("OnRoomInfoSync stale PlayerExit uid:%d cur_room:%s sync_room:%s",
+                context.uid, tostring(context.roomid), tostring(sync_msg.roomid)))
+            return
+        end
         for _, player_info in pairs(sync_msg.sync_info.players) do
             if player_info.mem_info and player_info.mem_info.uid == context.uid then
                 context.roomid = nil
+                clear_room_sync_markers()
+                mark_room_left(sync_msg.roomid)
                 moon.info("OnMemberExit roomid", context.roomid, sync_msg.roomid)
                 context.lock_item_role = 0
             end
         end
     elseif sync_msg.sync_type == RoomDef.SyncType.PlayerKick
         and sync_msg.sync_info and sync_msg.sync_info.players then
+        if not context.roomid or context.roomid ~= sync_msg.roomid then
+            moon.warn(string.format("OnRoomInfoSync stale PlayerKick uid:%d cur_room:%s sync_room:%s",
+                context.uid, tostring(context.roomid), tostring(sync_msg.roomid)))
+            return
+        end
         for _, player_info in pairs(sync_msg.sync_info.players) do
             if player_info.mem_info and player_info.mem_info.uid == context.uid then
+                local leave_roomid = context.roomid
+                -- 先同步清理本地房间状态再让出退频道, 避免让出期间新房事件被旧 roomid 误拦
+                context.roomid = nil
+                clear_room_sync_markers()
+                mark_room_left(leave_roomid)
+                context.lock_item_role = 0
                 -- 退出队伍频道
-                local chat_ret = ChatLogic.LeaveRoomChannel(context.roomid, context.uid)
+                if leave_roomid and leave_roomid > 0 then
+                    local chat_ret = ChatLogic.LeaveRoomChannel(leave_roomid, context.uid)
+                    if not chat_ret or chat_ret.code ~= ErrorCode.None then
+                        moon.error(string.format("LeaveRoomChannel uid:%d, roomid:%s, code:%s, error:%s", context.uid,
+                            tostring(leave_roomid), tostring(chat_ret and chat_ret.code),
+                            tostring(chat_ret and chat_ret.error)))
+                    end
+                end
+                -- 同步退出房间状态(若让出期间已加入新房则不覆盖)
+                if not context.roomid then
+                    local update_user_attr = {}
+                    update_user_attr[ProtoEnum.UserAttrType.is_online] = UserAttrDef.ONLINE_STATE.ONLINE
+                    scripts.User.SetUserAttr(update_user_attr, true)
+                end
+                moon.info("OnMemberKick roomid", context.roomid, sync_msg.roomid)
+            end
+        end
+    elseif sync_msg.sync_type == RoomDef.SyncType.SystemAutoKick then
+        if not context.roomid or context.roomid ~= sync_msg.roomid then
+            moon.warn(string.format("OnRoomInfoSync stale SystemAutoKick uid:%d cur_room:%s sync_room:%s",
+                context.uid, tostring(context.roomid), tostring(sync_msg.roomid)))
+            return
+        end
+        local is_self_kicked = (sync_msg.target_uid == context.uid)
+        if not is_self_kicked and sync_msg.sync_info and sync_msg.sync_info.players then
+            for _, player_info in pairs(sync_msg.sync_info.players) do
+                if player_info.mem_info and player_info.mem_info.uid == context.uid then
+                    is_self_kicked = true
+                    break
+                end
+            end
+        end
+        if is_self_kicked then
+            local leave_roomid = context.roomid
+            context.roomid = nil
+            clear_room_sync_markers()
+            mark_room_left(leave_roomid)
+            context.lock_item_role = 0
+            if leave_roomid and leave_roomid > 0 then
+                local chat_ret = ChatLogic.LeaveRoomChannel(leave_roomid, context.uid)
                 if not chat_ret or chat_ret.code ~= ErrorCode.None then
                     moon.error(string.format("LeaveRoomChannel uid:%d, roomid:%s, code:%s, error:%s", context.uid,
-                        tostring(context.roomid), tostring(chat_ret and chat_ret.code),
+                        tostring(leave_roomid), tostring(chat_ret and chat_ret.code),
                         tostring(chat_ret and chat_ret.error)))
                 end
-                -- 同步退出房间状态
+            end
+            if not context.roomid then
                 local update_user_attr = {}
                 update_user_attr[ProtoEnum.UserAttrType.is_online] = UserAttrDef.ONLINE_STATE.ONLINE
                 scripts.User.SetUserAttr(update_user_attr, true)
-
-                context.roomid = nil
-                moon.info("OnMemberKick roomid", context.roomid, sync_msg.roomid)
-                context.lock_item_role = 0
             end
+            moon.info("OnSystemAutoKick roomid", context.roomid, sync_msg.roomid, sync_msg.extra_reason)
+        end
+    elseif sync_msg.sync_type == RoomDef.SyncType.IdleWarning then
+        if not context.roomid or context.roomid ~= sync_msg.roomid then
+            moon.warn(string.format("OnRoomInfoSync stale IdleWarning uid:%d cur_room:%s sync_room:%s",
+                context.uid, tostring(context.roomid), tostring(sync_msg.roomid)))
+            return
         end
     elseif sync_msg.sync_type == RoomDef.SyncType.GameStart then
         if context.roomid ~= sync_msg.roomid then
             moon.error("OnGameStart ERR uid roomid", context.uid, sync_msg.roomid)
+            return
         end
         moon.info("OnGameStart uid roomid", context.uid, sync_msg.roomid)
         context.lock_item_role = 1
     elseif sync_msg.sync_type == RoomDef.SyncType.GameStartFailed then
         if context.roomid ~= sync_msg.roomid then
             moon.error("OnGameStartFailed ERR uid roomid", context.uid, sync_msg.roomid)
+            return
         end
         moon.info("OnGameStartFailed uid roomid", context.uid, sync_msg.roomid)
         context.lock_item_role = 0
     elseif sync_msg.sync_type == RoomDef.SyncType.GameEnd then
         if context.roomid ~= sync_msg.roomid then
             moon.error("OnGameEnd ERR uid roomid", context.uid, sync_msg.roomid)
+            return
         end
         moon.info("OnGameEnd uid roomid", context.uid, sync_msg.roomid)
         context.lock_item_role = 0
     elseif sync_msg.sync_type == RoomDef.SyncType.PlayerEarlyRetreat then
         if context.roomid ~= sync_msg.roomid then
             moon.error("OnPlayerEarlyRetreat ERR uid roomid", context.uid, sync_msg.roomid)
+            return
         end
         moon.info("OnPlayerEarlyRetreat uid roomid", context.uid, sync_msg.roomid)
     end
@@ -392,6 +456,7 @@ function Room.PBEnterRoomReqCmd(req)
         }, req.msg_context.stub_id)
     end
 
+    local enter_seq = context.room_leave_seq or 0
     local res, err = clusterd.call(3999, "roommgr", "Roommgr.EnterRoom", {
         msg = req.msg,
         mem_info = brief_data,
@@ -403,22 +468,13 @@ function Room.PBEnterRoomReqCmd(req)
             error = "system error",
         }, req.msg_context.stub_id)
     end
-    if res.code == ErrorCode.None then
-        context.roomid = res.roomid
-
-        local records = scripts.Season.GetBattleRecord()
-        clusterd.send(3999, "roommgr", "Roommgr.UpdatePlayerRecord", {
-            roomid = context.roomid,
-            uid = context.uid,
-            records = records,
-        })
-
-        local mode_monster_tags = scripts.Ghost.GetNowModeTags()
-        clusterd.send(3999, "roommgr", "Roommgr.UpdatePlayerModeTags", {
-            roomid = context.roomid,
-            uid = context.uid,
-            mode_monster_tags = mode_monster_tags,
-        })
+    if res.code == ErrorCode.None and res.roomid and res.roomid > 0 then
+        local left_during_rpc = ((context.room_leave_seq or 0) > enter_seq)
+            and (context.last_left_roomid == res.roomid)
+        if not left_during_rpc then
+            context.roomid = res.roomid
+            on_entered_room_local(context.roomid)
+        end
     end
 
     return context.S2C(context.net_id, CmdCode["PBEnterRoomRspCmd"], res, req.msg_context.stub_id)
@@ -442,8 +498,9 @@ function Room.PBExitRoomReqCmd(req)
         }, req.msg_context.stub_id)
     end
 
+    local leave_roomid = context.roomid
     local res, err = clusterd.call(3999, "roommgr", "Roommgr.ExitRoom",
-        { uid = context.uid, roomid = context.roomid, is_force = false })
+        { uid = context.uid, roomid = leave_roomid, is_force = false })
     if err then
         moon.error(string.format("Roommgr.ExitRoom err:\n%s", json.pretty_encode(err)))
         return context.S2C(context.net_id, CmdCode["PBExitRoomRspCmd"], {
@@ -451,20 +508,30 @@ function Room.PBExitRoomReqCmd(req)
             error = "system error",
         }, req.msg_context.stub_id)
     end
-    if res.code == ErrorCode.None then
+    if res.code == ErrorCode.None
+        or res.code == ErrorCode.RoomNotFound
+        or res.code == ErrorCode.RoomMemberNotFound then
+        if context.roomid == leave_roomid then
+            context.roomid = nil
+            clear_room_sync_markers()
+            mark_room_left(leave_roomid)
+            context.lock_item_role = 0
+        end
         -- 退出队伍频道
-        local chat_ret = ChatLogic.LeaveRoomChannel(context.roomid, context.uid)
-        if chat_ret.code ~= ErrorCode.None then
-            moon.error(string.format("LeaveRoomChannel uid:%d, roomid:%d, code:%d, error:%s", context.uid, context
-                .roomid, chat_ret.code, chat_ret.error))
+        if leave_roomid and leave_roomid > 0 then
+            local chat_ret = ChatLogic.LeaveRoomChannel(leave_roomid, context.uid)
+            if not chat_ret or chat_ret.code ~= ErrorCode.None then
+                moon.error(string.format("LeaveRoomChannel uid:%d, roomid:%s, code:%s, error:%s", context.uid,
+                    tostring(leave_roomid), tostring(chat_ret and chat_ret.code),
+                    tostring(chat_ret and chat_ret.error)))
+            end
         end
         -- 同步退出房间状态
-        local update_user_attr = {}
-        update_user_attr[ProtoEnum.UserAttrType.is_online] = UserAttrDef.ONLINE_STATE.ONLINE
-        scripts.User.SetUserAttr(update_user_attr, true)
-
-        context.roomid = nil
-        context.lock_item_role = 0
+        if not context.roomid then
+            local update_user_attr = {}
+            update_user_attr[ProtoEnum.UserAttrType.is_online] = UserAttrDef.ONLINE_STATE.ONLINE
+            scripts.User.SetUserAttr(update_user_attr, true)
+        end
     end
 
     return context.S2C(context.net_id, CmdCode["PBExitRoomRspCmd"], {
@@ -506,13 +573,13 @@ function Room.PBKickRoomReqCmd(req)
 
     local res, err = clusterd.call(3999, "roommgr", "Roommgr.KickMember", req.msg)
     if err then
-        return context.S2C(context.net_id, CmdCode["PBExitRoomRspCmd"], {
+        return context.S2C(context.net_id, CmdCode["PBKickRoomRspCmd"], {
             code = ErrorCode.ServerInternalError,
             error = "system error",
         }, req.msg_context.stub_id)
     end
 
-    return context.S2C(context.net_id, CmdCode["PBExitRoomRspCmd"], {
+    return context.S2C(context.net_id, CmdCode["PBKickRoomRspCmd"], {
         code = res.code,
         error = res.error or "",
         self_uid = req.msg.self_uid,
@@ -544,7 +611,7 @@ function Room.PBInviteRoomReqCmd(req)
 
     local res, err = clusterd.call(3999, "roommgr", "Roommgr.InviteMember", req.msg)
     if err then
-        moon.err("Roommgr.InviteMember err:\n%s", json.pretty_encode(err))
+        moon.error(string.format("Roommgr.InviteMember err:\n%s", json.pretty_encode(err)))
         return context.S2C(context.net_id, CmdCode["PBInviteRoomRspCmd"], {
             code = ErrorCode.ServerInternalError,
             error = "system error",
@@ -559,9 +626,9 @@ function Room.OnInviteRoomSync(res)
 end
 
 function Room.PBDealInviteRoomReqCmd(req)
-    if context.roomid then
+    if req.msg.deal_op == 1 and context.roomid then
         return context.S2C(context.net_id, CmdCode["PBDealInviteRoomRspCmd"], {
-            code = ErrorCode.RoomNotFound,
+            code = ErrorCode.RoomAlreadyInRoom,
             error = "你已在房间中",
         }, req.msg_context.stub_id)
     end
@@ -579,6 +646,7 @@ function Room.PBDealInviteRoomReqCmd(req)
             error = "用户不存在",
         }, req.msg_context.stub_id)
     end
+    local enter_seq = context.room_leave_seq or 0
     local res, err = clusterd.call(3999, "roommgr", "Roommgr.DealInvite", {
         msg = req.msg,
         invite_info = brief_data,
@@ -588,6 +656,14 @@ function Room.PBDealInviteRoomReqCmd(req)
             code = ErrorCode.ServerInternalError,
             error = "system error",
         }, req.msg_context.stub_id)
+    end
+    if req.msg.deal_op == 1 and res.code == ErrorCode.None and res.roomid and res.roomid > 0 then
+        local left_during_rpc = ((context.room_leave_seq or 0) > enter_seq)
+            and (context.last_left_roomid == res.roomid)
+        if not left_during_rpc then
+            context.roomid = res.roomid
+            on_entered_room_local(context.roomid)
+        end
     end
 
     return context.S2C(context.net_id, CmdCode["PBDealInviteRoomRspCmd"], res, req.msg_context.stub_id)
@@ -599,10 +675,10 @@ end
 
 function Room.PBReadyRoomReqCmd(req)
     if not context.roomid or context.roomid ~= req.msg.roomid then
-        return context.S2C(CmdCode.PBReadyRoomRspCmd, {
+        return context.S2C(context.net_id, CmdCode.PBReadyRoomRspCmd, {
             code = ErrorCode.RoomNotFound,
             error = "不在目标房间内"
-        })
+        }, req.msg_context.stub_id)
     end
 
     local user_attr = scripts.UserModel.GetUserAttr()
@@ -630,10 +706,10 @@ end
 function Room.PBGetRoomInfoReqCmd(req)
     --
     if not context.roomid or context.roomid ~= req.msg.roomid then
-        return context.S2C(CmdCode.PBReadyRoomRspCmd, {
+        return context.S2C(context.net_id, CmdCode.PBGetRoomInfoRspCmd, {
             code = ErrorCode.RoomMemberNotFound,
             error = "不在目标房间内"
-        })
+        }, req.msg_context.stub_id)
     end
 
     local res, err = clusterd.call(3999, "roommgr", "Roommgr.GetRoomInfo", req.msg)
@@ -957,7 +1033,7 @@ function Room.PBStartGameRoomReqCmd(req)
         scripts.Bag.RollBackWithChange(bag_change_log)
         refund_all_energy()
         moon.error(string.format("Roommgr.StartGame err:\n%s", json.pretty_encode(err)))
-        if res.code == ErrorCode.RoomNotAllReady and res.error_uid then
+        if res and res.code == ErrorCode.RoomNotAllReady and res.error_uid then
             return context.S2C(context.net_id, CmdCode.PBStartGameRoomRspCmd, {
                 code = res.code,
                 error = res.error,
@@ -1041,7 +1117,10 @@ function Room.PBCheckReturnRoomReqCmd(req)
         }, req.msg_context.stub_id)
     end
     if res.code == ErrorCode.None then
+        clear_room_sync_markers()
         context.roomid = res.room_data.roomid
+        context.room_meta_synced_id = context.roomid
+        context.room_channel_synced_id = context.roomid
         if res.room_data.state and res.room_data.state == 1 then
             context.lock_item_role = 1
         end
@@ -1542,8 +1621,17 @@ function Room.GameSettle(settle_info)
     for _, kill_monster in pairs(settle_info.kill_monsters) do
         kill_monster_cnt = kill_monster_cnt + kill_monster.kill_cnt
     end
+    local now_time = moon.time()
+    local end_ts = (settle_info.end_game_ts and settle_info.end_game_ts > 0) and settle_info.end_game_ts or now_time
+    local safe_game_ts = 0
+    if settle_info.start_game_ts and settle_info.start_game_ts > 0 then
+        local delta_ts = end_ts - settle_info.start_game_ts
+        if delta_ts > 0 and delta_ts < 1000000 then
+            safe_game_ts = delta_ts
+        end
+    end
     scripts.Season.AddBattleNum(battle_type, 1, complete_num, settle_info.booty_value,
-        settle_info.end_game_ts - settle_info.start_game_ts, kill_monster_cnt, settle_info.chapter_id,
+        safe_game_ts, kill_monster_cnt, settle_info.chapter_id,
         settle_info.difficulty)
 
     -- 结算埋点统一收集: 循环与单发均攒入 condition_list, 最后一次性 TriggerConditionList 同步
@@ -1590,19 +1678,38 @@ function Room.GameSettle(settle_info)
         end
 
         -- 检查是否为主线章节
-        local now_time = moon.time()
-        -- 用时口径: DS回传的结算时刻(局内精确用时, 不含DS上报链路延迟); 缺失时兜底服务端当前时刻
-        local clear_time = (settle_info.end_game_ts or now_time) - settle_info.start_game_ts
-        if clear_time > 0 then
+        -- 用时口径: DS回传的结算时刻(局内精确用时, 不含DS上报链路延迟); 缺失或<=0时兜底服务端当前时刻
+        local is_ghost_king_eligible = settle_info.chapter_id >= 2001 and settle_info.chapter_id <= 3000
+            and settle_info.difficulty >= 5
+            and settle_info.ghost_king_kills and table.size(settle_info.ghost_king_kills) > 0
+            and settle_info.mode_tags and table.size(settle_info.mode_tags) > 0
+        if is_ghost_king_eligible then
+            local clear_time = safe_game_ts
             -- (主线榜/封塔榜旧榜上报已删除: 旧14榜下线)
             -- 鬼王竞速榜(新): 地狱难度(5,含)及以上+带词条通关才计入, 服务端权威口径(难度6+随DS回传自动支持)
             -- 鬼王ID来自 DS 结算的 ghost_king_kills; 词条来自 mode_tags(DS带回开局实际生效的词条, 未开词条为空)
-            if settle_info.chapter_id >= 2001 and settle_info.chapter_id <= 3000
-                and settle_info.difficulty >= 5
-                and settle_info.ghost_king_kills and table.size(settle_info.ghost_king_kills) > 0
-                and settle_info.mode_tags and table.size(settle_info.mode_tags) > 0 then
-                scripts.Rank.OnGhostKingSettle(settle_info.chapter_id, clear_time,
-                    settle_info.ghost_king_kills, settle_info.mode_tags, settle_info.difficulty)
+            if clear_time > 0 then
+                local warn_clear_sec = tonumber(serverconf.WARN_GHOST_KING_CLEAR_SECONDS) or 60
+                local min_rank_sec = tonumber(serverconf.MIN_GHOST_KING_RANK_SECONDS) or 15
+                if clear_time < warn_clear_sec then
+                    moon.warn(string.format(
+                        "[AntiCheat][SettleAnomaly] fast_ghost_king_clear uid=%s chapter=%s diff=%s clear_time=%s dmg=%s booty=%s kills=%s",
+                        tostring(context.uid), tostring(settle_info.chapter_id), tostring(settle_info.difficulty),
+                        tostring(clear_time), tostring(settle_info.damage_value), tostring(settle_info.booty_value),
+                        json.encode(settle_info.ghost_king_kills)))
+                end
+                if clear_time >= min_rank_sec then
+                    scripts.Rank.OnGhostKingSettle(settle_info.chapter_id, clear_time,
+                        settle_info.ghost_king_kills, settle_info.mode_tags, settle_info.difficulty)
+                else
+                    moon.warn(string.format(
+                        "[AntiCheat][SettleBlocked] skip_rank_ghost_king uid=%s clear_time=%s min_rank_sec=%s",
+                        tostring(context.uid), tostring(clear_time), tostring(min_rank_sec)))
+                end
+            else
+                moon.warn(string.format(
+                    "[AntiCheat][SettleBlocked] invalid_ghost_king_clear_time uid=%s start_ts=%s end_ts=%s",
+                    tostring(context.uid), tostring(settle_info.start_game_ts), tostring(settle_info.end_game_ts)))
             end
         end
     end
@@ -1724,9 +1831,11 @@ function Room.GameSettle(settle_info)
     end
 
     local game_time = 0
-    if settle_info.start_game_ts and settle_info.end_game_ts then
-        game_time = settle_info.end_game_ts - settle_info.start_game_ts
-        if game_time > 0 then
+    if settle_info.start_game_ts and settle_info.start_game_ts > 0
+        and settle_info.end_game_ts and settle_info.end_game_ts > 0 then
+        local raw_time = settle_info.end_game_ts - settle_info.start_game_ts
+        if raw_time > 0 and raw_time < 1000000 then
+            game_time = raw_time
             -- 累计游戏时长
             add_condition(MissionDef.EConditionIds.TOTAL_GAME_TIME, {}, game_time)
 
@@ -1924,27 +2033,40 @@ function Room.GameSettle(settle_info)
 end
 
 function Room.GameReturnItems(return_info)
-    local mail_id_cfg = CommonCfgDef.getConf("DungeonAwardEmailId")
+    local mail_id_cfg = CommonCfgDef.getConf("ItemReturnMail")
     if not mail_id_cfg then
-        moon.error("GameReturnItems err: DungeonAwardEmailId cfg missing")
+        moon.error("GameReturnItems err: ItemReturnMail cfg missing")
         return false
     end
 
     -- 发送邮件
-    -- 只有唯一道具
     local item_datas = {}
+    local items_simple = {}
     for _, item_data in pairs(return_info) do
         local itype = ItemDefine.GetItemType(item_data.common_info.config_id)
         local item_type = 0
         local item_cfg = GameCfg.Item[item_data.common_info.config_id]
         if item_cfg then
-            item_type = item_cfg.type1
+            local item_simple = items_simple[item_cfg.id]
+            if not item_simple then
+                item_simple = ItemDef.newItemSimple()
+                item_simple.config_id = item_cfg.id
+                items_simple[item_cfg.id] = item_simple
+            end
+            item_simple.item_count = item_simple.item_count + item_data.common_info.item_count
+        else
+            local uniqitem_cfg = GameCfg.UniqueItem[item_data.common_info.config_id]
+            if uniqitem_cfg then
+                local new_item_data = ItemDef.newItemDataFromData(item_data, itype, item_type)
+                table.insert(item_datas, new_item_data)
+            else
+                moon.error(string.format("GameReturnItems err: item_cfg not found, config_id: %d", item_data.common_info.config_id))
+                return false
+            end
         end
-        local new_item_data = ItemDef.newItemDataFromData(item_data, itype, item_type)
-        table.insert(item_datas, new_item_data)
     end
 
-    local mail_ret = scripts.Mail.RecvImmediateMail(mail_id_cfg.value, {}, item_datas, {})
+    local mail_ret = scripts.Mail.RecvImmediateMail(mail_id_cfg.value, items_simple, item_datas, {})
     if not mail_ret then
         moon.error(string.format("GameReturnItems mail_ret err:\n%s", json.pretty_encode(item_datas)))
         return false
@@ -2030,6 +2152,90 @@ function Room.PBChangeNeedUseTagsReqCmd(req)
     end
 
     return context.S2C(context.net_id, CmdCode["PBChangeNeedUseTagsRspCmd"], res, req.msg_context.stub_id)
+end
+
+function Room.PBRoomKeepAliveReqCmd(req)
+    if not context.roomid or context.roomid ~= req.msg.roomid then
+        return context.S2C(context.net_id, CmdCode["PBRoomKeepAliveRspCmd"], {
+            code = ErrorCode.RoomNotFound,
+            error = "不在该房间中",
+            remain_renew_cnt = 0,
+        }, req.msg_context.stub_id)
+    end
+
+    local res, err = clusterd.call(3999, "roommgr", "Roommgr.KeepAlive", {
+        uid = context.uid,
+        roomid = req.msg.roomid,
+    })
+    if err then
+        return context.S2C(context.net_id, CmdCode["PBRoomKeepAliveRspCmd"], {
+            code = ErrorCode.ServerInternalError,
+            error = "system error",
+            remain_renew_cnt = 0,
+        }, req.msg_context.stub_id)
+    end
+
+    return context.S2C(context.net_id, CmdCode["PBRoomKeepAliveRspCmd"], res, req.msg_context.stub_id)
+end
+
+function Room.PBQuickJoinRoomReqCmd(req)
+    if context.roomid and context.roomid > 0 then
+        return context.S2C(context.net_id, CmdCode["PBQuickJoinRoomRspCmd"], {
+            code = ErrorCode.RoomAlreadyInRoom,
+            error = "你已在房间中",
+            uid = context.uid,
+            roomid = context.roomid,
+        }, req.msg_context.stub_id)
+    end
+
+    local user_attr = scripts.UserModel.GetUserAttr()
+    if user_attr.is_demo and user_attr.is_demo == 1 and user_attr.sum_online_time > MAX_DEMO_GAME_TIME then
+        return context.S2C(context.net_id, CmdCode["PBQuickJoinRoomRspCmd"], {
+            code = ErrorCode.DemoGameTimeOver,
+            error = "试玩时间已超时",
+            uid = context.uid,
+            roomid = 0,
+        }, req.msg_context.stub_id)
+    end
+
+    local brief_data = scripts.User.GetUsrRoomBriefData()
+    if not brief_data or table.size(brief_data) <= 0 then
+        return context.S2C(context.net_id, CmdCode["PBQuickJoinRoomRspCmd"], {
+            code = ErrorCode.ServerInternalError,
+            error = "用户不存在",
+            uid = context.uid,
+            roomid = 0,
+        }, req.msg_context.stub_id)
+    end
+
+    local enter_seq = context.room_leave_seq or 0
+    local records = scripts.Season.GetBattleRecord()
+    local res, err = clusterd.call(3999, "roommgr", "Roommgr.QuickJoinRoom", {
+        uid = context.uid,
+        chapter = req.msg.chapter or 0,
+        difficulty = req.msg.difficulty or 0,
+        mem_info = brief_data,
+        records = records,
+    })
+    if err then
+        return context.S2C(context.net_id, CmdCode["PBQuickJoinRoomRspCmd"], {
+            code = ErrorCode.ServerInternalError,
+            error = "system error",
+            uid = context.uid,
+            roomid = 0,
+        }, req.msg_context.stub_id)
+    end
+
+    if res.code == ErrorCode.None and res.roomid and res.roomid > 0 then
+        local left_during_rpc = ((context.room_leave_seq or 0) > enter_seq)
+            and (context.last_left_roomid == res.roomid)
+        if not left_during_rpc then
+            context.roomid = res.roomid
+            on_entered_room_local(context.roomid)
+        end
+    end
+
+    return context.S2C(context.net_id, CmdCode["PBQuickJoinRoomRspCmd"], res, req.msg_context.stub_id)
 end
 
 return Room

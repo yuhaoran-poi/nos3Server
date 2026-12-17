@@ -3128,6 +3128,7 @@
 ---@field public config_id integer @配置ID
 ---@field public skins table<integer, integer> @穿戴皮肤
 ---@field public magic_item_id integer @携带法器id
+---@field public star_level integer @角色星级/品级
 
 
 ---@class PBRoleEquipScheme
@@ -3574,8 +3575,11 @@
 
 ---@class PBRoomSyncCmd
 ---@field public roomid integer
----@field public sync_type integer @1--修改房间信息 2--玩家加入 3--玩家退出 4--玩家被踢出 5--玩家改变准备状态 6--有玩家申请 7--游戏开始
+---@field public sync_type integer @1--修改房间信息 2--玩家加入 3--玩家退出 4--玩家被踢出 5--玩家改变准备状态 6--有玩家申请 7--游戏开始 16--挂机/离线预警 17--系统自动移出
 ---@field public sync_info PBRoomWholeInfo
+---@field public extra_reason integer @1=全员就绪未开始 2=房主长时间无操作 3=单人房/私密房超时解散 4=队员长时间未准备 5=离线超时移出
+---@field public countdown_sec integer @>0表示预警剩余秒数; 0表示取消当前预警
+---@field public target_uid integer @预警或被移出的目标玩家UID
 
 
 ---@class PBApplyRoomReqCmd
@@ -3785,6 +3789,30 @@
 ---@field public code integer @服务器返回,0成功,其他失败
 ---@field public error string @错误信息
 ---@field public use_tags integer
+
+
+---@class PBRoomKeepAliveReqCmd
+---@field public uid integer
+---@field public roomid integer
+
+
+---@class PBRoomKeepAliveRspCmd
+---@field public code integer @服务器返回,0成功,其他失败
+---@field public error string @错误信息
+---@field public remain_renew_cnt integer @剩余可续期次数
+
+
+---@class PBQuickJoinRoomReqCmd
+---@field public uid integer
+---@field public chapter integer @0表示不限章节
+---@field public difficulty integer @0表示不限难度
+
+
+---@class PBQuickJoinRoomRspCmd
+---@field public code integer @0成功, RoomQuickJoinNotFound表示无可加入房间(前端可引导一键建房)
+---@field public error string
+---@field public uid integer
+---@field public roomid integer
 
 
 ---@class PBSeasonData

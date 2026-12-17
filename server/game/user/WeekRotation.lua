@@ -28,6 +28,7 @@ local datetime = require "moon.datetime"
 local common = require "common"
 local ErrorCode = common.ErrorCode
 local CmdCode = common.CmdCode
+local serverconf = require "serverconf"
 local Database = common.Database
 local json = require "json"
 local WeekRotationDef = require "common.def.WeekRotationDef"
@@ -729,6 +730,22 @@ end
 
 --- 模拟通关结算累计积分: 等价于结算成功时 Room.GameSettle 的挂点调用
 function WeekRotation.PBTestWeekRotationSettleReqCmd(req)
+    local allow_test = (serverconf.ENABLE_TEST_CMD == true)
+        or (serverconf.TEST_MODE == true and serverconf.ENABLE_TEST_CMD ~= false)
+    if not allow_test then
+        moon.warn(string.format("[week_rotation] blocked PBTestWeekRotationSettleReqCmd uid=%s",
+            tostring(context.uid)))
+        local cmd = safe_cmd_code("PBTestWeekRotationSettleRspCmd")
+        if cmd then
+            return context.S2C(context.net_id, cmd, {
+                code = ErrorCode.OperationNotPermit,
+                error = "test cmd disabled",
+                uid = context.uid,
+                applied = 0,
+            }, req.msg_context.stub_id)
+        end
+        return
+    end
     local rsp_msg = {
         code = ErrorCode.None,
         error = "",

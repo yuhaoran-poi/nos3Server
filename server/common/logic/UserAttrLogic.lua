@@ -3,6 +3,7 @@ local common = require "common"
 local ErrorCode = common.ErrorCode --逻辑错误码
 local CmdCode = common.CmdCode     --命令码
 local Database = common.Database
+local GradeDef = require("common.def.GradeDef")
 
 local UserAttrLogic = {}
 
@@ -59,6 +60,26 @@ function UserAttrLogic.QueryOtherUsersSimpleAttr(context, quest_uids)
     else
         return users_attr
     end
+end
+
+function UserAttrLogic.GetOtherOfflineSeasonAndGrade(context, quest_uid)
+    local season_data = Database.loadseasonsinfo(context.addr_db_user, quest_uid)
+    local grade_player_data = Database.loadgradeinfo(context.addr_db_user, quest_uid)
+    local grade_show_infos = nil
+    if grade_player_data and grade_player_data.grade_infos then
+        grade_show_infos = {}
+        for season_id, grade_info in pairs(grade_player_data.grade_infos) do
+            if grade_info and grade_info.grade_data then
+                local grade_show_info = GradeDef.newGradeShowInfo()
+                grade_show_info.season_id = grade_info.season_id
+                grade_show_info.grade_show_data.grade_id = grade_info.grade_data.grade_id
+                grade_show_info.grade_show_data.now_grade_score = grade_info.grade_data.now_grade_score
+                grade_show_info.grade_show_data.highest_grade_score = grade_info.grade_data.highest_grade_score
+                grade_show_infos[season_id] = grade_show_info
+            end
+        end
+    end
+    return season_data, grade_show_infos
 end
 
 return UserAttrLogic
