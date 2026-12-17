@@ -1498,7 +1498,7 @@ function Room.GameSettle(settle_info)
                     role_change.digrams_cards_durability,
                     role_change.space_ring_durability,
                 }
-                for _, durability_map in ipairs(durability_fields) do
+                for _, durability_map in pairs(durability_fields) do
                     if role_info and durability_map and table.size(durability_map) > 0 then
                         for uniqid, cur_durability in pairs(durability_map) do
                             if scripts.Role.SetEquipDurabilityByUniqid(role_info, uniqid, cur_durability) then
