@@ -53,6 +53,22 @@ param '()' means optional
 Gloabl command format:S<nodeid> command params. e. S1 help
 Command List:
 	tstate:                            Get worker thread state.
+	gatestat:                          Get gate/dgate traffic statistics (node 1 only).
+	packetlog status:                  Get gate/dgate protocol log modes. e. S1 packetlog status
+	packetlog <gate|dgate|all> <rx|tx|both> <off|summary|full>:   Set protocol log mode. e. S1 packetlog gate rx full
+	packetlog ping <on|off>:           on=print heartbeat for debugging, off=filter it(default).
+	packetlog limit <gate|dgate|all> <key> <value>:   Tune capacity limits.
+	  keys: max_records_per_sec, max_bytes_per_sec, max_decode_packet_size, sample_rate.
+	  limits are per-service per-second windows (rx/tx shared), enforced per output line
+	  before decode/format; sample_rate samples per outer packet (incl. login first-packet).
+	packetlog reset:                   Restore file default config (also clears all traces).
+	trace_user <uid> [seconds]:        Start timed trace of one player's bidirectional packets (default 600s, max 1800s). e. S1 trace_user 100086 600
+	trace_user_stop <uid>:             Stop tracing the player.
+	trace_user_list:                   List active player traces on this node.
+	trace_ds <dsid> [seconds]:         Start timed trace of one DS instance (must be bound; bound to its connection). e. S1 trace_ds 10035 600
+	trace_ds_stop <dsid>:              Stop tracing the DS.
+	trace_ds_list:                     List active DS traces on this node.
+	trace_clear:                       Clear all traces on both gateways (kill-switch; packetlog all both off does too).
 	list:                              List all services.
 	quit <address>:                    Force close the specificed service.
 	time:                              Print current server's time.
@@ -867,6 +883,373 @@ function Console.force_end_room(roomid, uid)
 		return Response(0, "OK", res.roomid)
 	end
 	return Response(444, res and res.error or "Failed")
+end
+
+-- ===== 网关协议日志与流量统计(阶段A/B, 见GATE_LOGGING_PLAN.md) =====
+-- 管理链路专用: Console在Game节点的node服务内, 通过moon.call查询本地gate/dgate。
+-- 高频收发路径不新增RPC——以下调用仅发生在管理请求时。
+-- 命令用法(经hub: S1 gatestat / S1 packetlog ...):
+--   gatestat                              查询两个网关的流量统计快照
+--   packetlog status                      查询当前模式/过滤开关/容量配置/计数
+--   packetlog <gate|dgate|all> <rx|tx|both> <off|summary|full>   设置诊断模式
+--   packetlog ping <on|off>               on=打印心跳(排障), off=过滤心跳(默认)
+--   packetlog limit <gate|dgate|all> <key> <value>               调整容量配置
+--     key: max_records_per_sec | max_bytes_per_sec | max_decode_packet_size | sample_rate
+--   packetlog reset                       恢复文件默认配置(模式/过滤/容量, 运行时覆盖失效)
+--   限时追踪(阶段C, 见trace_*命令): packetlog all both off 同时清除全部追踪
+local DIAG_SERVICES = { { "gate", "Gate" }, { "dgate", "DGate" } }
+
+local function diag_call(servicename, cmd, ...)
+    local addr = moon.queryservice(servicename)
+    if addr == 0 then
+        return nil, string.format("service %s not found on node %d (gate diagnostics only on game node)", servicename, NODEID)
+    end
+    return moon.call("lua", addr, cmd, ...)
+end
+
+-- 诊断模式取值(与GatewayDiagnostics一致)
+local DIAG_MODES = { off = true, summary = true, full = true }
+
+-- 容量配置键(与GatewayDiagnostics一致)
+local DIAG_LIMIT_KEYS = {
+    max_records_per_sec = true,
+    max_bytes_per_sec = true,
+    max_decode_packet_size = true,
+    sample_rate = true,
+}
+
+local function diag_targets(action)
+    if action == "all" then
+        return DIAG_SERVICES
+    elseif action == "gate" or action == "dgate" then
+        return { { action, action == "gate" and "Gate" or "DGate" } }
+    end
+    return nil
+end
+
+function Console.gatestat(...)
+    if select("#", ...) ~= 0 then
+        return Response(444, "usage: gatestat (no params)")
+    end
+    local res = {}
+    for _, s in ipairs(DIAG_SERVICES) do
+        local stat, err = diag_call(s[1], s[2] .. ".DiagStatus")
+        if not stat then
+            return Response(444, string.format("gatestat %s failed: %s", s[1], tostring(err)))
+        end
+        res[s[1]] = stat
+    end
+    return json.encode(res)
+end
+
+function Console.packetlog(...)
+    -- 可变参数按子命令校验完整参数数量: 任何更新必须在校验通过后执行
+    local args = { ... }
+    local n = #args
+    local action = tostring(args[1] or "")
+
+    if action == "status" then
+        if n ~= 1 then
+            return Response(444, "usage: packetlog status (no params)")
+        end
+        local res = {}
+        for _, s in ipairs(DIAG_SERVICES) do
+            local stat, err = diag_call(s[1], s[2] .. ".DiagStatus")
+            if not stat then
+                return Response(444, string.format("packetlog status %s failed: %s", s[1], tostring(err)))
+            end
+            res[s[1]] = stat
+        end
+        return json.encode(res)
+
+    elseif action == "reset" then
+        if n ~= 1 then
+            return Response(444, "usage: packetlog reset (no params)")
+        end
+        local res = {}
+        local all_ok = true
+        for _, s in ipairs(DIAG_SERVICES) do
+            local ok, err = diag_call(s[1], s[2] .. ".DiagReset")
+            if ok then
+                res[s[1]] = "ok"
+            else
+                res[s[1]] = tostring(err)
+                all_ok = false
+            end
+        end
+        if all_ok then
+            return json.encode({ code = 0, result = res })
+        end
+        return Response(444, "packetlog reset partial failed", res)
+
+    elseif action == "ping" then
+        if n ~= 2 or (args[2] ~= "on" and args[2] ~= "off") then
+            return Response(444, "usage: packetlog ping <on|off>")
+        end
+        local a = args[2]
+        local res = {}
+        local all_ok = true
+        for _, s in ipairs(DIAG_SERVICES) do
+            local ok, err = diag_call(s[1], s[2] .. ".DiagSetPingFilter", a)
+            if ok then
+                res[s[1]] = "ok"
+            else
+                res[s[1]] = tostring(err)
+                all_ok = false
+            end
+        end
+        if all_ok then
+            return json.encode({ code = 0, result = res })
+        end
+        return Response(444, "packetlog ping partial failed", res)
+
+    elseif action == "limit" then
+        -- packetlog limit <gate|dgate|all> <key> <value>
+        if n ~= 4 then
+            return Response(444, "usage: packetlog limit <gate|dgate|all> <key> <value>",
+                "keys: max_records_per_sec | max_bytes_per_sec | max_decode_packet_size | sample_rate")
+        end
+        local targets = diag_targets(tostring(args[2]))
+        if not targets then
+            return Response(444, "invalid target: " .. tostring(args[2]))
+        end
+        local key = tostring(args[3])
+        if not DIAG_LIMIT_KEYS[key] then
+            return Response(444, "invalid limit key: " .. key)
+        end
+        local value = math.tointeger(args[4])
+        if not value or value < 1 then
+            return Response(444, "invalid limit value: " .. tostring(args[4]))
+        end
+        local res = {}
+        local all_ok = true
+        for _, s in ipairs(targets) do
+            local ok, err = diag_call(s[1], s[2] .. ".DiagSetLimit", key, value)
+            if ok then
+                res[s[1]] = "ok"
+            else
+                res[s[1]] = tostring(err)
+                all_ok = false
+            end
+        end
+        if all_ok then
+            return json.encode({ code = 0, result = res })
+        end
+        return Response(444, "packetlog limit partial failed", res)
+
+    elseif action == "gate" or action == "dgate" or action == "all" then
+        -- packetlog <gate|dgate|all> <rx|tx|both> <off|summary|full>
+        if n ~= 3 then
+            return Response(444, "usage: packetlog <gate|dgate|all> <rx|tx|both> <off|summary|full>")
+        end
+        local dir, mode = tostring(args[2]), tostring(args[3])
+        if dir ~= "rx" and dir ~= "tx" and dir ~= "both" then
+            return Response(444, "invalid dir: " .. dir)
+        end
+        if not DIAG_MODES[mode] then
+            return Response(444, "invalid mode: " .. mode)
+        end
+        local targets = diag_targets(action)
+        local res = {}
+        local all_ok = true
+        for _, s in ipairs(targets) do
+            -- 收尾修订1: 模式设置同样以pcall包裹RPC抛错(服务返回false已能处理,
+            -- 调用方真正抛出Lua异常时不再中断命令——后续模式与清除照常执行)
+            local rpc_ok, ok, err = pcall(diag_call, s[1], s[2] .. ".DiagSetMode", dir, mode)
+            if not rpc_ok then
+                ok, err = false, "DiagSetMode RPC error: " .. tostring(ok)
+            end
+            if ok then
+                res[s[1]] = "ok"
+            else
+                res[s[1]] = tostring(err)
+                all_ok = false
+            end
+        end
+        -- 一键止损(阶段C): packetlog all both off 同时清除两个网关全部追踪。
+        -- 复核修订1: 清除结果如实纳入回执——失败/服务缺失/RPC异常计入部分失败
+        -- (444), 成功侧携带清除数量; 每个服务独立处理, 某次失败继续尝试其他操作
+        if action == "all" and dir == "both" and mode == "off" then
+            for _, s in ipairs(DIAG_SERVICES) do
+                local okrpc, okc, cleared = pcall(diag_call, s[1], s[2] .. ".TraceClear")
+                if okrpc and okc == true then
+                    res[s[1] .. "_traces_cleared"] = cleared or 0
+                elseif okrpc and okc == nil then
+                    res[s[1] .. "_trace_clear_error"] = tostring(cleared)
+                    all_ok = false
+                elseif okrpc then
+                    res[s[1] .. "_trace_clear_error"] = tostring(cleared)
+                    all_ok = false
+                else
+                    res[s[1] .. "_trace_clear_error"] = "rpc error: " .. tostring(okc)
+                    all_ok = false
+                end
+            end
+        end
+        if all_ok then
+            return json.encode({ code = 0, result = res })
+        end
+        return Response(444, "packetlog set partial failed", res)
+
+    else
+        return Response(444, "unknown action: " .. action,
+            "usage: packetlog status | reset | ping <on|off> | limit <target> <key> <value> | <target> <rx|tx|both> <off|summary|full> | trace_user/trace_ds/trace_clear ...")
+    end
+end
+
+-- ===== 限时追踪(阶段C, 见GATE_LOGGING_PLAN.md): 指定玩家及DS实例双向协议追踪 =====
+-- 追踪独立于packetlog模式(普通协议日志off时仍可独立开启), 输出INFO级摘要行
+-- (带[trace]标识); 追踪预算/采样/字节短路状态与普通诊断完全独立。
+-- 权限沿用hub管理入口(S1前缀), 不新增公网监听。命令仅作用于本节点服务。
+-- 玩家按本节点绑定UID追踪(兼容断线重登/顶号); DS按dsid绑定具体连接实例
+-- (net_id不符不命中, 防同房间下一局串线)。到期立即停止输出。
+-- trace_parse_id: 目标ID(uid/dsid)须为正整数
+local function trace_parse_id(str, what)
+    local v = math.tointeger(str)
+    if not v or v < 1 then
+        return nil, string.format("invalid %s: %s", what, tostring(str))
+    end
+    return v
+end
+
+-- trace_parse_sec: 秒数须为正整数(缺省nil走服务端default_sec=600, 上限1800)
+local function trace_parse_sec(str)
+    local v = math.tointeger(str)
+    if not v or v < 1 then
+        return nil, "invalid seconds: " .. tostring(str)
+    end
+    return v
+end
+
+function Console.trace_user(...)
+    local args = { ... }
+    local n = #args
+    if n ~= 1 and n ~= 2 then
+        return Response(444, "usage: trace_user <uid> [seconds]")
+    end
+    local uid, err = trace_parse_id(args[1], "uid")
+    if not uid then
+        return Response(444, err)
+    end
+    local sec
+    if n == 2 then
+        sec, err = trace_parse_sec(args[2])
+        if not sec then
+            return Response(444, err)
+        end
+    end
+    local ok, info = diag_call("gate", "Gate.TraceUser", uid, sec)
+    if ok then
+        return json.encode({ code = 0, gate = info })
+    end
+    return Response(444, "trace_user failed: " .. tostring(info))
+end
+
+function Console.trace_user_stop(...)
+    local args = { ... }
+    if #args ~= 1 then
+        return Response(444, "usage: trace_user_stop <uid>")
+    end
+    local uid, err = trace_parse_id(args[1], "uid")
+    if not uid then
+        return Response(444, err)
+    end
+    local ok, info = diag_call("gate", "Gate.TraceUserStop", uid)
+    if ok then
+        return json.encode({ code = 0, gate = info })
+    end
+    return Response(444, "trace_user_stop failed: " .. tostring(info))
+end
+
+function Console.trace_user_list(...)
+    if select("#", ...) ~= 0 then
+        return Response(444, "usage: trace_user_list (no params)")
+    end
+    local res, err = diag_call("gate", "Gate.TraceUserList")
+    if not res then
+        return Response(444, "trace_user_list failed: " .. tostring(err))
+    end
+    return json.encode(res)
+end
+
+function Console.trace_ds(...)
+    local args = { ... }
+    local n = #args
+    if n ~= 1 and n ~= 2 then
+        return Response(444, "usage: trace_ds <dsid> [seconds]")
+    end
+    local dsid, err = trace_parse_id(args[1], "dsid")
+    if not dsid then
+        return Response(444, err)
+    end
+    local sec
+    if n == 2 then
+        sec, err = trace_parse_sec(args[2])
+        if not sec then
+            return Response(444, err)
+        end
+    end
+    local ok, info = diag_call("dgate", "DGate.TraceDS", dsid, sec)
+    if ok then
+        return json.encode({ code = 0, dgate = info })
+    end
+    return Response(444, "trace_ds failed: " .. tostring(info))
+end
+
+function Console.trace_ds_stop(...)
+    local args = { ... }
+    if #args ~= 1 then
+        return Response(444, "usage: trace_ds_stop <dsid>")
+    end
+    local dsid, err = trace_parse_id(args[1], "dsid")
+    if not dsid then
+        return Response(444, err)
+    end
+    local ok, info = diag_call("dgate", "DGate.TraceDSStop", dsid)
+    if ok then
+        return json.encode({ code = 0, dgate = info })
+    end
+    return Response(444, "trace_ds_stop failed: " .. tostring(info))
+end
+
+function Console.trace_ds_list(...)
+    if select("#", ...) ~= 0 then
+        return Response(444, "usage: trace_ds_list (no params)")
+    end
+    local res, err = diag_call("dgate", "DGate.TraceDSList")
+    if not res then
+        return Response(444, "trace_ds_list failed: " .. tostring(err))
+    end
+    return json.encode(res)
+end
+
+function Console.trace_clear(...)
+    if select("#", ...) ~= 0 then
+        return Response(444, "usage: trace_clear (no params)")
+    end
+    -- 复核修订1: 如实区分成功清零(含数量)/服务缺失/失败返回及RPC异常;
+    -- 每个服务独立处理, 某次失败继续尝试另一个网关
+    local res = {}
+    local all_ok = true
+    for _, s in ipairs(DIAG_SERVICES) do
+        local okrpc, ok, cleared = pcall(diag_call, s[1], s[2] .. ".TraceClear")
+        if okrpc and ok == true then
+            res[s[1]] = { traces_cleared = cleared or 0 }
+        elseif okrpc and ok == nil then
+            res[s[1]] = tostring(cleared)
+            all_ok = false
+        elseif okrpc then
+            res[s[1]] = tostring(cleared)
+            all_ok = false
+        else
+            res[s[1]] = "rpc error: " .. tostring(ok)
+            all_ok = false
+        end
+    end
+    if all_ok then
+        return json.encode({ code = 0, result = res })
+    end
+    return Response(444, "trace_clear partial failed", res)
 end
 
 return Console
