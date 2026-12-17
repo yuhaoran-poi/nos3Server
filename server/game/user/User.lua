@@ -2391,7 +2391,7 @@ end
 
 function User.PBGetOtherDetailReqCmd(req)
     if context.uid ~= req.msg.uid
-        or req.msg.quest_uid == 0
+        or not req.msg.quest_uid or req.msg.quest_uid <= 0
         or req.msg.uid == req.msg.quest_uid then
         return context.S2C(context.net_id, CmdCode.PBGetOtherDetailRspCmd, {
             code = ErrorCode.ParamInvalid,
@@ -2421,7 +2421,37 @@ function User.PBGetOtherDetailReqCmd(req)
             gods_data = res.gods_data,
         }, req.msg_context.stub_id)
     else
-        local season_data, grade_show_infos = UserAttrLogic.GetOtherOfflineSeasonAndGrade(context, req.msg.quest_uid)
+        -- 离线查询短 TTL 缓存(5s, 最多保留32个目标), 防止高频重复点同一离线/无效UID压垮MySQL连接池
+        local now_ts = moon.time()
+        local cache = context.offline_detail_cache
+        if not cache then
+            cache = {}
+            context.offline_detail_cache = cache
+        end
+        local cached = cache[req.msg.quest_uid]
+        local season_data, grade_show_infos
+        if cached and now_ts - cached.ts < 5 then
+            season_data = cached.season_data
+            grade_show_infos = cached.grade_show_infos
+        else
+            season_data, grade_show_infos = UserAttrLogic.GetOtherOfflineSeasonAndGrade(context, req.msg.quest_uid)
+            if table.size(cache) >= 32 then
+                for k, v in pairs(cache) do
+                    if now_ts - v.ts >= 5 then
+                        cache[k] = nil
+                    end
+                end
+                if table.size(cache) >= 32 then
+                    cache = {}
+                    context.offline_detail_cache = cache
+                end
+            end
+            cache[req.msg.quest_uid] = {
+                ts = now_ts,
+                season_data = season_data,
+                grade_show_infos = grade_show_infos,
+            }
+        end
         return context.S2C(context.net_id, CmdCode.PBGetOtherDetailRspCmd, {
             code = ErrorCode.UserOffline,
             error = "用户离线",

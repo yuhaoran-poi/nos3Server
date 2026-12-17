@@ -217,6 +217,11 @@ function Role.SaveAndLog(change_roles)
                     show_role.magic_item_id = roleinfo.magic_item.common_info.config_id
                 end
 
+                local prev_star = nil
+                local cur_user_attr = scripts.UserModel.GetUserAttr()
+                if cur_user_attr and cur_user_attr.cur_show_role then
+                    prev_star = rawget(cur_user_attr.cur_show_role, "star_level")
+                end
                 local update_user_attr = {}
                 if roleid == roles.battle_role_id then
                     update_user_attr[ProtoEnum.UserAttrType.cur_show_role] = show_role
@@ -225,7 +230,8 @@ function Role.SaveAndLog(change_roles)
                     update_user_attr[ProtoEnum.UserAttrType.cur_model_role] = show_role
                 end
                 scripts.User.SetUserAttr(update_user_attr, true)
-                if roleid == roles.battle_role_id and reason == "UpStar" then
+                if roleid == roles.battle_role_id and reason == "UpStar"
+                    and (prev_star == nil or prev_star ~= show_role.star_level) then
                     scripts.Room.SyncRoleInfo(roleinfo)
                 end
             end

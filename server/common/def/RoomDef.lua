@@ -78,6 +78,8 @@ local defaultPBRoomWholeInfo = {
     players = {},
     apply_list = {},
     invite_list = {},
+    -- 房间解散运行态标记(PBRoomWholeInfo经LuaExt.const只读保护, 必须预置避免__index/__newindex抛错)
+    is_dissolved = false,
 }
 
 ---@return PBRoomSearchInfo
