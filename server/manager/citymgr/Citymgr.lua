@@ -23,6 +23,7 @@ local context = ...
 local listenfd
 local max_num = 199
 local min_num = 70
+local DS_LOGIN_TIMEOUT = 120 -- 主城 DS 进入运行表后等待 ConnectCity 登录成功的超时(秒), 超时则销毁并重新申请
 
 ---@class Citymgr
 local Citymgr = {}
@@ -175,7 +176,10 @@ function Citymgr.CheckWaitDSCitys()
     for cityid, _ in pairs(allocated_citys) do
         context.waitds_citys[cityid] = nil
     end
-    for cityid, _ in pairs(fail_citys) do
+    for _, cityid in ipairs(fail_citys) do
+        local info = context.waitds_citys[cityid]
+        moon.warn(string.format("CITYDS_WAIT_FAIL cityid:%d status:%s failcnt:%s region:%s",
+            cityid, tostring(info and info.status), tostring(info and info.failcnt), tostring(info and info.region)))
         context.waitds_citys[cityid] = nil
     end
     
@@ -200,6 +204,7 @@ function Citymgr.SetNewDsCitys(allocated_citys)
             players = {},
             nid = 0,
             addr_dsnode = 0,
+            create_ts = moon.time(),
         }
 
         -- 创建附近聊天频道
@@ -257,6 +262,7 @@ function Citymgr.CheckCityRun()
 
     if not serverconf.TEST_MODE then
         -- 检查是否有主城已死亡或者需要新创主城
+        local now = moon.time()
         local dead_cityids = {}
         local canEnterRoom = {}
         for cityid, cityinfo in pairs(context.citys) do
@@ -299,6 +305,13 @@ function Citymgr.CheckCityRun()
                 moon.warn(string.format("CITYDS_PROBE_DEAD cityid:%d region:%s reason:%s players:%d",
                     cityid, tostring(cityinfo.region), fail_reason or "unknown", table.size(cityinfo.players)))
                 table.insert(dead_cityids, { cityid = cityid, reason = fail_reason or "unknown" })
+            elseif (not cityinfo.addr_dsnode or cityinfo.addr_dsnode == 0)
+                and cityinfo.create_ts and cityinfo.create_ts > 0
+                and (now - cityinfo.create_ts) >= DS_LOGIN_TIMEOUT then
+                -- DS 分配成功但长时间未完成 ConnectCity 登录(如 PB 版本不一致拒登后进程未退出等), 超时淘汰以便重新申请
+                moon.warn(string.format("CITYDS_LOGIN_TIMEOUT cityid:%d region:%s elapsed:%ds",
+                    cityid, tostring(cityinfo.region), now - cityinfo.create_ts))
+                table.insert(dead_cityids, { cityid = cityid, reason = "ds_login_timeout" })
             elseif cityinfo.now_num < min_num then
                 table.insert(canEnterRoom, cityid)
             end
@@ -306,12 +319,16 @@ function Citymgr.CheckCityRun()
 
         for _, dead in pairs(dead_cityids) do
             local cityid = dead.cityid
-            -- 销毁附近聊天频道
-            local res = ChatLogic.RemoveNearbyChannel(cityid)
-            if res.code ~= ErrorCode.None then
-                moon.error(string.format("RemoveNearbyChannel cityid:%d, code:%d", cityid, res.code))
+            local cur_city = context.citys[cityid]
+            -- 防止在 HTTP 探针让出期间 DS 刚完成 ConnectCity 登录被误杀
+            if not (dead.reason == "ds_login_timeout" and cur_city and cur_city.addr_dsnode and cur_city.addr_dsnode > 0) then
+                -- 销毁附近聊天频道
+                local res = ChatLogic.RemoveNearbyChannel(cityid)
+                if res.code ~= ErrorCode.None then
+                    moon.error(string.format("RemoveNearbyChannel cityid:%d, code:%d", cityid, res.code))
+                end
+                Citymgr.DestroyCity(cityid, "probe:" .. dead.reason)
             end
-            Citymgr.DestroyCity(cityid, "probe:" .. dead.reason)
         end
 
         if #canEnterRoom + table.size(context.waitds_citys) < 1 then
