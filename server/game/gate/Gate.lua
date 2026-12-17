@@ -149,6 +149,64 @@ end
 function Gate.CheckFdAlive(fd)
     return context.fd_map[fd] ~= nil
 end
+
+-- ===== 网关诊断(阶段A, 见GATE_LOGGING_PLAN.md): 管理命令薄封装 =====
+-- 由Console(节点node服务)经moon.call调用, 仅管理请求链路使用
+
+function Gate.DiagStatus()
+    return context.diag.status()
+end
+
+function Gate.DiagSetMode(dir, mode)
+    return context.diag.set_mode(dir, mode)
+end
+
+-- 容量配置调整(阶段B): key见GatewayDiagnostics的LIMIT_KEYS
+function Gate.DiagSetLimit(key, value)
+    return context.diag.set_limit(key, value)
+end
+
+-- onoff: "on"=打印心跳(排障), "off"=过滤心跳(默认)
+function Gate.DiagSetPingFilter(onoff)
+    if onoff ~= "on" and onoff ~= "off" then
+        return false, "invalid ping switch: " .. tostring(onoff)
+    end
+    return context.diag.set_ping_filter(onoff == "off")
+end
+
+function Gate.DiagReset()
+    return context.diag.reset()
+end
+
+-- ===== 限时追踪玩家(阶段C, 见GATE_LOGGING_PLAN.md): 管理命令薄封装 =====
+
+-- 按本节点绑定UID开启追踪: uid键不绑连接实例, 兼容断线重登/顶号(旧连接
+-- 迟到关闭不影响新连接命中); 未在线也可开启(等待重连后命中, 到期自动失效);
+-- seconds缺省600, 上限1800, 重复开启刷新有效期
+function Gate.TraceUser(uid, seconds)
+    local ok, info = context.diag.trace_start(uid, seconds, nil)
+    if not ok then
+        return false, info
+    end
+    info.kind = "user"
+    info.node = moon.env("NODE")
+    return true, info
+end
+
+function Gate.TraceUserStop(uid)
+    return context.diag.trace_stop(uid)
+end
+
+function Gate.TraceUserList()
+    return { kind = "user", node = moon.env("NODE"), targets = context.diag.trace_list() }
+end
+
+-- 一键止损: 清除本gate全部追踪(含玩家); 统一契约(true, 清除数)——
+-- 复核修订1: 失败语义由上层区分, 数量不丢失
+function Gate.TraceClear()
+    return context.diag.trace_clear("manual")
+end
+
 function Gate.ForwardD2C(GnId, MessagePack)
     context.D2C(GnId, MessagePack)
 end
