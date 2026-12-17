@@ -546,6 +546,9 @@ local function touch_master_active(room, now, include_all_ready, pending_cancels
     local ts = now or moon.time()
     local idle = ensure_room_idle(room.room_data.roomid, room, ts)
     idle.master_active_ts = ts
+    if include_all_ready and idle.all_ready_ts > 0 then
+        idle.all_ready_ts = ts
+    end
     if idle.warn_reason == RoomDef.IdleReason.MasterNoAction
         or idle.warn_reason == RoomDef.IdleReason.SoloTimeout
         or (include_all_ready and idle.warn_reason == RoomDef.IdleReason.MasterAllReady) then
@@ -932,9 +935,9 @@ function Roommgr.CheckIdleRooms()
         table.insert(roomids, roomid)
     end
 
-    local all_ready_timeout = get_idle_cfg("RoomAllReadyIdleTimeout", 90)
-    local all_ready_warn = get_idle_cfg("RoomAllReadyIdleWarn", 30)
-    local master_idle_timeout = get_idle_cfg("RoomMasterIdleTimeout", 300)
+    local all_ready_timeout = get_idle_cfg("RoomAllReadyIdleTimeout", 240)
+    local all_ready_warn = get_idle_cfg("RoomAllReadyIdleWarn", 60)
+    local master_idle_timeout = get_idle_cfg("RoomMasterIdleTimeout", 360)
     local master_idle_warn = get_idle_cfg("RoomMasterIdleWarn", 60)
     local solo_idle_timeout = get_idle_cfg("RoomSoloIdleTimeout", 600)
     local solo_idle_warn = get_idle_cfg("RoomSoloIdleWarn", 60)
@@ -1540,7 +1543,7 @@ function Roommgr.ModRoom(req)
             end
         end
     end
-    touch_master_active(room, now, false, pending_cancels)
+    touch_master_active(room, now, true, pending_cancels)
     refresh_all_ready_ts(room, now, pending_cancels)
 
     local notify_uids = {}
@@ -1646,7 +1649,7 @@ function Roommgr.DealApply(req)
         return { code = ErrorCode.RoomApplyNotFound, error = "申请不存在" }
     end
     local apply_data = table.remove(room.apply_list, apply_index)
-    touch_master_active(room, moon.time())
+    touch_master_active(room, moon.time(), true)
 
     -- 处理申请
     if req.deal_op == 1 then -- 同意申请
@@ -1699,7 +1702,7 @@ function Roommgr.DealApply(req)
                 clear_idle_warn(room, true, pending_cancels)
             end
         end
-        touch_master_active(room, now, false, pending_cancels)
+        touch_master_active(room, now, true, pending_cancels)
         refresh_all_ready_ts(room, now, pending_cancels)
 
         -- 先于任何让出捕获通知列表与同步包, 保证 PlayerEnter 顺序与 seat_idx 一致
@@ -2324,7 +2327,7 @@ function Roommgr.KickMember(req)
         idle.member_unready_ts[req.kick_uid] = nil
         idle.member_warned[req.kick_uid] = nil
     end
-    touch_master_active(room, now, false, pending_cancels)
+    touch_master_active(room, now, true, pending_cancels)
     refresh_all_ready_ts(room, now, pending_cancels)
     -- 广播踢人通知需在任何可能让出协程的操作前发出，保证与并发加入事件顺序一致
     local sync_msg = {
@@ -2422,8 +2425,8 @@ function Roommgr.InviteMember(req)
         room_info = room.room_data,
     })
 
-    if req.uid == room.master_id then
-        touch_master_active(room, moon.time())
+    if req.uid == room.master_id and is_room_alive(req.roomid, room) then
+        touch_master_active(room, moon.time(), true)
     end
 
     return { code = ErrorCode.None, error = "邀请已提交", uid = req.uid, roomid = req.roomid, invite_uid = req.invite_uid }
@@ -3319,6 +3322,11 @@ function Roommgr.MemberChangeRoleInfo(msg)
         star_level = msg.role_info.star_level or 0,
     }
 
+    local pending_cancels = {}
+    if room.room_data.state == 0 and msg.uid == room.master_id then
+        touch_master_active(room, moon.time(), true, pending_cancels)
+    end
+
     -- 广播状态更新
     local notify_uids = {}
     for _, player in pairs(room.players) do
@@ -3346,10 +3354,7 @@ function Roommgr.MemberChangeRoleInfo(msg)
     moon.debug("Roommgr.MemberChangeRoleInfo roomid", msg.roomid, "uid", msg.uid,
         "role", msg.role_info.config_id, "star", msg.role_info.star_level or 0)
     context.send_users(notify_uids, {}, "Room.OnRoomInfoSync", sync_msg)
-
-    if room.room_data.state == 0 and msg.uid == room.master_id then
-        touch_master_active(room, moon.time())
-    end
+    flush_cancel_warnings(room, pending_cancels)
 
     return { code = ErrorCode.None }
 end
@@ -3499,7 +3504,7 @@ end
 
 function Roommgr.UpdatePlayerModeTags(update_data)
     local room = context.rooms[update_data.roomid]
-    if not room then
+    if not room or room.is_dissolved or #room.players == 0 then
         return
     end
 
@@ -3519,6 +3524,11 @@ function Roommgr.UpdatePlayerModeTags(update_data)
     room.players[member_index].mode_monster_tags = update_data.mode_monster_tags
 
     if room.room_data.master_id == update_data.uid then
+        local pending_cancels = {}
+        if room.room_data.state == 0 then
+            -- 队长刷新词条属于积极备战操作，重置全员就绪与挂机计时并关闭倒计时提醒
+            touch_master_active(room, moon.time(), true, pending_cancels)
+        end
         -- 广播状态更新
         local notify_uids = {}
         for _, player in pairs(room.players) do
@@ -3542,6 +3552,7 @@ function Roommgr.UpdatePlayerModeTags(update_data)
             })
             context.send_users(notify_uids, {}, "Room.OnRoomInfoSync", sync_msg)
         end
+        flush_cancel_warnings(room, pending_cancels)
     end
 end
 
@@ -3653,7 +3664,7 @@ end
 function Roommgr.ChangeNeedUseTags(req)
     local room = context.rooms[req.roomid]
     -- 房间不存在
-    if not room then
+    if not room or room.is_dissolved or #room.players == 0 then
         return { code = ErrorCode.RoomNotFound, error = "房间不存在" }
     end
 
@@ -3672,6 +3683,11 @@ function Roommgr.ChangeNeedUseTags(req)
 
     room.room_data.use_tags = req.use_tags or room.room_data.use_tags
 
+    local now = moon.time()
+    local pending_cancels = {}
+    touch_master_active(room, now, true, pending_cancels)
+    refresh_all_ready_ts(room, now, pending_cancels)
+
     local notify_uids = {}
     for _, player in pairs(room.players) do
         table.insert(notify_uids, player.mem_info.uid)
@@ -3685,9 +3701,7 @@ function Roommgr.ChangeNeedUseTags(req)
         },
     })
 
-    local now = moon.time()
-    touch_master_active(room, now)
-    refresh_all_ready_ts(room, now)
+    flush_cancel_warnings(room, pending_cancels)
 
     return {
         code = ErrorCode.None,
