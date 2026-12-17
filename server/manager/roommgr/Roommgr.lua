@@ -1747,6 +1747,7 @@ function Roommgr.ReturnRoom(req)
         room.players[member_index].is_ready = 0
     end
     room.players[member_index].away_token = nil
+    clear_away_uid(req.uid, roomid)
 
     -- 广播状态更新--排除返回者本人
     local notify_uids = {}
@@ -1774,10 +1775,22 @@ function Roommgr.ReturnRoom(req)
         context.send_users(notify_uids, {}, "Room.OnRoomInfoSync", sync_msg)
     end
 
-    -- 回归房间
-    clear_away_uid(req.uid, roomid)
+    -- 回归房间：send_users 期间可能让出协程，恢复后需复核房间未解散且玩家仍在房内（重查防索引位移）
+    if context.rooms[roomid] ~= room or room.is_dissolved then
+        return { code = ErrorCode.RoomNotFound, error = "房间已解散" }
+    end
+    local cur_member = nil
+    for _, member in pairs(room.players) do
+        if member.mem_info and member.mem_info.uid == req.uid then
+            cur_member = member
+            break
+        end
+    end
+    if not cur_member then
+        return { code = ErrorCode.RoomNotFound, error = "房间已解散" }
+    end
 
-    if room.room_data.state == 0 then
+    if room.room_data.state == 0 and cur_member.is_ready ~= 2 then
         local now = moon.time()
         local idle = ensure_room_idle(roomid, room, now)
         idle.all_offline_ts = 0

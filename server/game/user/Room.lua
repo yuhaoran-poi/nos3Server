@@ -571,7 +571,7 @@ function Room.PBInviteRoomReqCmd(req)
 
     local res, err = clusterd.call(3999, "roommgr", "Roommgr.InviteMember", req.msg)
     if err then
-        moon.error("Roommgr.InviteMember err:\n%s", json.pretty_encode(err))
+        moon.error(string.format("Roommgr.InviteMember err:\n%s", json.pretty_encode(err)))
         return context.S2C(context.net_id, CmdCode["PBInviteRoomRspCmd"], {
             code = ErrorCode.ServerInternalError,
             error = "system error",
@@ -615,6 +615,10 @@ function Room.PBDealInviteRoomReqCmd(req)
             code = ErrorCode.ServerInternalError,
             error = "system error",
         }, req.msg_context.stub_id)
+    end
+    if req.msg.deal_op == 1 and res.code == ErrorCode.None and res.roomid and res.roomid > 0 then
+        context.roomid = res.roomid
+        on_entered_room_local(context.roomid)
     end
 
     return context.S2C(context.net_id, CmdCode["PBDealInviteRoomRspCmd"], res, req.msg_context.stub_id)
