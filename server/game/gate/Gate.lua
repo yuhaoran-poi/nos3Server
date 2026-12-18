@@ -220,12 +220,33 @@ local CHAT_REUSE_MAX_MSGS <const> = 32
 local CHAT_REUSE_MAX_GROUPS <const> = 16
 local CHAT_REUSE_MAX_BYTES <const> = 65536
 
+local function is_msg_blocked_for_user(c, entry)
+    local sender_uid = entry.chat_msg and entry.chat_msg.uid
+    if c.blacks and sender_uid and sender_uid ~= 0 and c.blacks[sender_uid] then
+        return true
+    end
+    return false
+end
+
+function Gate.SyncUserBlacks(uid, blacks)
+    local c = context.uid_map[uid]
+    if not c then
+        return true
+    end
+    if type(blacks) == "table" and next(blacks) ~= nil then
+        c.blacks = blacks
+    else
+        c.blacks = nil
+    end
+    return true
+end
+
 -- 原版逐人过滤编码回退路径(开关关闭、缺少 SendChatBody 或输入超出安全复用边界时使用)
 local function broadcast_sys_chat_legacy(channel_msgs)
     for uid, c in pairs(context.uid_map) do
         local msg = { infos = {} }
         for _, v in ipairs(channel_msgs) do
-            if not v.blacks[uid] then
+            if not is_msg_blocked_for_user(c, v) then
                 table.insert(msg.infos, v.chat_msg)
             end
         end
@@ -285,7 +306,7 @@ function Gate.BroadcastSysChat(channel_msgs)
         return true
     end
 
-    local valid, n, all_blacks_empty = analyze_chat_batch(channel_msgs)
+    local valid, n, _ = analyze_chat_batch(channel_msgs)
     if not valid then
         broadcast_sys_chat_legacy(channel_msgs)
         return true
@@ -294,8 +315,16 @@ function Gate.BroadcastSysChat(channel_msgs)
         return true
     end
 
-    -- 快速路径 1: 全批黑名单均为空 -> 整批仅编码一次(不受 32 条掩码限制)
-    if all_blacks_empty then
+    local any_user_has_blacks = false
+    for _, c in pairs(context.uid_map) do
+        if c.blacks ~= nil then
+            any_user_has_blacks = true
+            break
+        end
+    end
+
+    -- 快速路径 1: 在线玩家均无黑名单 -> 整批仅编码一次(不受 32 条掩码限制)
+    if not any_user_has_blacks then
         local all_infos = {}
         for i = 1, n do
             all_infos[i] = channel_msgs[i].chat_msg
@@ -323,14 +352,19 @@ function Gate.BroadcastSysChat(channel_msgs)
     local cache = {}
     local cache_groups = 0
     local cache_bytes = 0
+    local full_mask = (1 << n) - 1
     for uid, c in pairs(context.uid_map) do
         local mask = 0
-        local bit = 1
-        for i = 1, n do
-            if not channel_msgs[i].blacks[uid] then
-                mask = mask | bit
+        if not c.blacks then
+            mask = full_mask
+        else
+            local bit = 1
+            for i = 1, n do
+                if not is_msg_blocked_for_user(c, channel_msgs[i]) then
+                    mask = mask | bit
+                end
+                bit = bit << 1
             end
-            bit = bit << 1
         end
         if mask ~= 0 then
             local body = cache[mask]
@@ -365,7 +399,7 @@ function Gate.BroadcastSysChat(channel_msgs)
                 -- 已发出部分收件人后绝不整批重跑; PB 编码器直接抛错沿用原有异常传播语义
                 local infos = {}
                 for i = 1, n do
-                    if not channel_msgs[i].blacks[uid] then
+                    if not is_msg_blocked_for_user(c, channel_msgs[i]) then
                         infos[#infos + 1] = channel_msgs[i].chat_msg
                     end
                 end

@@ -470,6 +470,9 @@ function Friend.AddBlack(friends, black_uid)
         black_uid = black_uid,
     }
     clusterd.send(3999, "friendmgr", "Friendmgr.AddBlack", black_data)
+    if scripts.ChatProxy and scripts.ChatProxy.SyncBlacksToGate then
+        scripts.ChatProxy.SyncBlacksToGate()
+    end
 
     return ErrorCode.None
 end
@@ -485,6 +488,9 @@ function Friend.DelBlack(friends, black_uid)
         black_uid = black_uid,
     }
     clusterd.send(3999, "friendmgr", "Friendmgr.DelBlack", black_data)
+    if scripts.ChatProxy and scripts.ChatProxy.SyncBlacksToGate then
+        scripts.ChatProxy.SyncBlacksToGate()
+    end
 
     return ErrorCode.None
 end

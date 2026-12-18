@@ -56,6 +56,7 @@ function ChatProxy.PBChatReqCmd(req)
     --是否处于禁言状态
     if user_attr.chat_ban and user_attr.chat_ban_time <= now_ts then
         user_attr.chat_ban = false
+        context.re_chat_cnt = 0
     end
     if user_attr.chat_ban then
         context.R2C(CmdCode.PBChatRspCmd, { code = ErrorCode.ChatSilence }, req)
@@ -84,9 +85,9 @@ function ChatProxy.PBChatReqCmd(req)
         ChatWordLimit = GameCfg.ChatChannelConfig[WORLD_CHAT_MAX_SIZE_CONFID].value
     end
     -- utf8.len 在非法 UTF-8 字节序列时会返回 nil，必须 or 0 兜底，避免 nil + X 触发算术异常
+    -- msg_attach 为二进制 protobuf 字节流，不走 utf8.len，仅做字节上限保护
     local msg_len = (msg_content ~= "" and utf8.len(msg_content)) or 0
-    local attach_len = (msg_attach and msg_attach ~= "" and utf8.len(msg_attach)) or 0
-    if msg_len + attach_len > ChatWordLimit then
+    if msg_len > ChatWordLimit or (msg_attach and #msg_attach > 16384) then
         context.R2C(CmdCode.PBChatRspCmd, { code = ErrorCode.ChatWordLimit }, req)
         return { code = ErrorCode.ChatWordLimit }
     end
@@ -176,14 +177,9 @@ function ChatProxy.PBChatReqCmd(req)
     if GameCfg.ChatChannelConfig[CHAT_REPEAT_CONFID] then
         repeat_cnt = GameCfg.ChatChannelConfig[CHAT_REPEAT_CONFID].value
     end
-    if context.last_chat_msg
-        and context.last_chat_msg == (msg_content .. (msg_attach or " ")) then
-        if context.re_chat_cnt then
-            context.re_chat_cnt = context.re_chat_cnt + 1
-        else
-            context.re_chat_cnt = 1
-        end
-
+    local cur_msg_key = msg_content .. (msg_attach or " ")
+    if context.last_chat_msg and context.last_chat_msg == cur_msg_key then
+        context.re_chat_cnt = (context.re_chat_cnt or 0) + 1
         if context.re_chat_cnt > repeat_cnt then
             -- 禁言
             local ban_time = 60 -- 禁言时间，单位秒
@@ -192,14 +188,21 @@ function ChatProxy.PBChatReqCmd(req)
             end
             user_attr.chat_ban = true
             user_attr.chat_ban_time = now_ts + ban_time
+            context.re_chat_cnt = 0
+            context.last_chat_msg = nil
             context.R2C(CmdCode.PBChatRspCmd, { code = ErrorCode.ChatRepeat }, req)
             return { code = ErrorCode.ChatRepeat }
         end
+    else
+        context.re_chat_cnt = 0
     end
-    context.last_chat_msg = msg_content .. (msg_attach or " ")
+    context.last_chat_msg = cur_msg_key
     -- 记录发送时间
     user_attr.last_chat_time = now_ts
-    context.world_chat_last_time = now_ts
+    if channel_type == ChatEnum.EChannelType.CHANNEL_TYPE_WORLD
+        or channel_type == ChatEnum.EChannelType.CHANNEL_TYPE_RECRUIT then
+        context.world_chat_last_time = now_ts
+    end
     -- 发送消息
     if channel_type == ChatEnum.EChannelType.CHANNEL_TYPE_PRIVATE then --私聊
         local msg_array = {}
@@ -221,8 +224,8 @@ function ChatProxy.PBChatReqCmd(req)
             context.R2C(CmdCode.PBChatRspCmd, { code = ErrorCode.NotInChannel }, req)
             return { code = ErrorCode.NotInChannel }
         end
-        -- 发送消息到频道
-        local blacks = scripts.Friend.GetBlacks()
+        -- 发送消息到频道 (接收方黑名单在各自Gate/ChatProxy过滤，不再附带发送方黑名单)
+        local blacks = {}
         local to_msg = {
             chat_msg = PBChatMsgInfo,
             blacks = blacks,
@@ -245,13 +248,22 @@ function ChatProxy.OnChatMsg(channel_msgs)
 
     local msg = { infos = {} }
     for _, v in pairs(channel_msgs) do
-        if not v.blacks or not v.blacks[context.uid] then
+        local sender_uid = v.chat_msg and v.chat_msg.uid
+        if v.chat_msg and (not sender_uid or sender_uid == 0 or not scripts.Friend.IsBlack(sender_uid)) then
             table.insert(msg.infos, v.chat_msg)
         end
     end
     if table.size(msg.infos) > 0 then
         context.S2C(context.net_id, CmdCode.PBChatSynCmd, msg, 0)
     end
+end
+
+function ChatProxy.SyncBlacksToGate()
+    if not context.uid or not context.addr_gate then
+        return
+    end
+    local blacks = scripts.Friend.GetBlacks()
+    moon.send("lua", context.addr_gate, "Gate.SyncUserBlacks", context.uid, blacks)
 end
 
 function ChatProxy.OnJoinChannel(channel_type, channel_addr)
@@ -273,6 +285,7 @@ function ChatProxy.Online()
     if DB.guild_id ~= 0 then
         ChatLogic.JoinGuildChannel(DB.guild_id, context.uid)
     end
+    ChatProxy.SyncBlacksToGate()
     -- 登录在线批次的最后推送历史消息: 必须在此处(而非User.InitCheckData)调用——
     -- InitCheckData在Auth.BindUser后立即执行, 早于客户端Login触发Online批次,
     -- 那时chat_online尚未置位, PushHistoryMsgs的开头校验会直接return, 推送永不触发
@@ -296,10 +309,14 @@ function ChatProxy.PushHistoryMsgs()
 
         local all_infos = {}
         for _, info in ipairs(world_infos) do
-            table.insert(all_infos, info)
+            if not info.uid or info.uid == 0 or not scripts.Friend.IsBlack(info.uid) then
+                table.insert(all_infos, info)
+            end
         end
         for _, info in ipairs(recruit_infos) do
-            table.insert(all_infos, info)
+            if not info.uid or info.uid == 0 or not scripts.Friend.IsBlack(info.uid) then
+                table.insert(all_infos, info)
+            end
         end
         if #all_infos > 0 then
             table.sort(all_infos, function(a, b)
