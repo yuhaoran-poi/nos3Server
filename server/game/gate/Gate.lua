@@ -2,6 +2,11 @@ local moon = require("moon")
 local socket = require("moon.socket")
 local common = require("common")
 local CmdCode = common.CmdCode
+local protocol = common.protocol
+local ok_conf, serverconf = pcall(require, "serverconf")
+if not ok_conf then
+    serverconf = nil
+end
 ---@type gate_context
 local context = ...
 
@@ -210,9 +215,13 @@ end
 function Gate.ForwardD2C(GnId, MessagePack)
     context.D2C(GnId, MessagePack)
 end
--- 发送系统消息到本gate所有玩家
-function Gate.BroadcastSysChat(channel_msgs)
-    moon.info("BroadcastSysChat channel_msgs = ", channel_msgs)
+-- 聊天广播批内编码复用上限(方案 B): 仅在当前 BroadcastSysChat 调用内有效
+local CHAT_REUSE_MAX_MSGS <const> = 32
+local CHAT_REUSE_MAX_GROUPS <const> = 16
+local CHAT_REUSE_MAX_BYTES <const> = 65536
+
+-- 原版逐人过滤编码回退路径(开关关闭、缺少 SendChatBody 或输入超出安全复用边界时使用)
+local function broadcast_sys_chat_legacy(channel_msgs)
     for uid, c in pairs(context.uid_map) do
         local msg = { infos = {} }
         for _, v in ipairs(channel_msgs) do
@@ -224,13 +233,146 @@ function Gate.BroadcastSysChat(channel_msgs)
             context.S2C(c.net_id, CmdCode.PBChatSynCmd, msg, 0)
         end
     end
-    -- for net_id, _ in pairs(context.net_id_map) do
-    --     local msg = { infos = {} }
-    --     for _, v in ipairs(channel_msgs) do
-    --         table.insert(msg.infos, v)
-    --     end
-    --     context.S2C(net_id, CmdCode.PBChatSynCmd, msg, 0)
-    -- end
+end
+
+-- 校验批次结构是否满足安全复用前提(连续普通数组 + 普通子表 + blacks 普通表 + chat_msg 普通表)
+-- 结构不符时在首次发送前整批回退原路径; 不校验每个 PB 字段的业务合法性
+-- 返回: ok, msg_count, all_blacks_empty
+local function analyze_chat_batch(channel_msgs)
+    if type(channel_msgs) ~= "table" or getmetatable(channel_msgs) ~= nil then
+        return false, 0, false
+    end
+    local n = 0
+    local all_blacks_empty = true
+    for _, v in ipairs(channel_msgs) do
+        n = n + 1
+        if type(v) ~= "table" or getmetatable(v) ~= nil then
+            return false, 0, false
+        end
+        local blacks = v.blacks
+        if type(blacks) ~= "table" or getmetatable(blacks) ~= nil then
+            return false, 0, false
+        end
+        local chat_msg = v.chat_msg
+        if type(chat_msg) ~= "table" or getmetatable(chat_msg) ~= nil then
+            return false, 0, false
+        end
+        if all_blacks_empty and next(blacks) ~= nil then
+            all_blacks_empty = false
+        end
+    end
+    -- 校验不存在非连续键/额外键
+    local total_keys = 0
+    for _ in pairs(channel_msgs) do
+        total_keys = total_keys + 1
+    end
+    if total_keys ~= n then
+        return false, 0, false
+    end
+    return true, n, all_blacks_empty
+end
+
+-- 发送系统消息到本gate所有玩家
+function Gate.BroadcastSysChat(channel_msgs)
+    moon.info("BroadcastSysChat channel_msgs = ", channel_msgs)
+    if next(context.uid_map) == nil then
+        return true
+    end
+
+    if not (serverconf and serverconf.GATE_CHAT_BODY_REUSE == true)
+        or type(context.SendChatBody) ~= "function" then
+        broadcast_sys_chat_legacy(channel_msgs)
+        return true
+    end
+
+    local valid, n, all_blacks_empty = analyze_chat_batch(channel_msgs)
+    if not valid then
+        broadcast_sys_chat_legacy(channel_msgs)
+        return true
+    end
+    if n == 0 then
+        return true
+    end
+
+    -- 快速路径 1: 全批黑名单均为空 -> 整批仅编码一次(不受 32 条掩码限制)
+    if all_blacks_empty then
+        local all_infos = {}
+        for i = 1, n do
+            all_infos[i] = channel_msgs[i].chat_msg
+        end
+        -- 若 encodewithname 返回非字符串(未抛错), 在首次发送前整批回退原路径;
+        -- 若 PB 编码器直接抛出 Lua 异常, 则沿用原有异常传播语义
+        local _, body = protocol.encodewithname("PBChatSynCmd", { infos = all_infos })
+        if type(body) ~= "string" then
+            broadcast_sys_chat_legacy(channel_msgs)
+            return true
+        end
+        for _, c in pairs(context.uid_map) do
+            context.SendChatBody(c.net_id, body)
+        end
+        return true
+    end
+
+    -- 超出 32 位掩码上限: 整批回退原路径
+    if n > CHAT_REUSE_MAX_MSGS then
+        broadcast_sys_chat_legacy(channel_msgs)
+        return true
+    end
+
+    -- 快速路径 2(方案 B): 1~32 条含黑名单 -> 按玩家实际可见消息位掩码复用正文编码
+    local cache = {}
+    local cache_groups = 0
+    local cache_bytes = 0
+    for uid, c in pairs(context.uid_map) do
+        local mask = 0
+        local bit = 1
+        for i = 1, n do
+            if not channel_msgs[i].blacks[uid] then
+                mask = mask | bit
+            end
+            bit = bit << 1
+        end
+        if mask ~= 0 then
+            local body = cache[mask]
+            if not body then
+                local infos = {}
+                local m = mask
+                local k = 0
+                for i = 1, n do
+                    if (m & 1) ~= 0 then
+                        k = k + 1
+                        infos[k] = channel_msgs[i].chat_msg
+                    end
+                    m = m >> 1
+                    if m == 0 then
+                        break
+                    end
+                end
+                local _, encoded = protocol.encodewithname("PBChatSynCmd", { infos = infos })
+                body = encoded
+                if type(body) == "string"
+                    and cache_groups < CHAT_REUSE_MAX_GROUPS
+                    and (cache_bytes + #body) <= CHAT_REUSE_MAX_BYTES then
+                    cache[mask] = body
+                    cache_groups = cache_groups + 1
+                    cache_bytes = cache_bytes + #body
+                end
+            end
+            if type(body) == "string" then
+                context.SendChatBody(c.net_id, body)
+            else
+                -- 仅处理 encodewithname 返回非字符串(未抛错)的情况: 对当前收件人回退原 S2C,
+                -- 已发出部分收件人后绝不整批重跑; PB 编码器直接抛错沿用原有异常传播语义
+                local infos = {}
+                for i = 1, n do
+                    if not channel_msgs[i].blacks[uid] then
+                        infos[#infos + 1] = channel_msgs[i].chat_msg
+                    end
+                end
+                context.S2C(c.net_id, CmdCode.PBChatSynCmd, { infos = infos }, 0)
+            end
+        end
+    end
     return true
 end
 
