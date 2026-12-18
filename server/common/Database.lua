@@ -877,6 +877,50 @@ end
 
 --     return nil
 -- end
+function _M.loaduserbags_readonly(addr, uid, bags_id)
+    assert(bags_id)
+
+    local str_sql = "SELECT uid"
+    local str_param1 = ""
+    local had_param = false
+    for bagTypeName, enabled in pairs(bags_id) do
+        if bagTypeName and enabled then
+            had_param = true
+            str_param1 = str_param1 .. ", " .. bagTypeName
+        end
+    end
+    if not had_param then
+        return nil
+    end
+
+    str_sql = str_sql .. str_param1 .. " FROM mgame.userbag WHERE uid=" .. tonumber(uid)
+    local sql_res, err = moon.call("lua", addr, str_sql)
+    if not sql_res or sql_res.badresult then
+        return nil, sql_res or { code = "NO_RESPONSE" }
+    end
+    if not err and sql_res and #sql_res > 0 then
+        local bag_res = {}
+        for bagTypeName, enabled in pairs(bags_id) do
+            if bagTypeName and enabled then
+                local raw_val = sql_res[1][bagTypeName]
+                if raw_val and raw_val ~= "" then
+                    local ok_dec, tmp_data = pcall(function()
+                        local pbdata = crypt.base64decode(raw_val)
+                        local _, decoded = protocol.decodewithname("PBBag", pbdata)
+                        return decoded
+                    end)
+                    if ok_dec and tmp_data then
+                        bag_res[bagTypeName] = tmp_data
+                    end
+                end
+            end
+        end
+        return bag_res
+    end
+
+    return nil
+end
+
 function _M.loaduserbags(addr, uid, bags_id, data_version)
     assert(bags_id)
 
