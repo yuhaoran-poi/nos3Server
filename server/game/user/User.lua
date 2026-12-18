@@ -4227,7 +4227,9 @@ function User.PBOpenTreasureReqCmd(req)
     if not req.msg.uid
         or not req.msg.open_treasure_id
         or not req.msg.open_count
-        or req.msg.open_count <= 0 then
+        or req.msg.open_count <= 0
+        or req.msg.open_count > 10
+        or math.floor(req.msg.open_count) ~= req.msg.open_count then
         return context.S2C(context.net_id, CmdCode.PBOpenTreasureRspCmd, {
             code = ErrorCode.ParamInvalid,
             error = "无效请求参数",
