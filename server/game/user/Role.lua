@@ -2853,26 +2853,26 @@ function Role.PBRoleStudyBookReqCmd(req)
     local roles = scripts.UserModel.GetRoles()
     if not roles then
         return context.S2C(context.net_id, CmdCode["PBRoleStudyBookRspCmd"],
-            { code = ErrorCode.ServerInternalError, error = "数据加载出错", uid = context.uid }, req.msg_context.stub_id)
+            { code = ErrorCode.ServerInternalError, error = "数据加载出错", uid = context.uid, roleid = req.msg.roleid, book_id = req.msg.book_id }, req.msg_context.stub_id)
     end
 
     local role_info = roles.role_list[req.msg.roleid]
     if not role_info then
         return context.S2C(context.net_id, CmdCode["PBRoleStudyBookRspCmd"],
-            { code = ErrorCode.RoleNotExist, error = "角色不存在", uid = context.uid }, req.msg_context.stub_id)
+            { code = ErrorCode.RoleNotExist, error = "角色不存在", uid = context.uid, roleid = req.msg.roleid, book_id = req.msg.book_id }, req.msg_context.stub_id)
     end
 
     local book_cfg = GameCfg.Book[req.msg.book_id]
     if not book_cfg then
         return context.S2C(context.net_id, CmdCode["PBRoleStudyBookRspCmd"],
-            { code = ErrorCode.ConfigError, error = "书籍不存在", uid = context.uid }, req.msg_context.stub_id)
+            { code = ErrorCode.ConfigError, error = "书籍不存在", uid = context.uid, roleid = req.msg.roleid, book_id = req.msg.book_id }, req.msg_context.stub_id)
     end
 
     -- 检查书籍是否已经学习
     if role_info.equip_books[req.msg.book_id]
         or role_info.study_books[req.msg.book_id] then
         return context.S2C(context.net_id, CmdCode["PBRoleStudyBookRspCmd"],
-            { code = ErrorCode.BookAlreadyStudy, error = "书籍已经学习", uid = context.uid }, req.msg_context.stub_id)
+            { code = ErrorCode.BookAlreadyStudy, error = "书籍已经学习", uid = context.uid, roleid = req.msg.roleid, book_id = req.msg.book_id }, req.msg_context.stub_id)
     end
 
     -- 检查学习前置条件是否达成
@@ -2885,7 +2885,7 @@ function Role.PBRoleStudyBookReqCmd(req)
     end
     if not pre_study then
         return context.S2C(context.net_id, CmdCode["PBRoleStudyBookRspCmd"],
-            { code = ErrorCode.BookPreNotStudy, error = "书籍前置条件未达成", uid = context.uid }, req.msg_context.stub_id)
+            { code = ErrorCode.BookPreNotStudy, error = "书籍前置条件未达成", uid = context.uid, roleid = req.msg.roleid, book_id = req.msg.book_id }, req.msg_context.stub_id)
     end
 
     -- 检查是否有真经
@@ -2898,7 +2898,7 @@ function Role.PBRoleStudyBookReqCmd(req)
     local err_code = scripts.Bag.CheckItemsEnough(BagDef.BagType.Cangku, cost_items, {})
     if err_code ~= ErrorCode.None then
         return context.S2C(context.net_id, CmdCode["PBRoleStudyBookRspCmd"],
-            { code = err_code, error = "道具不足" }, req.msg_context.stub_id)
+            { code = err_code, error = "道具不足", uid = context.uid, roleid = req.msg.roleid, book_id = req.msg.book_id }, req.msg_context.stub_id)
     end
     -- 扣除消耗
     local bag_change_log = {}
@@ -2906,7 +2906,7 @@ function Role.PBRoleStudyBookReqCmd(req)
     if err_code_del ~= ErrorCode.None then
         scripts.Bag.RollBackWithChange(bag_change_log)
         return context.S2C(context.net_id, CmdCode["PBRoleStudyBookRspCmd"],
-            { code = err_code_del, error = "道具不足", uid = context.uid }, req.msg_context.stub_id)
+            { code = err_code_del, error = "道具不足", uid = context.uid, roleid = req.msg.roleid, book_id = req.msg.book_id }, req.msg_context.stub_id)
     end
 
     -- 学习真经

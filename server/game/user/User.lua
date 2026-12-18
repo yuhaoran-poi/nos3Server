@@ -2992,7 +2992,8 @@ function User.PBRandomCompositeReqCmd(req)
         code = ErrorCode.None,
         error = "",
         uid = context.uid,
-        gift_id = req.msg.gift_id or 0,
+        composite_id = req.msg.composite_id,
+        composite_cnt = req.msg.composite_cnt,
         add_items = {},
     }
     local composite_cfg = GameCfg.RandomComposite[req.msg.composite_id]
