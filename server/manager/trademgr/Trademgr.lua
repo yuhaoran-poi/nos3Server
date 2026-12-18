@@ -315,8 +315,6 @@ function Trademgr.Start()
         if record_data and item_conf and table.size(item_conf.market) >= 5
             and item_conf.market[1] and item_conf.market[2] and item_conf.market[3]
             and item_conf.market[4] and item_conf.market[5] then
-            moon.debug(string.format("UpdateTradeRecord config_id=%d record_data=%s", config_id,
-                json.pretty_encode(record_data)))
             table.insert(record_list, record_data)
             table.insert(conditions_list, {
                 item_conf.market[1], item_conf.market[2],
@@ -325,6 +323,9 @@ function Trademgr.Start()
         end
     end
     if #record_list > 0 then
+        if moon.DEBUG and moon.DEBUG() then
+            moon.debug("Trademgr.Start updatetraderecordlist", "pending_count", #record_list)
+        end
         Database.updatetraderecordlist(context.addr_db_game, record_list, conditions_list)
     end
 
@@ -506,7 +507,6 @@ function Trademgr.UpdateChangeTradeRecords()
         if record_data and item_conf and table.size(item_conf.market) >= 5
             and item_conf.market[1] and item_conf.market[2] and item_conf.market[3]
             and item_conf.market[4] and item_conf.market[5] then
-            moon.debug(string.format("UpdateTradeRecord config_id=%d record_data=%s", config_id, json.pretty_encode(record_data)))
             table.insert(record_list, record_data)
             table.insert(conditions_list, {
                 item_conf.market[1], item_conf.market[2],
@@ -515,6 +515,9 @@ function Trademgr.UpdateChangeTradeRecords()
         end
     end
     if #record_list > 0 then
+        if moon.DEBUG and moon.DEBUG() then
+            moon.debug("Trademgr.UpdateChangeTradeRecords updatetraderecordlist", "pending_count", #record_list)
+        end
         Database.updatetraderecordlist(context.addr_db_game, record_list, conditions_list)
     end
     Trademgr.change_record_ids = {}
@@ -642,8 +645,7 @@ function Trademgr.RecycleProduct()
     if #del_redis_ids > 0 then
         -- 从redis中删除商品
         Database.RedisDelProductData(context.addr_db_redis, del_redis_ids)
-        moon.info(string.format("RecycleProduct recycled=%d trade_ids=%s", #del_redis_ids,
-            table.concat(del_redis_ids, ",")))
+        moon.info("RecycleProduct", "recycled", #del_redis_ids)
     end
 
     -- for trade_id, trade_product in pairs(Trademgr.wait_recycle_trades) do
@@ -847,7 +849,12 @@ function Trademgr.AddTradeProduct(req_data)
     end
 
     -- 添加到交易行商品分类表
-    moon.debug(string.format("AddTradeProduct config_id=%d record_data=%s", product_data.config_id, json.pretty_encode(record_data)))
+    if moon.DEBUG and moon.DEBUG() then
+        moon.debug("Trademgr.AddTradeProduct", "trade_id", product_data.trade_id,
+            "config_id", product_data.config_id,
+            "min_price", record_data.min_price,
+            "min_price_num", record_data.min_price_num)
+    end
     Database.updatetraderecord(context.addr_db_game, record_data, req_data.condition1, req_data.condition2,
         req_data.condition3, req_data.condition4, req_data.condition5)
     -- 添加到redis商品表
@@ -857,7 +864,9 @@ function Trademgr.AddTradeProduct(req_data)
 end
 
 function Trademgr.GetTradeRecordInfo(config_id)
-    moon.debug("GetTradeRecordInfo config_id", config_id)
+    if moon.DEBUG and moon.DEBUG() then
+        moon.debug("GetTradeRecordInfo", "config_id", config_id)
+    end
     if not Trademgr.load_finish then
         return nil
     end
@@ -867,7 +876,6 @@ function Trademgr.GetTradeRecordInfo(config_id)
     if not Trademgr.trade_record_infos[config_id] then
         return nil
     end
-    moon.debug(string.format("GetTradeRecordInfo Trademgr.trade_record_infos[config_id]=%s", json.pretty_encode(Trademgr.trade_record_infos[config_id])))
     return Trademgr.trade_record_infos[config_id]
 end
 
@@ -1071,7 +1079,11 @@ function Trademgr.BuyTradeProduct(buyer_uid, config_id, buy_num, buy_max_price, 
     if item_conf and table.size(item_conf.market) >= 5
         and item_conf.market[1] and item_conf.market[2] and item_conf.market[3]
         and item_conf.market[4] and item_conf.market[5] then
-        moon.debug(string.format("UpdateTradeRecord config_id=%d record_info=%s", config_id, json.pretty_encode(record_info)))
+        if moon.DEBUG and moon.DEBUG() then
+            moon.debug("Trademgr.BuyTradeProduct", "config_id", config_id,
+                "buy_num", buy_num, "total_real_buy_num", total_real_buy_num,
+                "min_price", record_info.min_price, "min_price_num", record_info.min_price_num)
+        end
         Database.updatetraderecord(context.addr_db_game, record_info, item_conf.market[1], item_conf.market[2],
             item_conf.market[3], item_conf.market[4], item_conf.market[5])
     end
@@ -1090,7 +1102,7 @@ end
 
 function Trademgr.UserDealTradeLogList(log_ids)
     if log_ids and #log_ids > 0 then
-        moon.info(string.format("UserDealTradeLogList log_ids=%s", table.concat(log_ids, ",")))
+        moon.info("UserDealTradeLogList", "count", #log_ids)
         Database.updatetradeloglist(context.addr_db_game, log_ids, 1)
     end
 end

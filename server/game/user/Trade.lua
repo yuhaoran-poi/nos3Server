@@ -105,8 +105,7 @@ function Trade.CheckGmRecycleReturn()
     end
 
     Database.updatetradelog_recycle_sign(context.addr_db_user, log_ids, 1, 2)
-    moon.info(string.format("CheckGmRecycleReturn uid=%d returned %d trade_logs %s",
-        context.uid, #log_ids, json.pretty_encode(log_ids)))
+    moon.info("CheckGmRecycleReturn", "uid", context.uid, "returned_count", #log_ids)
 end
 
 function Trade.CheckData()
@@ -144,8 +143,7 @@ function Trade.CheckData()
             end
             player_trade_data.simple_info.trade_ids = new_trade_ids
             if #del_product_ids > 0 then
-                moon.info(string.format("CheckData clean stale trade_ids uid=%d ids=%s",
-                    context.uid, table.concat(del_product_ids, ",")))
+                moon.info("CheckData clean stale trade_ids", "uid", context.uid, "count", #del_product_ids)
                 Database.RedisDelProductData(context.addr_db_redis, del_product_ids)
             end
         else
@@ -238,7 +236,10 @@ function Trade.SearchTradeRecordWithIds(ids, sort_type, start_idx)
     if not trade_records then
         return ErrorCode.SearchProductFailed
     end
-    moon.debug(string.format("SearchTradeRecordWithIds: %s", json.pretty_encode(trade_records)))
+    if moon.DEBUG and moon.DEBUG() then
+        moon.debug("Trade.SearchTradeRecordWithIds", "sort_type", sort_type,
+            "start_idx", start_idx, "count", type(trade_records) == "table" and #trade_records or 0)
+    end
     if table.size(trade_records) == 0 then
         return ErrorCode.SearchProductNone
     end
@@ -963,7 +964,6 @@ function Trade.PBGetSingleTradeRecordReqCmd(req)
         }, req.msg_context.stub_id)
     end
 
-    moon.debug(string.format("Trade.PBGetSingleTradeRecordReqCmd res:%s", json.pretty_encode(res)))
     -- local record = {
     --     trade_sim_data = TradeDef.newTradeSearchSimpleData(),
     --     price_to_num = {},
@@ -1075,8 +1075,10 @@ function Trade.PBTradeBuyReqCmd(req)
             uid = context.uid,
         }, req.msg_context.stub_id)
     end
-    moon.debug(string.format("Trade.PBTradeBuyReqCmd Trademgr.BuyTradeProduct res:%s", json.pretty_encode(res)))
     if res.code ~= ErrorCode.None then
+        if moon.DEBUG and moon.DEBUG() then
+            moon.debug("Trade.PBTradeBuyReqCmd failed", "config_id", req.msg.config_id, "code", res.code)
+        end
         scripts.Bag.RollBackWithChange(bag_change_logs)
         return context.S2C(context.net_id, CmdCode.PBTradeBuyRspCmd, {
             code = res.code,
@@ -1201,7 +1203,11 @@ function Trade.PBTradeBuyReqCmd(req)
         buy_num = res.data.total_real_buy_num,
         buy_total_price = lock_coin_count - res.data.remain_coin,
     }
-    moon.debug(string.format("Trade.PBTradeBuyReqCmd msg_ret:%s", json.pretty_encode(msg_ret)))
+    if moon.DEBUG and moon.DEBUG() then
+        moon.debug("Trade.PBTradeBuyReqCmd", "config_id", req.msg.config_id,
+            "code", msg_ret.code, "buy_num", msg_ret.buy_num,
+            "buy_total_price", msg_ret.buy_total_price)
+    end
     return context.S2C(context.net_id, CmdCode.PBTradeBuyRspCmd, msg_ret, req.msg_context.stub_id)
 end
 
@@ -1588,7 +1594,10 @@ function Trade.PBTradeBuyComplexReqCmd(req)
     for config_id, buy_cnt in pairs(buy_id_num_ret) do
         msg_ret.buy_id_num[config_id] = buy_cnt
     end
-    moon.debug(string.format("Trade.PBTradeBuyComplexReqCmd msg_ret:%s", json.pretty_encode(msg_ret)))
+    if moon.DEBUG and moon.DEBUG() then
+        moon.debug("Trade.PBTradeBuyComplexReqCmd", "code", msg_ret.code,
+            "buy_total_price", msg_ret.buy_total_price)
+    end
     return context.S2C(context.net_id, CmdCode.PBTradeBuyComplexRspCmd, msg_ret, req.msg_context.stub_id)
 end
 
