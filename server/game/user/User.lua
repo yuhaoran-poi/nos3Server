@@ -3026,10 +3026,6 @@ function User.PBRandomCompositeReqCmd(req)
     local com_item_list = {}
     for i = 1, req.msg.composite_cnt do
         local composite_ret = User.Composite(composite_cfg, add_roles, add_items, com_item_list)
-        moon.warn(string.format("Composite ret: %s", json.pretty_encode(composite_ret)))
-        moon.warn(string.format("Composite composite_cfg: %s", json.pretty_encode(composite_cfg)))
-        moon.warn(string.format("Composite add_roles: %s", json.pretty_encode(add_roles)))
-        moon.warn(string.format("Composite add_items: %s", json.pretty_encode(add_items)))
         if composite_ret.code ~= ErrorCode.None
             and composite_ret.code ~= ErrorCode.CompositeFail then
             rsp_msg.code = composite_ret.code
