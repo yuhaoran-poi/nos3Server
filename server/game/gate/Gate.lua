@@ -89,6 +89,10 @@ function Gate.Kick(uid, fd, ignore_socket_event)
                 if context.uid_map[uid] == c then
                     context.uid_map[uid] = nil
                 end
+                if context.user_blacks and context.user_blacks[uid]
+                    and (not context.user_blacks[uid].addr_user or context.user_blacks[uid].addr_user == c.addr_user) then
+                    context.user_blacks[uid] = nil
+                end
                 if context.net_id_map[c.net_id] == c then
                     context.net_id_map[c.net_id] = nil
                 end
@@ -105,6 +109,10 @@ end
 
 function Gate.BindUser(req)
     if context.auth_watch[req.fd] ~= req.sign then
+        if context.user_blacks and context.user_blacks[req.uid]
+            and context.user_blacks[req.uid].addr_user == req.addr_user then
+            context.user_blacks[req.uid] = nil
+        end
         return false, "client closed before auth done!"
     end
     local old = context.uid_map[req.uid]
@@ -114,12 +122,20 @@ function Gate.BindUser(req)
         print("kick user", req.uid, "oldfd", old.fd, "newfd", req.fd)
     end
 
+    local saved_blacks = nil
+    if context.user_blacks and context.user_blacks[req.uid] then
+        local entry = context.user_blacks[req.uid]
+        if not entry.addr_user or entry.addr_user == req.addr_user then
+            saved_blacks = entry.blacks
+        end
+    end
     local c = {
         uid = req.uid,
         fd = req.fd,
         net_id = req.net_id,
         addr_user = req.addr_user,
         last_ping_time = moon.time(),
+        blacks = saved_blacks,
     }
 
     context.fd_map[req.fd] = c
@@ -228,14 +244,33 @@ local function is_msg_blocked_for_user(c, entry)
     return false
 end
 
-function Gate.SyncUserBlacks(uid, blacks)
-    local c = context.uid_map[uid]
-    if not c then
-        return true
-    end
-    if type(blacks) == "table" and next(blacks) ~= nil then
-        c.blacks = blacks
+function Gate.SyncUserBlacks(uid, blacks, addr_user)
+    local norm = (type(blacks) == "table" and next(blacks) ~= nil) and blacks or nil
+    context.user_blacks = context.user_blacks or {}
+    if norm then
+        context.user_blacks[uid] = { addr_user = addr_user, blacks = norm }
     else
+        local existing = context.user_blacks[uid]
+        if existing and (not addr_user or not existing.addr_user or existing.addr_user == addr_user) then
+            context.user_blacks[uid] = nil
+        end
+    end
+    local c = context.uid_map[uid]
+    if c and (not addr_user or c.addr_user == addr_user) then
+        c.blacks = norm
+    end
+    return true
+end
+
+function Gate.ClearUserBlacks(uid, addr_user)
+    if context.user_blacks then
+        local existing = context.user_blacks[uid]
+        if existing and (not addr_user or not existing.addr_user or existing.addr_user == addr_user) then
+            context.user_blacks[uid] = nil
+        end
+    end
+    local c = context.uid_map[uid]
+    if c and (not addr_user or c.addr_user == addr_user) then
         c.blacks = nil
     end
     return true
