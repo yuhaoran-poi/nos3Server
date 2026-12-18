@@ -118,7 +118,7 @@ function ChatProxy.PBChatReqCmd(req)
     moon.info(string.format("PBChatReqCmd PBChatMsgInfo:%s", json.encode(PBChatMsgInfo)))
     -- 检查频道类型
     if channel_type == ChatEnum.EChannelType.CHANNEL_TYPE_PRIVATE then --私聊
-        if not to_uid then
+        if not to_uid or to_uid <= 0 then
             context.R2C(CmdCode.PBChatRspCmd, { code = ErrorCode.ChatInvalidParam }, req)
             return { code = ErrorCode.ChatInvalidParam }
         end

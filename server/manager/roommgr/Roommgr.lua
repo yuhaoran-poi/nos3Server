@@ -257,16 +257,19 @@ function Roommgr.NotifyDsRooms(allocated_rooms, fail_rooms)
     end
 end
 
-local function get_idle_cfg(name, default_val)
+local function get_idle_cfg(name, default_val, allow_zero)
     local cfg = CommonCfgDef.getConf(name)
-    if type(cfg) == "table" and type(cfg.value) == "number" and cfg.value > 0 then
+    if type(cfg) == "table" and type(cfg.value) == "number"
+        and (cfg.value > 0 or (allow_zero and cfg.value == 0)) then
         return cfg.value
     end
     return default_val
 end
 
 local function is_public_room(room)
-    return room.room_data.is_open == 1 and room.room_data.needpwd == 0
+    -- 非公开房(is_open==0)、密码房(needpwd==1)、公开审核房(needcheck==1)均按30分钟等待规则处理；
+    -- 仅纯公开无密码无审核房走公开房短超时规则
+    return room.room_data.is_open == 1 and room.room_data.needpwd == 0 and room.room_data.needcheck == 0
 end
 
 local function is_master_online(room)
@@ -445,6 +448,8 @@ local function ensure_room_idle(roomid, room, now)
             master_active_ts = ts,
             all_ready_ts = 0,
             all_offline_ts = 0,
+            master_extend_until = 0,
+            all_ready_extend_until = 0,
             warn_reason = 0,
             warn_ts = 0,
             warn_target_uid = 0,
@@ -460,6 +465,8 @@ local function ensure_room_idle(roomid, room, now)
             master_active_ts = ts,
             all_ready_ts = 0,
             all_offline_ts = 0,
+            master_extend_until = 0,
+            all_ready_extend_until = 0,
             warn_reason = 0,
             warn_ts = 0,
             warn_target_uid = 0,
@@ -573,6 +580,8 @@ local function reset_room_idle_all(room, now, notify_cancel, pending_cancels)
     end
     idle.master_active_ts = ts
     idle.all_ready_ts = 0
+    idle.master_extend_until = 0
+    idle.all_ready_extend_until = 0
     idle.renew_cnt = 0
     idle.all_ready_renew_cnt = 0
     idle.member_unready_ts = {}
@@ -603,6 +612,7 @@ local function refresh_all_ready_ts(room, now, pending_cancels)
         end
     else
         idle.all_ready_ts = 0
+        idle.all_ready_extend_until = 0
         idle.all_ready_renew_cnt = 0
         if idle.warn_reason == RoomDef.IdleReason.MasterAllReady then
             clear_idle_warn(room, true, pending_cancels)
@@ -935,15 +945,13 @@ function Roommgr.CheckIdleRooms()
         table.insert(roomids, roomid)
     end
 
-    local all_ready_timeout = get_idle_cfg("RoomAllReadyIdleTimeout", 240)
-    local all_ready_warn = get_idle_cfg("RoomAllReadyIdleWarn", 60)
-    local master_idle_timeout = get_idle_cfg("RoomMasterIdleTimeout", 360)
-    local master_idle_warn = get_idle_cfg("RoomMasterIdleWarn", 60)
-    local solo_idle_timeout = get_idle_cfg("RoomSoloIdleTimeout", 600)
-    local solo_idle_warn = get_idle_cfg("RoomSoloIdleWarn", 60)
-    local private_idle_timeout = get_idle_cfg("RoomPrivateIdleTimeout", 1800)
-    local member_unready_timeout = get_idle_cfg("RoomMemberUnreadyTimeout", 180)
-    local member_unready_warn = get_idle_cfg("RoomMemberUnreadyWarn", 30)
+    local all_ready_timeout = get_idle_cfg("RoomAllReadyIdleTimeout", 420)
+    local all_ready_warn = get_idle_cfg("RoomAllReadyIdleWarn", 120)
+    local master_idle_timeout = get_idle_cfg("RoomMasterIdleTimeout", 720)
+    local master_idle_warn = get_idle_cfg("RoomMasterIdleWarn", 120)
+    local solo_idle_timeout = get_idle_cfg("RoomSoloIdleTimeout", 720)
+    local solo_idle_warn = get_idle_cfg("RoomSoloIdleWarn", 120)
+    local private_idle_timeout = get_idle_cfg("RoomPrivateIdleTimeout", 0, true)
 
     for _, roomid in ipairs(roomids) do
         local room = context.rooms[roomid]
@@ -958,103 +966,64 @@ function Roommgr.CheckIdleRooms()
             end
 
             if not is_public_room(room) then
-                if master_online then
-                    local elapsed = now - idle.master_active_ts
+                -- private_idle_timeout <= 0 时不限制非公开/密码/审核房在线挂机时长
+                if private_idle_timeout > 0 and master_online then
+                    local deadline = math.max(idle.master_active_ts + private_idle_timeout, idle.master_extend_until or 0)
+                    local remaining = deadline - now
                     local reason = (#room.players > 1) and RoomDef.IdleReason.MasterNoAction or RoomDef.IdleReason.SoloTimeout
-                    if elapsed >= private_idle_timeout then
+                    if remaining <= 0 then
                         system_remove_member(roomid, room.master_id, reason)
-                    elseif elapsed >= math.max(1, private_idle_timeout - solo_idle_warn)
-                        and idle.warn_reason == 0 then
+                    elseif remaining <= solo_idle_warn and idle.warn_reason == 0 then
                         idle.warn_reason = reason
                         idle.warn_ts = now
                         idle.warn_target_uid = room.master_id
-                        send_idle_warning(room, reason,
-                            math.max(1, private_idle_timeout - elapsed), room.master_id)
+                        send_idle_warning(room, reason, math.max(1, remaining), room.master_id)
                     end
                 end
             elseif #room.players == 1 then
                 if master_online then
-                    local elapsed = now - idle.master_active_ts
-                    if elapsed >= solo_idle_timeout then
+                    local deadline = math.max(idle.master_active_ts + solo_idle_timeout, idle.master_extend_until or 0)
+                    local remaining = deadline - now
+                    if remaining <= 0 then
                         system_remove_member(roomid, room.master_id, RoomDef.IdleReason.SoloTimeout)
-                    elseif elapsed >= math.max(1, solo_idle_timeout - solo_idle_warn)
-                        and idle.warn_reason == 0 then
+                    elseif remaining <= solo_idle_warn and idle.warn_reason == 0 then
                         idle.warn_reason = RoomDef.IdleReason.SoloTimeout
                         idle.warn_ts = now
                         idle.warn_target_uid = room.master_id
-                        send_idle_warning(room, RoomDef.IdleReason.SoloTimeout,
-                            math.max(1, solo_idle_timeout - elapsed), room.master_id)
+                        send_idle_warning(room, RoomDef.IdleReason.SoloTimeout, math.max(1, remaining), room.master_id)
                     end
                 end
             else
                 local kicked_master = false
                 if master_online and idle.all_ready_ts > 0 then
-                    local elapsed = now - idle.all_ready_ts
-                    if elapsed >= all_ready_timeout then
+                    local deadline = math.max(idle.all_ready_ts + all_ready_timeout, idle.all_ready_extend_until or 0)
+                    local remaining = deadline - now
+                    if remaining <= 0 then
                         system_remove_member(roomid, room.master_id, RoomDef.IdleReason.MasterAllReady)
                         kicked_master = true
-                    elseif elapsed >= math.max(1, all_ready_timeout - all_ready_warn)
-                        and idle.warn_reason ~= RoomDef.IdleReason.MasterAllReady then
+                    elseif remaining <= all_ready_warn and idle.warn_reason ~= RoomDef.IdleReason.MasterAllReady then
                         idle.warn_reason = RoomDef.IdleReason.MasterAllReady
                         idle.warn_ts = now
                         idle.warn_target_uid = room.master_id
-                        send_idle_warning(room, RoomDef.IdleReason.MasterAllReady,
-                            math.max(1, all_ready_timeout - elapsed), room.master_id)
+                        send_idle_warning(room, RoomDef.IdleReason.MasterAllReady, math.max(1, remaining), room.master_id)
                     end
                 end
 
                 if not kicked_master and is_room_alive(roomid, room) and room.room_data.state == 0
                     and is_master_online(room) and idle.warn_reason ~= RoomDef.IdleReason.MasterAllReady then
-                    local elapsed = now - idle.master_active_ts
-                    if elapsed >= master_idle_timeout then
+                    local deadline = math.max(idle.master_active_ts + master_idle_timeout, idle.master_extend_until or 0)
+                    local remaining = deadline - now
+                    if remaining <= 0 then
                         system_remove_member(roomid, room.master_id, RoomDef.IdleReason.MasterNoAction)
                         kicked_master = true
-                    elseif elapsed >= math.max(1, master_idle_timeout - master_idle_warn)
-                        and idle.warn_reason == 0 then
+                    elseif remaining <= master_idle_warn and idle.warn_reason == 0 then
                         idle.warn_reason = RoomDef.IdleReason.MasterNoAction
                         idle.warn_ts = now
                         idle.warn_target_uid = room.master_id
-                        send_idle_warning(room, RoomDef.IdleReason.MasterNoAction,
-                            math.max(1, master_idle_timeout - elapsed), room.master_id)
+                        send_idle_warning(room, RoomDef.IdleReason.MasterNoAction, math.max(1, remaining), room.master_id)
                     end
                 end
-
-                if not kicked_master and is_room_alive(roomid, room) and room.room_data.state == 0 then
-                    -- 先纯内存收集预警与踢出列表(0 yield), 避免在 pairs(room.players) 遍历中让出导致状态漂移
-                    local warn_unready_list = {}
-                    local kick_unready_uids = {}
-                    for _, player in pairs(room.players) do
-                        local uid = player.mem_info.uid
-                        if uid ~= room.master_id and player.is_ready == 0 then
-                            local start_ts = idle.member_unready_ts[uid]
-                            if not start_ts then
-                                start_ts = now
-                                idle.member_unready_ts[uid] = now
-                            end
-                            local elapsed = now - start_ts
-                            if elapsed >= member_unready_timeout then
-                                table.insert(kick_unready_uids, uid)
-                            elseif elapsed >= math.max(1, member_unready_timeout - member_unready_warn)
-                                and not idle.member_warned[uid] then
-                                idle.member_warned[uid] = true
-                                table.insert(warn_unready_list, {
-                                    uid = uid,
-                                    countdown = math.max(1, member_unready_timeout - elapsed),
-                                })
-                            end
-                        end
-                    end
-                    for _, item in ipairs(warn_unready_list) do
-                        if is_room_alive(roomid, room) and room.room_data.state == 0 then
-                            send_idle_warning(room, RoomDef.IdleReason.MemberUnready, item.countdown, item.uid)
-                        end
-                    end
-                    for _, uid in ipairs(kick_unready_uids) do
-                        if is_room_alive(roomid, room) and room.room_data.state == 0 then
-                            system_remove_member(roomid, uid, RoomDef.IdleReason.MemberUnready)
-                        end
-                    end
-                end
+                -- 队友未准备不自动踢出，由队长手动踢出
             end
         end
     end
@@ -1076,19 +1045,27 @@ function Roommgr.KeepAlive(req)
 
     local now = moon.time()
     local idle = ensure_room_idle(req.roomid, room, now)
-    local max_renew = get_idle_cfg("RoomKeepAliveMaxCount", 2)
+    local max_renew = get_idle_cfg("RoomKeepAliveMaxCount", 10)
+    local extend_sec = get_idle_cfg("RoomKeepAliveExtendSec", 300)
+    local all_ready_max = math.min(max_renew, get_idle_cfg("RoomKeepAliveAllReadyMaxCount", 3))
+    local all_ready_timeout = get_idle_cfg("RoomAllReadyIdleTimeout", 420)
+    local master_idle_timeout = get_idle_cfg("RoomMasterIdleTimeout", 720)
+    local solo_idle_timeout = get_idle_cfg("RoomSoloIdleTimeout", 720)
+    local private_idle_timeout = get_idle_cfg("RoomPrivateIdleTimeout", 0, true)
+
     local is_all_ready_mode = (idle.warn_reason == RoomDef.IdleReason.MasterAllReady) or (idle.all_ready_ts > 0)
     if is_all_ready_mode then
-        local all_ready_max = 1
         if idle.all_ready_renew_cnt >= all_ready_max or idle.renew_cnt >= max_renew then
             return { code = ErrorCode.RoomKeepAliveLimit, error = "已达到最大续期次数", remain_renew_cnt = 0 }
         end
         idle.all_ready_renew_cnt = idle.all_ready_renew_cnt + 1
         idle.renew_cnt = idle.renew_cnt + 1
         idle.master_active_ts = now
+        idle.master_extend_until = math.max(idle.master_extend_until or 0, now + master_idle_timeout + extend_sec)
         if idle.all_ready_ts > 0 then
             idle.all_ready_ts = now
         end
+        idle.all_ready_extend_until = math.max(idle.all_ready_extend_until or 0, now + all_ready_timeout + extend_sec)
         clear_idle_warn(room, true)
         return {
             code = ErrorCode.None,
@@ -1100,8 +1077,18 @@ function Roommgr.KeepAlive(req)
         return { code = ErrorCode.RoomKeepAliveLimit, error = "已达到最大续期次数", remain_renew_cnt = 0 }
     end
 
+    local base_timeout = master_idle_timeout
+    if not is_public_room(room) then
+        base_timeout = private_idle_timeout
+    elseif #room.players == 1 then
+        base_timeout = solo_idle_timeout
+    end
+
     idle.renew_cnt = idle.renew_cnt + 1
     idle.master_active_ts = now
+    if base_timeout > 0 then
+        idle.master_extend_until = math.max(idle.master_extend_until or 0, now + base_timeout + extend_sec)
+    end
     clear_idle_warn(room, true)
 
     return {
@@ -1526,22 +1513,14 @@ function Roommgr.ModRoom(req)
     local pending_cancels = {}
     local idle = ensure_room_idle(room.room_data.roomid, room, now)
     if was_public and not now_public then
-        -- 公开房切换为私密房: 取消残留的队员未准备倒计时预警
-        for uid, warned in pairs(idle.member_warned) do
-            if warned then
-                table.insert(pending_cancels, { reason = RoomDef.IdleReason.MemberUnready, target_uid = uid })
-            end
-        end
-        idle.member_warned = {}
+        -- 公开房切换为非公开/密码/审核房: 取消残留的公开房预警
+        clear_idle_warn(room, true, pending_cancels)
+        idle.master_extend_until = 0
+        idle.all_ready_extend_until = 0
     elseif not was_public and now_public then
-        -- 私密房切换为公开房: 重置未准备队员计时起点, 避免零预警被下轮巡检瞬踢
-        for _, player in pairs(room.players) do
-            local uid = player.mem_info.uid
-            if uid ~= room.master_id and player.is_ready == 0 then
-                idle.member_unready_ts[uid] = now
-                idle.member_warned[uid] = nil
-            end
-        end
+        -- 非公开/密码/审核房切换为纯公开房: 清空原30分钟续期截止时间，重新按公开房节奏计时
+        idle.master_extend_until = 0
+        idle.all_ready_extend_until = 0
     end
     touch_master_active(room, now, true, pending_cancels)
     refresh_all_ready_ts(room, now, pending_cancels)
@@ -1585,12 +1564,15 @@ function Roommgr.ApplyToRoom(req)
         return { code = ErrorCode.RoomAlreadyInRoom, error = "已在其他房间", roomid = context.uid_roomid[req.msg.uid] }
     end
 
-    -- 检查是否可以申请
-    if room.room_data.is_open == 0 or room.room_data.state ~= 0 then
-        return { code = ErrorCode.RoomNotOpen, error = "房间未开放" }
+    -- 检查是否可以申请(先判游戏中与满员, 再允许非公开/密码/审核房提交入队申请)
+    if room.room_data.state ~= 0 then
+        return { code = ErrorCode.RoomInGame, error = "房间正在游戏中", roomid = req.msg.roomid }
     end
-    if room.room_data.needcheck ~= 1 then
-        return { code = ErrorCode.RoomNotNeedCheck, error = "房间不需要审核" }
+    if table.size(room.players) >= maxplayers then
+        return { code = ErrorCode.RoomFull, error = "房间已满", roomid = req.msg.roomid }
+    end
+    if room.room_data.is_open == 1 and room.room_data.needcheck ~= 1 and room.room_data.needpwd ~= 1 then
+        return { code = ErrorCode.RoomNotNeedCheck, error = "房间不需要审核", roomid = req.msg.roomid }
     end
 
     -- 检查重复申请
@@ -1627,9 +1609,9 @@ function Roommgr.DealApply(req)
         return { code = ErrorCode.RoomNotFound, error = "房间不存在" }
     end
 
-    -- 检查是否可以申请
-    if room.room_data.is_open == 0 or room.room_data.state ~= 0 or room.room_data.needcheck ~= 1 then
-        return { code = ErrorCode.RoomPermissionDenied, error = "无操作权限" }
+    -- 仅游戏等待阶段可审批入队申请(允许非公开/密码/审核房通过申请)
+    if room.room_data.state ~= 0 then
+        return { code = ErrorCode.RoomInGame, error = "房间正在游戏中" }
     end
 
     -- 验证房主身份
@@ -1735,13 +1717,11 @@ function Roommgr.DealApply(req)
         flush_cancel_warnings(room, pending_cancels)
         sync_room_redis(room)
     else
-        -- -- 通知申请玩家结果
-        -- local notify_uids = {}
-        -- table.insert(notify_uids, apply_data.apply_info.uid)
-        -- context.send_users(notify_uids, {}, "Room.OnDealApplyRoomSync", {
-        --     deal_op = req.deal_op,
-        --     roomid = req.roomid,
-        -- })
+        -- 通知申请玩家被拒绝
+        context.send_users({ apply_data.apply_info.uid }, {}, "Room.OnDealApplyRoomSync", {
+            deal_op = req.deal_op,
+            roomid = req.roomid,
+        })
     end
 
     local res = { code = ErrorCode.None, error = "操作成功", deal_uid = req.deal_uid, deal_op = req.deal_op }
@@ -1763,8 +1743,17 @@ function Roommgr.EnterRoom(req)
         return { code = ErrorCode.RoomAlreadyInRoom, error = "已在其他房间", roomid = context.uid_roomid[req.msg.uid] }
     end
 
+    -- 优先判断游戏状态(StartGame会将is_open置0, 需避免误报房间未开放)
+    if room.room_data.state ~= 0 then
+        return { code = ErrorCode.RoomInGame, error = "房间正在游戏中" }
+    end
+
+    local has_pwd_input = (type(req.msg.pwd) == "string" and req.msg.pwd ~= "")
+    local can_enter_hidden_with_pwd = (room.room_data.is_open == 0 and room.room_data.needpwd == 1
+        and room.room_data.needcheck == 0 and has_pwd_input)
+
     -- 检查是否可以直接加入
-    if room.room_data.is_open == 0 or room.room_data.state ~= 0 then
+    if room.room_data.is_open == 0 and not can_enter_hidden_with_pwd then
         return { code = ErrorCode.RoomNotOpen, error = "房间未开放" }
     end
 
@@ -1787,8 +1776,22 @@ function Roommgr.EnterRoom(req)
     if err then
         moon.error(string.format("GetCityidFromUid uid:%d, error:%s", req.mem_info.uid, err))
     end
-    if context.rooms[req.msg.roomid] ~= room or room.is_dissolved or #room.players == 0 or room.room_data.state ~= 0 or room.room_data.is_open == 0 then
+    if context.rooms[req.msg.roomid] ~= room or room.is_dissolved or #room.players == 0 then
         return { code = ErrorCode.RoomNotFound, error = "房间已失效" }
+    end
+    if room.room_data.state ~= 0 then
+        return { code = ErrorCode.RoomInGame, error = "房间正在游戏中" }
+    end
+    local still_can_enter_hidden_pwd = (room.room_data.is_open == 0 and room.room_data.needpwd == 1
+        and room.room_data.needcheck == 0 and has_pwd_input)
+    if room.room_data.is_open == 0 and not still_can_enter_hidden_pwd then
+        return { code = ErrorCode.RoomNotOpen, error = "房间未开放" }
+    end
+    if room.room_data.needcheck == 1 then
+        return { code = ErrorCode.RoomNeedCheck, error = "房间需要审核" }
+    end
+    if room.room_data.needpwd == 1 and room.room_data.pwd ~= req.msg.pwd then
+        return { code = ErrorCode.RoomPwdError, error = "密码错误" }
     end
     if context.uid_roomid[req.msg.uid] then
         return { code = ErrorCode.RoomAlreadyInRoom, error = "已在其他房间", roomid = context.uid_roomid[req.msg.uid] }
