@@ -3030,7 +3030,7 @@ function User.PBRandomCompositeReqCmd(req)
         moon.warn(string.format("Composite add_roles: %s", json.pretty_encode(add_roles)))
         moon.warn(string.format("Composite add_items: %s", json.pretty_encode(add_items)))
         if composite_ret.code ~= ErrorCode.None
-            and composite_ret.code ~= composite_ret.Errcode.CompositeFail then
+            and composite_ret.code ~= ErrorCode.CompositeFail then
             rsp_msg.code = composite_ret.code
             rsp_msg.error = composite_ret.error
             return context.S2C(context.net_id, CmdCode.PBRandomCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
@@ -3067,7 +3067,7 @@ function User.PBRandomCompositeReqCmd(req)
         if not ok then
             rsp_msg.code = ErrorCode.ConfigError
             rsp_msg.error = "配置错误"
-            return context.S2C(context.net_id, CmdCode.PBSureCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
+            return context.S2C(context.net_id, CmdCode.PBRandomCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
         end
     end
 
