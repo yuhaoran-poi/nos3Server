@@ -4,6 +4,7 @@ local ErrorCode = common.ErrorCode --逻辑错误码
 local CmdCode = common.CmdCode     --命令码
 local Database = common.Database
 local GradeDef = require("common.def.GradeDef")
+local BagDef = require("common.def.BagDef")
 
 local UserAttrLogic = {}
 
@@ -80,6 +81,55 @@ function UserAttrLogic.GetOtherOfflineSeasonAndGrade(context, quest_uid)
         end
     end
     return season_data, grade_show_infos
+end
+
+--- 离线玩家详情查询（只读库与Redis，不修改/不回写任何玩家存档）
+function UserAttrLogic.GetOtherOfflineUserDetails(context, quest_uid)
+    local user_attr = UserAttrLogic.QueryOtherUserAttr(context, quest_uid)
+    if not user_attr then
+        return nil
+    end
+
+    local addr_db = context.addr_db_user
+    local roles = Database.loaduserroles(addr_db, quest_uid)
+    local role_list = roles and roles.role_list or nil
+    local cur_role_id = user_attr.cur_show_role and user_attr.cur_show_role.config_id or nil
+    local cur_model_role_id = user_attr.cur_model_role and user_attr.cur_model_role.config_id or nil
+    local role_data = (role_list and cur_role_id) and role_list[cur_role_id] or nil
+    local model_role_data = (role_list and cur_model_role_id) and role_list[cur_model_role_id] or nil
+
+    local ghosts = Database.loaduserghosts(addr_db, quest_uid)
+    local cur_ghost_id = user_attr.cur_show_ghost and user_attr.cur_show_ghost.config_id or nil
+    local ghost_data = (ghosts and ghosts.ghost_list and cur_ghost_id) and ghosts.ghost_list[cur_ghost_id] or nil
+
+    local bags = Database.loaduserbags_readonly(addr_db, quest_uid, { [BagDef.BagType.Consume] = true })
+    local consume_bag_data = (bags and bags[BagDef.BagType.Consume]) or {}
+
+    local item_images = Database.loaduseritemimage(addr_db, quest_uid)
+    local show_images_data = item_images and {
+        magic_item_image = item_images.magic_item_image,
+        human_diagrams_image = item_images.human_diagrams_image,
+        space_ring_image = item_images.space_ring_image,
+    } or {}
+
+    local antique_showcase_data = Database.loaduserantiqueshowcase(addr_db, quest_uid)
+    local aweitems_data = Database.loaduseraweitem(addr_db, quest_uid)
+    local gods_data = Database.loadusergods(addr_db, quest_uid)
+    local season_data, grade_show_infos = UserAttrLogic.GetOtherOfflineSeasonAndGrade(context, quest_uid)
+
+    return {
+        user_attr = user_attr,
+        role_data = role_data,
+        ghost_data = ghost_data,
+        grade_show_infos = grade_show_infos,
+        consume_bag_data = consume_bag_data,
+        model_role_data = model_role_data,
+        show_images_data = show_images_data,
+        antique_showcase_data = antique_showcase_data,
+        aweitems_data = aweitems_data,
+        season_data = season_data,
+        gods_data = gods_data,
+    }
 end
 
 return UserAttrLogic

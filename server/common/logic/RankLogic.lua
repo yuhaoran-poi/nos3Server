@@ -444,8 +444,6 @@ local function build_player_item(player_data, fallback_id)
 end
 
 local function convertPlayersToArray(rank, rank_type, rank_start, rank_end)
-    moon.info(string.format("[RankLogic] convertPlayersToArray: rank=%s, rank.ps=%s, rank.rid=%s",
-        tostring(rank), tostring(rank and rank.ps), tostring(rank and rank.rid)))
     if not rank or not rank.ps then
         return rank
     end
@@ -459,15 +457,20 @@ local function convertPlayersToArray(rank, rank_type, rank_start, rank_end)
         last_refresh_time = rank.lrt or rank.last_refresh_time or 0,
     }
 
+    -- 名次范围过滤(start_rank>0时生效): 构建协议结构与排序前先过滤, 避免流动榜千人全量拷贝与排序
+    local filter_range = (rank_start and rank_start > 0)
     for id, player_data in pairs(rank.ps) do
-        local new_player_data = build_player_item(player_data, id)
-        if player_data.ed then
-            for k, v in pairs(player_data.ed) do
-                new_player_data.extra_data[k] = type(v) == "table" and v or tostring(v)
+        local r = player_data.rank or 0
+        if not filter_range or (r >= rank_start and (rank_end == nil or rank_end <= 0 or r <= rank_end)) then
+            local new_player_data = build_player_item(player_data, id)
+            if player_data.ed then
+                for k, v in pairs(player_data.ed) do
+                    new_player_data.extra_data[k] = type(v) == "table" and v or tostring(v)
+                end
             end
-        end
 
-        table.insert(new_rank.rank_items, new_player_data)
+            table.insert(new_rank.rank_items, new_player_data)
+        end
     end
 
     table.sort(new_rank.rank_items, function(a, b)
@@ -476,19 +479,6 @@ local function convertPlayersToArray(rank, rank_type, rank_start, rank_end)
         end
         return false
     end)
-
-    -- 名次范围过滤(start_rank>0时生效): 只保留rank值落在[start, end]的条目, 控制响应体积
-    -- end_rank=0表示不设上限([start, +∞)); 客户端翻页按名次段拉取(如1-50/51-100)
-    if rank_start and rank_start > 0 then
-        local keep = {}
-        for _, item in ipairs(new_rank.rank_items) do
-            local r = item.rank or 0
-            if r >= rank_start and (rank_end == nil or rank_end <= 0 or r <= rank_end) then
-                table.insert(keep, item)
-            end
-        end
-        new_rank.rank_items = keep
-    end
 
     return new_rank
 end

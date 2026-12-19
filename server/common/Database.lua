@@ -877,6 +877,50 @@ end
 
 --     return nil
 -- end
+function _M.loaduserbags_readonly(addr, uid, bags_id)
+    assert(bags_id)
+
+    local str_sql = "SELECT uid"
+    local str_param1 = ""
+    local had_param = false
+    for bagTypeName, enabled in pairs(bags_id) do
+        if bagTypeName and enabled then
+            had_param = true
+            str_param1 = str_param1 .. ", " .. bagTypeName
+        end
+    end
+    if not had_param then
+        return nil
+    end
+
+    str_sql = str_sql .. str_param1 .. " FROM mgame.userbag WHERE uid=" .. tonumber(uid)
+    local sql_res, err = moon.call("lua", addr, str_sql)
+    if not sql_res or sql_res.badresult then
+        return nil, sql_res or { code = "NO_RESPONSE" }
+    end
+    if not err and sql_res and #sql_res > 0 then
+        local bag_res = {}
+        for bagTypeName, enabled in pairs(bags_id) do
+            if bagTypeName and enabled then
+                local raw_val = sql_res[1][bagTypeName]
+                if raw_val and raw_val ~= "" then
+                    local ok_dec, tmp_data = pcall(function()
+                        local pbdata = crypt.base64decode(raw_val)
+                        local _, decoded = protocol.decodewithname("PBBag", pbdata)
+                        return decoded
+                    end)
+                    if ok_dec and tmp_data then
+                        bag_res[bagTypeName] = tmp_data
+                    end
+                end
+            end
+        end
+        return bag_res
+    end
+
+    return nil
+end
+
 function _M.loaduserbags(addr, uid, bags_id, data_version)
     assert(bags_id)
 
@@ -1901,7 +1945,6 @@ function _M.addtradeproduct(addr, product_data, condition1, condition2, conditio
         return 0
     else
         if res then
-            moon.debug(string.format("addtradeproduct res = %s", json.pretty_encode(res)))
             return res.affected_rows or 0
         end
     end
@@ -1958,13 +2001,15 @@ function _M.gettradeproductwithids(addr, trade_ids)
     local cmd = string.format([[
         SELECT trade_id, config_id, total_num, seller_uid, beg_ts, end_ts, single_price, sale_num, now_num, state FROM mgame.trade_product WHERE %s;
     ]], where_str)
-    moon.debug(string.format("gettradeproductwithids cmd = %s", cmd))
     local res, err = moon.call("lua", addr, cmd)
     if err then
         moon.error(string.format("gettradeproductwithids err = %s", json.pretty_encode(err)))
         return nil
     end
-    moon.debug(string.format("gettradeproductwithids res = %s", json.pretty_encode(res)))
+    if moon.DEBUG and moon.DEBUG() then
+        moon.debug("Database.gettradeproductwithids", "req_count", #trade_ids,
+            "rows", type(res) == "table" and #res or 0)
+    end
     if res and #res > 0 then
         local ret = {}
         for i = 1, #res do
@@ -2148,7 +2193,6 @@ function _M.updatetradeproduct(addr, trade_id, where_data, update_data, need_ret
             return 0
         else
             if res then
-                moon.debug(string.format("updatetradeproduct res = %s", json.pretty_encode(res)))
                 return res.affected_rows
             end
         end
@@ -2585,7 +2629,6 @@ end
 
 function _M.updatetraderecord(addr, record_data, condition1, condition2, condition3, condition4, condition5)
     assert(record_data)
-    moon.debug(string.format("updatetraderecord: %s", json.pretty_encode(record_data)))
 
     local now_total_num = 0
     if record_data.price_to_num then
@@ -2714,7 +2757,6 @@ function _M.gettraderecordwithids(addr, ids, sort_describe)
     local cmd = string.format([[
         SELECT trade_config_id, last_deal_price, yes_average_price, min_price, min_price_num, now_total_num FROM mgame.trade_record WHERE %s ORDER BY %s;
     ]], where_str, sort_describe)
-    moon.debug(cmd)
     local res, err = moon.call("lua", addr, cmd)
     if err then
         moon.error(string.format("gettraderecordwithids err = %s", json.pretty_encode(err)))
@@ -2776,13 +2818,15 @@ function _M.gettraderecordswithconditions(addr, condition1, condition2, conditio
     local cmd = string.format([[
         SELECT trade_config_id, last_deal_price, yes_average_price, min_price, min_price_num, now_total_num FROM mgame.trade_record %s ORDER BY %s LIMIT %d OFFSET %d;
     ]], where_str, sort_describe, num, start_idx)
-    moon.debug(cmd)
     local res, err = moon.call("lua", addr, cmd)
     if err then
         moon.error(string.format("gettraderecordswithconditions err = %s", json.pretty_encode(err)))
         return nil
     end
-    moon.debug(string.format("gettraderecordswithconditions res = %s", json.pretty_encode(res)))
+    if moon.DEBUG and moon.DEBUG() then
+        moon.debug("Database.gettraderecordswithconditions", "start_idx", start_idx,
+            "num", num, "rows", type(res) == "table" and #res or 0)
+    end
     if res and #res > 0 then
         local trade_records = {}
         for i = 1, #res do
@@ -2841,13 +2885,15 @@ function _M.gettraderecordsonsale(addr, condition1, condition2, condition3, cond
     local cmd = string.format([[
         SELECT trade_config_id, last_deal_price, yes_average_price, min_price, min_price_num, now_total_num FROM mgame.trade_record %s ORDER BY %s LIMIT %d OFFSET %d;
     ]], where_str, sort_describe, num, start_idx)
-    moon.debug(cmd)
     local res, err = moon.call("lua", addr, cmd)
     if err then
         moon.error(string.format("gettraderecordswithconditions err = %s", json.pretty_encode(err)))
         return nil
     end
-    moon.debug(string.format("gettraderecordswithconditions res = %s", json.pretty_encode(res)))
+    if moon.DEBUG and moon.DEBUG() then
+        moon.debug("Database.gettraderecordsonsale", "start_idx", start_idx,
+            "num", num, "rows", type(res) == "table" and #res or 0)
+    end
     if res and #res > 0 then
         local trade_records = {}
         for i = 1, #res do
@@ -2995,7 +3041,7 @@ function _M.updatetradeloglist(addr, log_ids, send_mail)
     local cmd = string.format([[
         UPDATE mgame.trade_log SET send_mail = %d WHERE log_id IN (%s);
     ]], send_mail, table.concat(log_ids, ","))
-    moon.info("updatetradeloglist execute cmd:", cmd)
+    moon.info("updatetradeloglist", "pending_count", #log_ids, "send_mail", send_mail)
     return moon.send("lua", addr, cmd)
 end
 
@@ -3080,7 +3126,8 @@ function _M.updatetradelog_recycle_sign(addr, trade_log_ids, old_sign, new_sign)
     local cmd = string.format([[
         UPDATE mgame.trade_log SET gm_return_sign = %d WHERE gm_return_sign = %d AND log_id IN (%s);
     ]], new_sign, old_sign, table.concat(trade_log_ids, ","))
-    moon.info("updatetradelog_recycle_sign execute cmd:", cmd)
+    moon.info("updatetradelog_recycle_sign", "pending_count", #trade_log_ids,
+        "old_sign", old_sign, "new_sign", new_sign)
     return moon.send("lua", addr, cmd)
 end
 

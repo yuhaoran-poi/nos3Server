@@ -1210,16 +1210,6 @@ function ItemImage.PBFormulaUnLockReqCmd(req)
         end
     end
 
-    local unlock_err_code = ItemImage.UnlockCompositeFormula(req.msg.formula_id)
-    if unlock_err_code ~= ErrorCode.None then
-        return context.S2C(context.net_id, CmdCode.PBFormulaUnLockRspCmd, {
-            code = unlock_err_code,
-            error = "解锁失败",
-            uid = req.msg.uid,
-            formula_id = req.msg.formula_id,
-        }, req.msg_context.stub_id)
-    end
-
     -- 扣除消耗
     local bag_change_log = {}
     local err_code_del = ErrorCode.None
@@ -1246,6 +1236,17 @@ function ItemImage.PBFormulaUnLockReqCmd(req)
                 formula_id = req.msg.formula_id,
             }, req.msg_context.stub_id)
         end
+    end
+
+    local unlock_err_code = ItemImage.UnlockCompositeFormula(req.msg.formula_id)
+    if unlock_err_code ~= ErrorCode.None then
+        scripts.Bag.RollBackWithChange(bag_change_log)
+        return context.S2C(context.net_id, CmdCode.PBFormulaUnLockRspCmd, {
+            code = unlock_err_code,
+            error = "解锁失败",
+            uid = req.msg.uid,
+            formula_id = req.msg.formula_id,
+        }, req.msg_context.stub_id)
     end
 
     -- 保存数据

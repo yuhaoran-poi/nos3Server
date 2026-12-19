@@ -2391,8 +2391,7 @@ end
 
 function User.PBGetOtherDetailReqCmd(req)
     if context.uid ~= req.msg.uid
-        or not req.msg.quest_uid or req.msg.quest_uid <= 0
-        or req.msg.uid == req.msg.quest_uid then
+        or not req.msg.quest_uid or req.msg.quest_uid <= 0 then
         return context.S2C(context.net_id, CmdCode.PBGetOtherDetailRspCmd, {
             code = ErrorCode.ParamInvalid,
             error = "无效请求参数",
@@ -2401,7 +2400,13 @@ function User.PBGetOtherDetailReqCmd(req)
         }, req.msg_context.stub_id)
     end
 
-    local res = UserAttrLogic.GetOtherOnlineUserDetails(context, req.msg.quest_uid)
+    local res
+    if req.msg.uid == req.msg.quest_uid then
+        res = User.GetUserDetails()
+    else
+        res = UserAttrLogic.GetOtherOnlineUserDetails(context, req.msg.quest_uid)
+    end
+
     if res then
         return context.S2C(context.net_id, CmdCode.PBGetOtherDetailRspCmd, {
             code = ErrorCode.None,
@@ -2421,7 +2426,7 @@ function User.PBGetOtherDetailReqCmd(req)
             gods_data = res.gods_data,
         }, req.msg_context.stub_id)
     else
-        -- 离线查询短 TTL 缓存(5s, 最多保留32个目标), 防止高频重复点同一离线/无效UID压垮MySQL连接池
+        -- 离线查询短 TTL 缓存(命中30s / 不存在负缓存5s, 最多保留32个目标), 防止高频重复点同一离线/无效UID压垮MySQL连接池
         local now_ts = moon.time()
         local cache = context.offline_detail_cache
         if not cache then
@@ -2429,15 +2434,16 @@ function User.PBGetOtherDetailReqCmd(req)
             context.offline_detail_cache = cache
         end
         local cached = cache[req.msg.quest_uid]
-        local season_data, grade_show_infos
-        if cached and now_ts - cached.ts < 5 then
-            season_data = cached.season_data
-            grade_show_infos = cached.grade_show_infos
+        local ttl = (cached and cached.not_found) and 5 or 30
+        local offline_details
+        if cached and (now_ts - cached.ts) < ttl then
+            offline_details = cached.details
         else
-            season_data, grade_show_infos = UserAttrLogic.GetOtherOfflineSeasonAndGrade(context, req.msg.quest_uid)
+            offline_details = UserAttrLogic.GetOtherOfflineUserDetails(context, req.msg.quest_uid)
             if table.size(cache) >= 32 then
                 for k, v in pairs(cache) do
-                    if now_ts - v.ts >= 5 then
+                    local entry_ttl = v.not_found and 5 or 30
+                    if (now_ts - v.ts) >= entry_ttl then
                         cache[k] = nil
                     end
                 end
@@ -2448,17 +2454,36 @@ function User.PBGetOtherDetailReqCmd(req)
             end
             cache[req.msg.quest_uid] = {
                 ts = now_ts,
-                season_data = season_data,
-                grade_show_infos = grade_show_infos,
+                not_found = (offline_details == nil),
+                details = offline_details,
             }
         end
+
+        if offline_details then
+            return context.S2C(context.net_id, CmdCode.PBGetOtherDetailRspCmd, {
+                code = ErrorCode.None,
+                error = "",
+                uid = context.uid,
+                quest_uid = req.msg.quest_uid,
+                info = offline_details.user_attr,
+                role_data = offline_details.role_data,
+                ghost_data = offline_details.ghost_data,
+                grade_show_infos = offline_details.grade_show_infos,
+                consume_bag = offline_details.consume_bag_data,
+                model_role_data = offline_details.model_role_data,
+                show_images_data = offline_details.show_images_data,
+                antique_showcase_data = offline_details.antique_showcase_data,
+                aweitems_data = offline_details.aweitems_data,
+                season_data = offline_details.season_data,
+                gods_data = offline_details.gods_data,
+            }, req.msg_context.stub_id)
+        end
+
         return context.S2C(context.net_id, CmdCode.PBGetOtherDetailRspCmd, {
-            code = ErrorCode.UserOffline,
-            error = "用户离线",
+            code = ErrorCode.UserNotExist,
+            error = "用户不存在",
             uid = context.uid,
             quest_uid = req.msg.quest_uid or 0,
-            grade_show_infos = grade_show_infos,
-            season_data = season_data,
         }, req.msg_context.stub_id)
     end
 end
@@ -2992,7 +3017,8 @@ function User.PBRandomCompositeReqCmd(req)
         code = ErrorCode.None,
         error = "",
         uid = context.uid,
-        gift_id = req.msg.gift_id or 0,
+        composite_id = req.msg.composite_id,
+        composite_cnt = req.msg.composite_cnt,
         add_items = {},
     }
     local composite_cfg = GameCfg.RandomComposite[req.msg.composite_id]
@@ -3025,12 +3051,8 @@ function User.PBRandomCompositeReqCmd(req)
     local com_item_list = {}
     for i = 1, req.msg.composite_cnt do
         local composite_ret = User.Composite(composite_cfg, add_roles, add_items, com_item_list)
-        moon.warn(string.format("Composite ret: %s", json.pretty_encode(composite_ret)))
-        moon.warn(string.format("Composite composite_cfg: %s", json.pretty_encode(composite_cfg)))
-        moon.warn(string.format("Composite add_roles: %s", json.pretty_encode(add_roles)))
-        moon.warn(string.format("Composite add_items: %s", json.pretty_encode(add_items)))
         if composite_ret.code ~= ErrorCode.None
-            and composite_ret.code ~= composite_ret.Errcode.CompositeFail then
+            and composite_ret.code ~= ErrorCode.CompositeFail then
             rsp_msg.code = composite_ret.code
             rsp_msg.error = composite_ret.error
             return context.S2C(context.net_id, CmdCode.PBRandomCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
@@ -3067,7 +3089,7 @@ function User.PBRandomCompositeReqCmd(req)
         if not ok then
             rsp_msg.code = ErrorCode.ConfigError
             rsp_msg.error = "配置错误"
-            return context.S2C(context.net_id, CmdCode.PBSureCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
+            return context.S2C(context.net_id, CmdCode.PBRandomCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
         end
     end
 
@@ -4227,7 +4249,9 @@ function User.PBOpenTreasureReqCmd(req)
     if not req.msg.uid
         or not req.msg.open_treasure_id
         or not req.msg.open_count
-        or req.msg.open_count <= 0 then
+        or req.msg.open_count <= 0
+        or req.msg.open_count > 10
+        or math.floor(req.msg.open_count) ~= req.msg.open_count then
         return context.S2C(context.net_id, CmdCode.PBOpenTreasureRspCmd, {
             code = ErrorCode.ParamInvalid,
             error = "无效请求参数",

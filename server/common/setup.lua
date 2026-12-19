@@ -617,6 +617,18 @@ return function(context, sname)
         --moon.raw_send('S2C', context.addr_gate, protocol.encodePacket(uid, cmd_code, mtable,mc))
     end
 
+    -- 聊天广播专用(批内复用已编码的 PBChatSynCmd 正文字符串):
+    -- 逐收件人重建含目标 net_id 的 5 字段 MessagePack, 复用原有 forwardD2C 路由
+    context.SendChatBody = function(net_id, msg_body)
+        forwardD2C(context, net_id, {
+            net_id = net_id,
+            broadcast = 0,
+            stub_id = 0,
+            msg_type = CmdCode.PBChatSynCmd,
+            msg_body = msg_body,
+        })
+    end
+
     context.S2D = function(net_id, cmd_code, mtable,stubId)
         forwardD(context,net_id,protocol.encodeMessagePacket(net_id, cmd_code, mtable,stubId or 0))
        -- moon.raw_send('S2D', context.addr_dgate, protocol.encodePacket(net_id, cmd_code, mtable,mc))
