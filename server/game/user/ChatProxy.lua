@@ -178,7 +178,8 @@ function ChatProxy.PBChatReqCmd(req)
         return { code = ErrorCode.ChatSendInterval }
     end
 
-    moon.info(string.format("PBChatReqCmd user_attr:%s", json.encode(user_attr)))
+    moon.debug(string.format("PBChatReqCmd uid:%d channel:%d to_uid:%s msg_len:%d attach_len:%d",
+        context.uid or 0, channel_type or 0, tostring(to_uid), #msg_content, msg_attach and #msg_attach or 0))
     local PBChatMsgInfo = {
         channel_type = channel_type,
         uid = context.uid,
@@ -191,7 +192,6 @@ function ChatProxy.PBChatReqCmd(req)
         send_time = moon.time(),
         to_uid = to_uid,
     }
-    moon.info(string.format("PBChatReqCmd PBChatMsgInfo:%s", json.encode(PBChatMsgInfo)))
     -- 检查频道类型
     if channel_type == ChatEnum.EChannelType.CHANNEL_TYPE_PRIVATE then --私聊
         if not to_uid or to_uid <= 0 or to_uid == context.uid then
@@ -371,7 +371,7 @@ function ChatProxy.PBChatReqCmd(req)
 end
 
 function ChatProxy.OnChatMsg(channel_msgs)
-    moon.info(string.format("OnChatMsg channel_msgs = %s", json.pretty_encode(channel_msgs)))
+    moon.debug(string.format("OnChatMsg uid:%d count:%d", context.uid or 0, table.size(channel_msgs)))
 
     local msg = { infos = {} }
     for _, v in pairs(channel_msgs) do
