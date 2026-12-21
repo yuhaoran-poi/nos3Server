@@ -1,10 +1,32 @@
 local moon = require "moon"
+local json = require "json"
 local common = require "common"
 local ErrorCode = common.ErrorCode --逻辑错误码
 local CmdCode = common.CmdCode     --命令码
 local Database = common.Database
 local GradeDef = require("common.def.GradeDef")
 local BagDef = require("common.def.BagDef")
+local ProtoEnum = require("tools.ProtoEnum")
+
+-- 与 User.GetUserDetails() 保持一致的公开属性白名单, 防止离线详情泄露内部/敏感字段
+-- (如 plateform_id, chat_ban, chat_ban_time, is_demo, ban_trade_ts, ban_auction_ts 等)
+local OFFLINE_DETAIL_ATTR_FIELDS = {
+    ProtoEnum.UserAttrType.uid,
+    ProtoEnum.UserAttrType.nick_name,
+    ProtoEnum.UserAttrType.head_icon,
+    ProtoEnum.UserAttrType.sex,
+    ProtoEnum.UserAttrType.head_frame,
+    ProtoEnum.UserAttrType.grade_show_info,
+    ProtoEnum.UserAttrType.guild_id,
+    ProtoEnum.UserAttrType.guild_name,
+    ProtoEnum.UserAttrType.cur_show_role,
+    ProtoEnum.UserAttrType.title,
+    ProtoEnum.UserAttrType.player_flag,
+    ProtoEnum.UserAttrType.cur_show_ghost,
+    ProtoEnum.UserAttrType.cur_model_role,
+    ProtoEnum.UserAttrType.account_exp,
+    ProtoEnum.UserAttrType.battle_report_ids,
+}
 
 local UserAttrLogic = {}
 
@@ -21,6 +43,15 @@ end
 function UserAttrLogic.QueryOtherUserAttr(context, quest_uid, fields)
     --内存中不存在则查询数据库
     local user_attr = Database.RedisGetUserAttr(context.addr_db_redis, quest_uid, fields)
+    if user_attr then
+        -- Redis HMGET 对缺失字段会 json.decode("null") -> json.null(userdata),
+        -- 需清理为 nil, 否则 Redis 未命中时 table.size(user_attr) > 0 会跳过 MySQL 回源, 且缺失子表会触发 userdata 索引错误
+        for k, v in pairs(user_attr) do
+            if v == json.null then
+                user_attr[k] = nil
+            end
+        end
+    end
     if not user_attr or table.size(user_attr) <= 0 then
         local db_data = Database.loaduser_attr(context.addr_db_user, quest_uid)
         if not db_data then
@@ -29,7 +60,7 @@ function UserAttrLogic.QueryOtherUserAttr(context, quest_uid, fields)
             local res_attr = {}
             if type(fields) == "table" then
                 for _, field in pairs(fields) do
-                    if db_data[field] then
+                    if db_data[field] ~= nil then
                         res_attr[field] = db_data[field]
                     end
                 end
@@ -85,21 +116,21 @@ end
 
 --- 离线玩家详情查询（只读库与Redis，不修改/不回写任何玩家存档）
 function UserAttrLogic.GetOtherOfflineUserDetails(context, quest_uid)
-    local user_attr = UserAttrLogic.QueryOtherUserAttr(context, quest_uid)
-    if not user_attr then
+    local user_attr = UserAttrLogic.QueryOtherUserAttr(context, quest_uid, OFFLINE_DETAIL_ATTR_FIELDS)
+    if not user_attr or table.size(user_attr) <= 0 then
         return nil
     end
 
     local addr_db = context.addr_db_user
     local roles = Database.loaduserroles(addr_db, quest_uid)
     local role_list = roles and roles.role_list or nil
-    local cur_role_id = user_attr.cur_show_role and user_attr.cur_show_role.config_id or nil
-    local cur_model_role_id = user_attr.cur_model_role and user_attr.cur_model_role.config_id or nil
+    local cur_role_id = type(user_attr.cur_show_role) == "table" and user_attr.cur_show_role.config_id or nil
+    local cur_model_role_id = type(user_attr.cur_model_role) == "table" and user_attr.cur_model_role.config_id or nil
     local role_data = (role_list and cur_role_id) and role_list[cur_role_id] or nil
     local model_role_data = (role_list and cur_model_role_id) and role_list[cur_model_role_id] or nil
 
     local ghosts = Database.loaduserghosts(addr_db, quest_uid)
-    local cur_ghost_id = user_attr.cur_show_ghost and user_attr.cur_show_ghost.config_id or nil
+    local cur_ghost_id = type(user_attr.cur_show_ghost) == "table" and user_attr.cur_show_ghost.config_id or nil
     local ghost_data = (ghosts and ghosts.ghost_list and cur_ghost_id) and ghosts.ghost_list[cur_ghost_id] or nil
 
     local bags = Database.loaduserbags_readonly(addr_db, quest_uid, { [BagDef.BagType.Consume] = true })

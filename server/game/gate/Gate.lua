@@ -237,7 +237,10 @@ local CHAT_REUSE_MAX_GROUPS <const> = 16
 local CHAT_REUSE_MAX_BYTES <const> = 65536
 
 local function is_msg_blocked_for_user(c, entry)
-    local sender_uid = entry.chat_msg and entry.chat_msg.uid
+    if type(entry) ~= "table" or type(entry.chat_msg) ~= "table" then
+        return false
+    end
+    local sender_uid = entry.chat_msg.uid
     if c.blacks and sender_uid and sender_uid ~= 0 and c.blacks[sender_uid] then
         return true
     end
@@ -291,30 +294,23 @@ local function broadcast_sys_chat_legacy(channel_msgs)
     end
 end
 
--- 校验批次结构是否满足安全复用前提(连续普通数组 + 普通子表 + blacks 普通表 + chat_msg 普通表)
+-- 校验批次结构是否满足安全复用前提(连续普通数组 + 普通子表 + chat_msg 普通表)
 -- 结构不符时在首次发送前整批回退原路径; 不校验每个 PB 字段的业务合法性
--- 返回: ok, msg_count, all_blacks_empty
+-- 注: 黑名单过滤已改为按收件人连接 c.blacks 判定, 不再依赖废弃的 v.blacks 字段
+-- 返回: ok, msg_count
 local function analyze_chat_batch(channel_msgs)
     if type(channel_msgs) ~= "table" or getmetatable(channel_msgs) ~= nil then
-        return false, 0, false
+        return false, 0
     end
     local n = 0
-    local all_blacks_empty = true
     for _, v in ipairs(channel_msgs) do
         n = n + 1
         if type(v) ~= "table" or getmetatable(v) ~= nil then
-            return false, 0, false
-        end
-        local blacks = v.blacks
-        if type(blacks) ~= "table" or getmetatable(blacks) ~= nil then
-            return false, 0, false
+            return false, 0
         end
         local chat_msg = v.chat_msg
         if type(chat_msg) ~= "table" or getmetatable(chat_msg) ~= nil then
-            return false, 0, false
-        end
-        if all_blacks_empty and next(blacks) ~= nil then
-            all_blacks_empty = false
+            return false, 0
         end
     end
     -- 校验不存在非连续键/额外键
@@ -323,9 +319,9 @@ local function analyze_chat_batch(channel_msgs)
         total_keys = total_keys + 1
     end
     if total_keys ~= n then
-        return false, 0, false
+        return false, 0
     end
-    return true, n, all_blacks_empty
+    return true, n
 end
 
 -- 发送系统消息到本gate所有玩家
@@ -341,7 +337,7 @@ function Gate.BroadcastSysChat(channel_msgs)
         return true
     end
 
-    local valid, n, _ = analyze_chat_batch(channel_msgs)
+    local valid, n = analyze_chat_batch(channel_msgs)
     if not valid then
         broadcast_sys_chat_legacy(channel_msgs)
         return true

@@ -1072,6 +1072,37 @@ end
 
 --=============================== 新三榜: 聚合领奖与历史查询 ===============================
 
+local function make_board_claim_key(category, uid, window)
+    return "cat_" .. category .. "_" .. tostring(window or 0) .. "_" .. uid
+end
+
+-- 检查同 category+uid 是否存在未超时的冲突领奖锁:
+-- 旧客户端(window=nil)覆盖全窗口, 与所有子窗口锁互斥;
+-- 新客户端(具体窗口)仅与自身窗口锁及旧客户端全窗口锁(window=0)互斥, 不同子窗口(WEEKLY/SEASON)间仍可并行
+local function has_conflicting_board_claim(category, uid, window, now)
+    local function is_pending(key)
+        local pending_time = claiming_rewards[key]
+        return pending_time ~= nil and (now - pending_time) < CLAIM_PENDING_TIMEOUT
+    end
+
+    if is_pending(make_board_claim_key(category, uid, window)) then
+        return true
+    end
+
+    if not window then
+        for _, w in pairs(RankDef.WindowType) do
+            if is_pending(make_board_claim_key(category, uid, w)) then
+                return true
+            end
+        end
+    else
+        if is_pending(make_board_claim_key(category, uid, nil)) then
+            return true
+        end
+    end
+    return false
+end
+
 -- 按一级标签聚合领奖(两段式第一段: 预取)
 -- 遍历该标签下全部子榜的全部期快照, 取该玩家最优名次(名次值最小), 按该名次匹配奖励档位;
 -- 同标签下多子榜都上榜只发最高档一次, 三个标签各领一次互不占用
@@ -1081,10 +1112,10 @@ function RankLogic.GetBoardReward(category, uid, window)
         return ErrorCode.ParamInvalid
     end
 
-    -- 上一次领取请求仍在进行中(且未超时), 拒绝重复领取
-    local claim_key = "cat_" .. category .. "_" .. tostring(window or 0) .. "_" .. uid
-    local pending_time = claiming_rewards[claim_key]
-    if pending_time and (moon.time() - pending_time) < CLAIM_PENDING_TIMEOUT then
+    -- 上一次领取请求仍在进行中(且未超时), 拒绝重复领取(兼容旧客户端 window=nil 与新客户端 window=1/2 互斥)
+    local now = moon.time()
+    local claim_key = make_board_claim_key(category, uid, window)
+    if has_conflicting_board_claim(category, uid, window, now) then
         return ErrorCode.RankRewardClaiming
     end
 
@@ -1131,7 +1162,7 @@ function RankLogic.GetBoardReward(category, uid, window)
     end
 
     -- 只打领取标记, 不移除快照; 待游戏侧入包成功后由 ConfirmBoardReward 确认移除
-    claiming_rewards[claim_key] = moon.time()
+    claiming_rewards[claim_key] = now
 
     local best_info = {
         rank = best.player_data.rank,
@@ -1144,7 +1175,7 @@ end
 
 -- 确认领取(两段式第二段): 从该标签下全部子榜全部期快照移除玩家并落库
 function RankLogic.ConfirmBoardReward(category, uid, window)
-    claiming_rewards["cat_" .. category .. "_" .. tostring(window or 0) .. "_" .. uid] = nil
+    claiming_rewards[make_board_claim_key(category, uid, window)] = nil
 
     local boards = GameCfg.RankBoard
     if boards then
@@ -1181,7 +1212,7 @@ end
 
 -- 取消领取(两段式回滚): 清除领取标记允许重试
 function RankLogic.CancelBoardRewardClaim(category, uid, window)
-    claiming_rewards["cat_" .. category .. "_" .. tostring(window or 0) .. "_" .. uid] = nil
+    claiming_rewards[make_board_claim_key(category, uid, window)] = nil
     return ErrorCode.None
 end
 
