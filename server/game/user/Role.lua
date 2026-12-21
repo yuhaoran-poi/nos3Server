@@ -2395,13 +2395,13 @@ function Role.PBRoleWearSkinReqCmd(req)
     -- end
     role_info.skins = req.msg.skins
 
-    context.S2C(context.net_id, CmdCode["PBRoleWearSkinRspCmd"],
-        { code = ErrorCode.None, error = "", uid = context.uid, roleid = req.msg.roleid, skins = role_info.skins },
-        req.msg_context.stub_id)
-
     local change_roles = {}
     change_roles[req.msg.roleid] = "WearSkin"
     Role.SaveAndLog(change_roles)
+
+    context.S2C(context.net_id, CmdCode["PBRoleWearSkinRspCmd"],
+        { code = ErrorCode.None, error = "", uid = context.uid, roleid = req.msg.roleid, skins = role_info.skins },
+        req.msg_context.stub_id)
 
     if roles.battle_role_id == role_info.config_id then
         -- 同步给房间其他人
