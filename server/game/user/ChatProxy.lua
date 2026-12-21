@@ -232,6 +232,14 @@ function ChatProxy.PBChatReqCmd(req)
             return { code = ErrorCode.RoomMemberNotFound }
         end
     elseif channel_type == ChatEnum.EChannelType.CHANNEL_TYPE_RECRUIT then     --招募
+        if not context.roomid then
+            context.R2C(CmdCode.PBChatRspCmd, { code = ErrorCode.RoomMemberNotFound }, req)
+            return { code = ErrorCode.RoomMemberNotFound }
+        end
+        if not msg_attach or msg_attach == "" then
+            context.R2C(CmdCode.PBChatRspCmd, { code = ErrorCode.ChatInvalidParam }, req)
+            return { code = ErrorCode.ChatInvalidParam }
+        end
         -- 招募聊天cd
         local recruit_chat_cd = 30                                             -- todo 配置
         if GameCfg.ChatChannelConfig[WORLD_CHAT_CD_CONFID] then
