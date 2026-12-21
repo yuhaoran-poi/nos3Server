@@ -17,10 +17,35 @@ local context = ...
 local scripts = context.scripts
 
 local MAX_SEARCH_IDS_COUNT = 10
-local MAX_SEARCH_CONFIG_IDS_COUNT = 500
-local MAX_SEARCH_RETURN_NUM = 2000
+local MAX_SEARCH_CONFIG_IDS_COUNT = 200
+local MAX_SEARCH_RETURN_NUM = 100
+local SEARCH_BURST_WINDOW_MS = 2000
+local SEARCH_BURST_MAX_REQ = 10
 local TRADE_LOG_MAX_COUNT = 100
 local MAX_AUCTION_PRICE = 1000000000
+
+local search_req_ts_window = {}
+
+local function check_search_rate_limit()
+    local now = moon.now()
+    local cutoff = now - SEARCH_BURST_WINDOW_MS
+    local write_idx = 1
+    for read_idx = 1, #search_req_ts_window do
+        local ts = search_req_ts_window[read_idx]
+        if ts > cutoff then
+            search_req_ts_window[write_idx] = ts
+            write_idx = write_idx + 1
+        end
+    end
+    for i = write_idx, #search_req_ts_window do
+        search_req_ts_window[i] = nil
+    end
+    if #search_req_ts_window >= SEARCH_BURST_MAX_REQ then
+        return false
+    end
+    table.insert(search_req_ts_window, now)
+    return true
+end
 
 ---@class Auction
 local Auction = {}
@@ -153,6 +178,89 @@ function Auction.SearchAuctionWithIds(state_type, ids, sort_type, start_idx, sel
         return ErrorCode.SearchProductNone
     end
 
+    return ErrorCode.None, auction_products
+end
+
+function Auction.SearchAuctionSummaryWithIds(state_type, ids)
+    local seen = {}
+    local sorted_ids = {}
+    if type(ids) == "table" then
+        for _, v in ipairs(ids) do
+            local n = math.tointeger(tonumber(v))
+            if n and n > 0 and not seen[n] then
+                seen[n] = true
+                table.insert(sorted_ids, n)
+            end
+        end
+    end
+    if #sorted_ids == 0 then
+        return ErrorCode.SearchParamsInvalid
+    end
+    table.sort(sorted_ids)
+
+    local cache_suffix = "ids:" .. tostring(state_type) .. ":" .. table.concat(sorted_ids, ",")
+    local hit, cached_products, full_key = Database.RedisGetAuctionSummaryCache(
+        context.addr_db_redis, cache_suffix, state_type)
+    local auction_products
+    if hit then
+        auction_products = cached_products
+    else
+        local compact_rows = Database.getauctionsummarywithids(context.addr_db_user, state_type, sorted_ids)
+        if not compact_rows then
+            return ErrorCode.SearchProductFailed
+        end
+        Database.RedisSetAuctionSummaryCache(context.addr_db_redis, full_key, compact_rows)
+        auction_products = Database.BuildAuctionSummaryProducts(compact_rows, state_type)
+    end
+
+    if not auction_products or table.size(auction_products) == 0 then
+        return ErrorCode.SearchProductNone
+    end
+    return ErrorCode.None, auction_products
+end
+
+function Auction.SearchAuctionSummaryWithConditions(state_type, condition1, condition2, condition3, condition4,
+                                                      condition5, custome_conditions1, custome_condition2)
+    local c1 = math.tointeger(tonumber(condition1)) or 0
+    local c2 = math.tointeger(tonumber(condition2)) or 0
+    local c3 = math.tointeger(tonumber(condition3)) or 0
+    local c4 = math.tointeger(tonumber(condition4)) or 0
+    local c5 = math.tointeger(tonumber(condition5)) or 0
+    local c2_custom = math.tointeger(tonumber(custome_condition2)) or 0
+    local custom1_sorted = {}
+    if type(custome_conditions1) == "table" then
+        local seen = {}
+        for _, v in ipairs(custome_conditions1) do
+            local n = math.tointeger(tonumber(v))
+            if n and n > 0 and not seen[n] then
+                seen[n] = true
+                table.insert(custom1_sorted, n)
+            end
+        end
+        table.sort(custom1_sorted)
+    end
+    local custom1_str = table.concat(custom1_sorted, ",")
+    local cache_suffix = string.format("cond:%d:%d:%d:%d:%d:%d:%s:%d",
+        state_type, c1, c2, c3, c4, c5, custom1_str, c2_custom)
+
+    local hit, cached_products, full_key = Database.RedisGetAuctionSummaryCache(
+        context.addr_db_redis, cache_suffix, state_type)
+    local auction_products
+    if hit then
+        auction_products = cached_products
+    else
+        local compact_rows = Database.getauctionsummarywithconditions(context.addr_db_user, state_type,
+            c1, c2, c3, c4, c5, custom1_sorted, c2_custom)
+        if not compact_rows then
+            return ErrorCode.SearchProductFailed
+        end
+        Database.RedisSetAuctionSummaryCache(context.addr_db_redis, full_key, compact_rows)
+        auction_products = Database.BuildAuctionSummaryProducts(compact_rows, state_type)
+    end
+
+    if not auction_products or table.size(auction_products) == 0 then
+        return ErrorCode.SearchProductNone
+    end
     return ErrorCode.None, auction_products
 end
 
@@ -740,6 +848,16 @@ function Auction.PBSearchAuctionProductReqCmd(req)
             { code = ErrorCode.TradeLevelNotEnough, error = "等级不足", uid = context.uid }, req.msg_context.stub_id)
     end
 
+    if not check_search_rate_limit() then
+        return context.S2C(context.net_id, CmdCode.PBSearchAuctionProductRspCmd, {
+            code = ErrorCode.ServerInternalError,
+            error = "搜索过于频繁，请稍后再试",
+            uid = context.uid,
+        }, req.msg_context.stub_id)
+    end
+
+    local is_summary = (req.msg.sort_type == AuctionDef.SortType.SUMMARY)
+
     if req.msg.config_ids and table.size(req.msg.config_ids) > 0 then
         local max_search_num = MAX_SEARCH_CONFIG_IDS_COUNT
         if auction_cfg and auction_cfg.collection_num and auction_cfg.collection_num > max_search_num then
@@ -753,8 +871,15 @@ function Auction.PBSearchAuctionProductReqCmd(req)
             }, req.msg_context.stub_id)
         end
 
-        local errcode, auction_products = Auction.SearchAuctionWithIds(AuctionDef.StateType.ON_SALE, req.msg.config_ids,
-            req.msg.sort_type, req.msg.start_idx, MAX_SEARCH_RETURN_NUM)
+        local errcode, auction_products
+        if is_summary then
+            errcode, auction_products = Auction.SearchAuctionSummaryWithIds(
+                AuctionDef.StateType.ON_SALE, req.msg.config_ids)
+        else
+            errcode, auction_products = Auction.SearchAuctionWithIds(
+                AuctionDef.StateType.ON_SALE, req.msg.config_ids,
+                req.msg.sort_type, req.msg.start_idx, MAX_SEARCH_RETURN_NUM)
+        end
         if errcode ~= ErrorCode.None then
             return context.S2C(context.net_id, CmdCode.PBSearchAuctionProductRspCmd, {
                 code = errcode,
@@ -779,9 +904,19 @@ function Auction.PBSearchAuctionProductReqCmd(req)
             }, req.msg_context.stub_id)
         end
 
-        local errcode, auction_products = Auction.SearchAuctionWitchConditions(AuctionDef.StateType.ON_SALE,
-            req.msg.condition1, req.msg.condition2, req.msg.condition3, req.msg.condition4, req.msg.condition5,
-            req.msg.custom_conditions1, req.msg.custom_condition2, req.msg.sort_type, req.msg.start_idx, MAX_SEARCH_RETURN_NUM)
+        local errcode, auction_products
+        if is_summary then
+            errcode, auction_products = Auction.SearchAuctionSummaryWithConditions(
+                AuctionDef.StateType.ON_SALE,
+                req.msg.condition1, req.msg.condition2, req.msg.condition3, req.msg.condition4, req.msg.condition5,
+                req.msg.custom_conditions1, req.msg.custom_condition2)
+        else
+            errcode, auction_products = Auction.SearchAuctionWitchConditions(
+                AuctionDef.StateType.ON_SALE,
+                req.msg.condition1, req.msg.condition2, req.msg.condition3, req.msg.condition4, req.msg.condition5,
+                req.msg.custom_conditions1, req.msg.custom_condition2,
+                req.msg.sort_type, req.msg.start_idx, MAX_SEARCH_RETURN_NUM)
+        end
         if errcode ~= ErrorCode.None then
             return context.S2C(context.net_id, CmdCode.PBSearchAuctionProductRspCmd, {
                 code = errcode,

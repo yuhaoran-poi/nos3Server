@@ -2462,6 +2462,104 @@ function _M.getauctionwithconditions(addr, state_type, condition1, condition2, c
     return {}
 end
 
+local function sanitize_positive_ints(values)
+    local result = {}
+    if type(values) ~= "table" then
+        return result
+    end
+    for _, v in ipairs(values) do
+        local n = math.tointeger(tonumber(v))
+        if n and n > 0 then
+            table.insert(result, n)
+        end
+    end
+    return result
+end
+
+local function parse_auction_summary_rows(res)
+    local compact_rows = {}
+    if res and #res > 0 then
+        for i = 1, #res do
+            local cfg_id = math.tointeger(tonumber(res[i].config_id)) or 0
+            if cfg_id > 0 then
+                table.insert(compact_rows, {
+                    c = cfg_id,
+                    p = math.tointeger(tonumber(res[i].min_price)) or 0,
+                    n = math.tointeger(tonumber(res[i].cnt)) or 0,
+                })
+            end
+        end
+    end
+    return compact_rows
+end
+
+-- 按 config_id 列表聚合摘要(不读取/不解码 item_data)
+function _M.getauctionsummarywithids(addr, state_type, ids)
+    local clean_ids = sanitize_positive_ints(ids)
+    if #clean_ids == 0 then
+        return {}
+    end
+    local where_str = string.format("state = %d AND config_id IN (%s)", state_type, table.concat(clean_ids, ","))
+    local cmd = string.format([[
+        SELECT config_id, MIN(cur_price) AS min_price, COUNT(*) AS cnt
+        FROM mgame.auction_product
+        WHERE %s
+        GROUP BY config_id
+        ORDER BY config_id ASC
+        LIMIT 1000;
+    ]], where_str)
+    local res, err = moon.call("lua", addr, cmd)
+    if err then
+        moon.error(string.format("getauctionsummarywithids err = %s", json.pretty_encode(err)))
+        return nil
+    end
+    return parse_auction_summary_rows(res)
+end
+
+-- 按筛选条件聚合摘要(不读取/不解码 item_data)
+function _M.getauctionsummarywithconditions(addr, state_type, condition1, condition2, condition3, condition4,
+                                            condition5, custome_conditions1, custome_condition2)
+    local where_str = string.format("state = %d", state_type)
+    if condition1 and condition1 > 0 then
+        where_str = where_str .. " AND " .. string.format("condition1=%d", condition1)
+    end
+    if condition2 and condition2 > 0 then
+        where_str = where_str .. " AND " .. string.format("condition2=%d", condition2)
+    end
+    if condition3 and condition3 > 0 then
+        where_str = where_str .. " AND " .. string.format("condition3 = %d", condition3)
+    end
+    if condition4 and condition4 > 0 then
+        where_str = where_str .. " AND " .. string.format("condition4 = %d", condition4)
+    end
+    if condition5 and condition5 > 0 then
+        where_str = where_str .. " AND " .. string.format("condition5 = %d", condition5)
+    end
+    local clean_custom1 = sanitize_positive_ints(custome_conditions1)
+    if #clean_custom1 > 0 then
+        where_str = where_str .. " AND " .. string.format("JSON_CONTAINS(custom_conditions1, '[%s]') > 0",
+            table.concat(clean_custom1, ","))
+    end
+    if custome_condition2 and custome_condition2 > 0 then
+        where_str = where_str .. " AND " .. string.format("custom_conditions2 = %d", custome_condition2)
+    end
+
+    local cmd = string.format([[
+        SELECT config_id, MIN(cur_price) AS min_price, COUNT(*) AS cnt
+        FROM mgame.auction_product
+        WHERE %s
+        GROUP BY config_id
+        ORDER BY config_id ASC
+        LIMIT 1000;
+    ]], where_str)
+    local res, err = moon.call("lua", addr, cmd)
+    if err then
+        moon.error(string.format("getauctionsummarywithconditions err = %s", json.pretty_encode(err)))
+        return nil
+    end
+    return parse_auction_summary_rows(res)
+end
+
 function _M.getauctionproduct(addr, where_data, num)
     local where_str = ""
     if where_data.seller_uid then
@@ -3399,15 +3497,87 @@ function _M.RedisGetAuctionProductData(addr_db_redis, product_ids)
     return product_datas
 end
 
+local AUCTION_SUMMARY_VER_KEY = "auction_summary_ver"
+local AUCTION_SUMMARY_CACHE_PREFIX = "auction_summary_cache:"
+local AUCTION_SUMMARY_CACHE_TTL = 5
+
 function _M.RedisSetAuctionProductData(addr_db_redis, product_data)
     local tmp = {}
     table.insert(tmp, product_data.auction_id)
     table.insert(tmp, json.encode(product_data))
     redis_send(addr_db_redis, "HSET", AUCTION_PRODUCT_DATA, table.unpack(tmp))
+    redis_send(addr_db_redis, "INCR", AUCTION_SUMMARY_VER_KEY)
 end
 
 function _M.RedisDelAuctionProductData(addr_db_redis, product_ids)
     redis_send(addr_db_redis, "HDEL", AUCTION_PRODUCT_DATA, table.unpack(product_ids))
+    redis_send(addr_db_redis, "INCR", AUCTION_SUMMARY_VER_KEY)
+end
+
+-- 将紧凑摘要行 [{c=config_id, p=min_price, n=cnt}] 转为轻量 PBAuctionProductBaseData(不带 item_data)
+function _M.BuildAuctionSummaryProducts(compact_rows, state_type)
+    local products = {}
+    if type(compact_rows) ~= "table" then
+        return products
+    end
+    for i = 1, #compact_rows do
+        local row = compact_rows[i]
+        local cfg_id = math.tointeger(tonumber(row and row.c)) or 0
+        if cfg_id > 0 then
+            table.insert(products, {
+                auction_id = 0,
+                seller_uid = 0,
+                config_id = cfg_id,
+                uniqid = 0,
+                item_data = nil,
+                beg_ts = 0,
+                end_ts = 0,
+                delay_cnt = math.tointeger(tonumber(row.n)) or 0,
+                state = state_type,
+                auction_data = {
+                    start_price = 0,
+                    buyout_price = 0,
+                    cur_price = math.tointeger(tonumber(row.p)) or 0,
+                    buyer_uid = 0,
+                },
+            })
+        end
+    end
+    return products
+end
+
+-- 读取版本化拍卖行摘要缓存(fail-open: Redis 异常时返回 miss 走 DB)
+function _M.RedisGetAuctionSummaryCache(addr_db_redis, cache_suffix, state_type)
+    if not addr_db_redis or not cache_suffix or #cache_suffix > 512 then
+        return false, nil, nil
+    end
+    local ver = redis_call(addr_db_redis, "GET", AUCTION_SUMMARY_VER_KEY)
+    if ver == false then
+        return false, nil, nil
+    end
+    local full_key = AUCTION_SUMMARY_CACHE_PREFIX .. tostring(ver or "0") .. ":" .. cache_suffix
+    local raw = redis_call(addr_db_redis, "GET", full_key)
+    if raw == false then
+        return false, nil, nil
+    end
+    if type(raw) == "string" and #raw > 0 then
+        local ok, decoded = pcall(jdecode, raw)
+        if ok and type(decoded) == "table" then
+            return true, _M.BuildAuctionSummaryProducts(decoded, state_type), full_key
+        end
+    end
+    return false, nil, full_key
+end
+
+-- 写入版本化拍卖行摘要缓存(非阻塞 SETEX, 空数组也会缓存以防穿透)
+function _M.RedisSetAuctionSummaryCache(addr_db_redis, full_key, compact_rows, ttl_sec)
+    if not addr_db_redis or not full_key then
+        return
+    end
+    local encoded = jencode(compact_rows or {})
+    if type(encoded) == "string" then
+        redis_send(addr_db_redis, "SETEX", full_key, ttl_sec or AUCTION_SUMMARY_CACHE_TTL, encoded)
+    end
 end
 
 -- 商店数据
