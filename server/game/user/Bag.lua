@@ -2881,6 +2881,9 @@ function Bag.CheckEmptyFromItems(bagType, add_items, use_pos_num)
 
             local item_big_type = ItemDefine.GetItemPosType(itemid)
             if item_big_type == ItemDefine.EItemBigType.StackItem and item_cfg then
+                if not item_cfg.stack_count or item_cfg.stack_count <= 0 then
+                    return ErrorCode.ConfigError
+                end
                 local stack_space = 0
                 for _, cur_item in pairs(baginfo.items) do
                     if cur_item and cur_item.common_info

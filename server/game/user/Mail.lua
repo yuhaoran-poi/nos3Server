@@ -19,6 +19,9 @@ local scripts = context.scripts
 local MAX_MAIL_COUNT = 200
 local MAIL_EXPIRE_TIME = 30 * 24 * 60 * 60
 local AFTER_READ_MAIL_EXPIRE_TIME = 7 * 24 * 60 * 60
+local AFTER_GET_MAIL_EXPIRE_TIME = 24 * 60 * 60
+local SOFT_CLEANUP_MAIL_COUNT = 150
+local SOFT_CLEANUP_MIN_AGE = 24 * 60 * 60
 
 ---@class Mail
 local Mail = {}
@@ -53,9 +56,10 @@ function Mail.Start(is_new)
 end
 
 function Mail.CheckExpireMail()
+    local expired_ids = {}
     local mails = scripts.UserModel.GetMails()
     if not mails then
-        return
+        return expired_ids
     end
 
     local del_num = 0
@@ -63,6 +67,7 @@ function Mail.CheckExpireMail()
     for mail_id, mail_info in pairs(mails.mails_info) do
         if mail_info.simple_data.end_ts and mail_info.simple_data.end_ts <= now_ts then
             mails.mails_info[mail_id] = nil
+            table.insert(expired_ids, mail_id)
             del_num = del_num + 1
         end
     end
@@ -70,6 +75,7 @@ function Mail.CheckExpireMail()
         -- Mail.SaveMailsNow()
         scripts.UserModel.AddDirtyModule("Mail")
     end
+    return expired_ids
 end
 
 function Mail.CheckSystemMail(is_new)
@@ -156,17 +162,29 @@ local function get_mail_evict_priority(mail_info)
     end
 end
 
--- 按淘汰优先级升序排序；同优先级按开始时间升序；再按 mail_id 升序
-local function sort_mails_for_evict(mail_list)
-    table.sort(mail_list, function(a, b)
-        if a.priority ~= b.priority then
-            return a.priority < b.priority
+local function collect_unique_ids(dst, seen, list)
+    if not list then
+        return
+    end
+    for _, id in ipairs(list) do
+        if id and not seen[id] then
+            seen[id] = true
+            table.insert(dst, id)
         end
-        if a.beg_ts ~= b.beg_ts then
-            return a.beg_ts < b.beg_ts
-        end
-        return a.mail_id < b.mail_id
-    end)
+    end
+end
+
+local function get_mail_display_rank(sd)
+    if not sd then
+        return 3
+    end
+    if sd.is_have_items == 1 and sd.is_get == 0 then
+        return 1
+    elseif sd.is_read == 0 then
+        return 2
+    else
+        return 3
+    end
 end
 
 function Mail.AddMail(mails, mail_info)
@@ -175,35 +193,78 @@ function Mail.AddMail(mails, mail_info)
         return false
     end
 
-    local del_mail_id = nil
-    if table.size(mails.mails_info) >= MAX_MAIL_COUNT then
-        local tmp_mails = {}
+    local del_mail_ids = {}
+    local cur_count = table.size(mails.mails_info)
+
+    -- 软阈值瘦身：达到 150 封时，顺手自动清理超过 24 小时的已读且无未领附件邮件
+    if cur_count >= SOFT_CLEANUP_MAIL_COUNT then
+        local now_ts = moon.time()
+        local soft_candidates = {}
+        for _mail_id, _mail_info in pairs(mails.mails_info) do
+            local priority = get_mail_evict_priority(_mail_info)
+            local beg_ts = (_mail_info.simple_data and _mail_info.simple_data.beg_ts) or 0
+            if priority == 1 and (now_ts - beg_ts) >= SOFT_CLEANUP_MIN_AGE then
+                table.insert(soft_candidates, {
+                    mail_id = _mail_id,
+                    beg_ts = beg_ts,
+                })
+            end
+        end
+        if #soft_candidates > 0 then
+            table.sort(soft_candidates, function(a, b)
+                if a.beg_ts ~= b.beg_ts then
+                    return a.beg_ts < b.beg_ts
+                end
+                return a.mail_id < b.mail_id
+            end)
+            for _, cand in ipairs(soft_candidates) do
+                if cur_count < SOFT_CLEANUP_MAIL_COUNT then
+                    break
+                end
+                mails.mails_info[cand.mail_id] = nil
+                table.insert(del_mail_ids, cand.mail_id)
+                cur_count = cur_count - 1
+            end
+        end
+    end
+
+    if cur_count >= MAX_MAIL_COUNT then
+        -- 单遍 O(N) 线性扫描选出淘汰目标（零临时表分配）
+        -- 比较顺序：priority 升序 -> beg_ts 升序 -> mail_id 升序
+        local victim_id = nil
+        local victim_priority = nil
+        local victim_beg_ts = nil
+        local victim_unclaimed = false
         for _mail_id, _mail_info in pairs(mails.mails_info) do
             local priority, has_unclaimed = get_mail_evict_priority(_mail_info)
-            table.insert(tmp_mails, {
-                mail_id = _mail_id,
-                beg_ts = (_mail_info.simple_data and _mail_info.simple_data.beg_ts) or 0,
-                priority = priority,
-                has_unclaimed = has_unclaimed,
-            })
+            local beg_ts = (_mail_info.simple_data and _mail_info.simple_data.beg_ts) or 0
+            if victim_id == nil
+                or priority < victim_priority
+                or (priority == victim_priority and (
+                    beg_ts < victim_beg_ts
+                    or (beg_ts == victim_beg_ts and _mail_id < victim_id)
+                )) then
+                victim_id = _mail_id
+                victim_priority = priority
+                victim_beg_ts = beg_ts
+                victim_unclaimed = has_unclaimed
+            end
         end
-        sort_mails_for_evict(tmp_mails)
 
-        local victim = tmp_mails[1]
-        if victim and victim.mail_id then
-            del_mail_id = victim.mail_id
-            if victim.has_unclaimed then
+        if victim_id then
+            if victim_unclaimed then
                 moon.warn(string.format(
                     "Mail.AddMail evict unclaimed mail: uid=%d del_mail_id=%s priority=%d new_mail_id=%s",
-                    context.uid, tostring(del_mail_id), victim.priority, tostring(mail_info.simple_data.mail_id)))
+                    context.uid, tostring(victim_id), victim_priority, tostring(mail_info.simple_data.mail_id)))
             end
-            mails.mails_info[del_mail_id] = nil
+            mails.mails_info[victim_id] = nil
+            table.insert(del_mail_ids, victim_id)
         end
     end
 
     mails.mails_info[mail_info.simple_data.mail_id] = mail_info
 
-    return true, del_mail_id
+    return true, del_mail_ids
 end
 
 function Mail.SaveMailsNow()
@@ -281,13 +342,13 @@ end
 
 function Mail.RecvSystemMail(new_mail_info)
     -- 检查并删除过期邮件
-    Mail.CheckExpireMail()
+    local expired_ids = Mail.CheckExpireMail()
     local mails = scripts.UserModel.GetMails()
     if not mails then
         return false
     end
 
-    local ret, del_mail_id = Mail.AddMail(mails, new_mail_info)
+    local ret, del_mail_ids = Mail.AddMail(mails, new_mail_info)
     if ret then
         -- local retxx = LuaPanda and LuaPanda.BP and LuaPanda.BP()
         if new_mail_info.simple_data.mail_id > mails.last_system_mail_id then
@@ -295,7 +356,9 @@ function Mail.RecvSystemMail(new_mail_info)
             mails.last_system_mail_id = new_mail_info.simple_data.mail_id
         end
         
-        Mail.SaveMailsNow()
+        -- 恢复为脏模块 10s 错峰落盘，避免全服群发系统邮件时引发 db_user 瞬时写库风暴；
+        -- 若窗口内异常宕机，last_system_mail_id 未推进，重登会由 CheckSystemMail 自动补拉。
+        scripts.UserModel.AddDirtyModule("Mail")
 
         local sycn_msg = {
             add_mail_ids = {},
@@ -303,9 +366,9 @@ function Mail.RecvSystemMail(new_mail_info)
             update_mail_ids = {},
         }
         table.insert(sycn_msg.add_mail_ids, new_mail_info.simple_data.mail_id)
-        if del_mail_id then
-            table.insert(sycn_msg.del_mail_ids, del_mail_id)
-        end
+        local seen_del = {}
+        collect_unique_ids(sycn_msg.del_mail_ids, seen_del, expired_ids)
+        collect_unique_ids(sycn_msg.del_mail_ids, seen_del, del_mail_ids)
         context.S2C(context.net_id, CmdCode["PBMailSyncCmd"], sycn_msg, 0)
     end
 end
@@ -336,7 +399,7 @@ end
 
 function Mail.RecvTriggerMail(config_id)
     -- 检查并删除过期邮件
-    Mail.CheckExpireMail()
+    local expired_ids = Mail.CheckExpireMail()
     local mails = scripts.UserModel.GetMails()
     if not mails then
         return false
@@ -363,7 +426,7 @@ function Mail.RecvTriggerMail(config_id)
     new_mail_info.mail_content_id = mail_common_config.content
     new_mail_info.sign = tostring(mail_common_config.signature)
 
-    local ret, del_mail_id = Mail.AddMail(mails, new_mail_info)
+    local ret, del_mail_ids = Mail.AddMail(mails, new_mail_info)
     if ret then
         mails.last_trigger_mail_id = mails.last_trigger_mail_id + 1
         Mail.SaveMailsNow()
@@ -374,9 +437,9 @@ function Mail.RecvTriggerMail(config_id)
             update_mail_ids = {},
         }
         table.insert(sycn_msg.add_mail_ids, new_mail_info.simple_data.mail_id)
-        if del_mail_id then
-            table.insert(sycn_msg.del_mail_ids, del_mail_id)
-        end
+        local seen_del = {}
+        collect_unique_ids(sycn_msg.del_mail_ids, seen_del, expired_ids)
+        collect_unique_ids(sycn_msg.del_mail_ids, seen_del, del_mail_ids)
         context.S2C(context.net_id, CmdCode["PBMailSyncCmd"], sycn_msg, 0)
     end
 
@@ -385,7 +448,7 @@ end
 
 function Mail.RecvImmediateMail(config_id, items_simple, item_datas, coins, content_params)
     -- 检查并删除过期邮件
-    Mail.CheckExpireMail()
+    local expired_ids = Mail.CheckExpireMail()
     local mails = scripts.UserModel.GetMails()
     if not mails then
         moon.error("Mail.RecvImmediateMail GetMails failed")
@@ -421,7 +484,7 @@ function Mail.RecvImmediateMail(config_id, items_simple, item_datas, coins, cont
     new_mail_info.item_datas = item_datas
     new_mail_info.coins = coins
 
-    local ret, del_mail_id = Mail.AddMail(mails, new_mail_info)
+    local ret, del_mail_ids = Mail.AddMail(mails, new_mail_info)
     if ret then
         mails.last_immediate_mail_id = mails.last_immediate_mail_id + 1
         Mail.SaveMailsNow()
@@ -432,9 +495,9 @@ function Mail.RecvImmediateMail(config_id, items_simple, item_datas, coins, cont
             update_mail_ids = {},
         }
         table.insert(sycn_msg.add_mail_ids, new_mail_info.simple_data.mail_id)
-        if del_mail_id then
-            table.insert(sycn_msg.del_mail_ids, del_mail_id)
-        end
+        local seen_del = {}
+        collect_unique_ids(sycn_msg.del_mail_ids, seen_del, expired_ids)
+        collect_unique_ids(sycn_msg.del_mail_ids, seen_del, del_mail_ids)
         context.S2C(context.net_id, CmdCode["PBMailSyncCmd"], sycn_msg, 0)
         moon.debug("Mail.RecvImmediateMail AddMail success", new_mail_info.simple_data.mail_id)
         return true
@@ -492,6 +555,20 @@ function Mail.PBGetAllMailReqCmd(req)
         for _mail_id, _mail_info in pairs(mails.mails_info) do
             table.insert(rsp.mail_simple_list, _mail_info.simple_data)
         end
+        -- 展示优先级置顶：有未领附件 > 未读 > 已读空邮件；同级按开始时间倒序、mail_id 倒序
+        table.sort(rsp.mail_simple_list, function(a, b)
+            local ra = get_mail_display_rank(a)
+            local rb = get_mail_display_rank(b)
+            if ra ~= rb then
+                return ra < rb
+            end
+            local ta = (a and a.beg_ts) or 0
+            local tb = (b and b.beg_ts) or 0
+            if ta ~= tb then
+                return ta > tb
+            end
+            return ((a and a.mail_id) or 0) > ((b and b.mail_id) or 0)
+        end)
     end
 
     return context.S2C(context.net_id, CmdCode["PBGetAllMailRspCmd"], rsp, req.msg_context.stub_id)
@@ -850,22 +927,10 @@ function Mail.PBGetRewardReqCmd(req)
         if mail_info then
             mail_info.simple_data.is_read = 1
             mail_info.simple_data.is_get = 1
-            if mail_info.simple_data.mail_type == MailDef.MailType.System then
-                if now_ts + AFTER_READ_MAIL_EXPIRE_TIME < mail_info.simple_data.end_ts then
-                    mail_info.simple_data.end_ts = now_ts + AFTER_READ_MAIL_EXPIRE_TIME
-                end
-            elseif mail_info.simple_data.mail_type == MailDef.MailType.TriggerConfig then
-                local mail_common_config = GameCfg.TriggerEmailTemplateConfig[mail_info.simple_data.mail_config_id]
-                if mail_common_config
-                    and now_ts + mail_common_config.read_validity_period < mail_info.simple_data.end_ts then
-                    mail_info.simple_data.end_ts = now_ts + mail_common_config.read_validity_period
-                end
-            elseif mail_info.simple_data.mail_type == MailDef.MailType.ImmediateConfig then
-                local mail_time_config = GameCfg.ImmediatelyEmailTemplateConfig[mail_info.simple_data.mail_config_id]
-                if mail_time_config
-                    and now_ts + mail_time_config.read_validity_period < mail_info.simple_data.end_ts then
-                    mail_info.simple_data.end_ts = now_ts + mail_time_config.read_validity_period
-                end
+            -- 已领取附件的邮件留存期缩短为 24 小时，减少空邮件堆积
+            local claimed_end_ts = now_ts + AFTER_GET_MAIL_EXPIRE_TIME
+            if not mail_info.simple_data.end_ts or claimed_end_ts < mail_info.simple_data.end_ts then
+                mail_info.simple_data.end_ts = claimed_end_ts
             end
         end
     end
@@ -894,22 +959,54 @@ function Mail.PBDelMailReqCmd(req)
         code = ErrorCode.None,
         error = "",
         uid = context.uid,
-        mail_ids = req.msg.mail_ids,
+        mail_ids = {},
     }
-    for _, mail_id in pairs(req.msg.mail_ids) do
-        local mail_info = mails.mails_info[mail_id]
-        if not mail_info then
-            rsp.code = ErrorCode.MailNotExist
-            rsp.error = "邮件不存在"
-            return context.S2C(context.net_id, CmdCode["PBDelMailRspCmd"], rsp, req.msg_context.stub_id)
+    -- 请求级去重
+    local seen_ids = {}
+    local unique_mail_ids = {}
+    if req.msg.mail_ids then
+        for _, mail_id in pairs(req.msg.mail_ids) do
+            if not seen_ids[mail_id] then
+                seen_ids[mail_id] = true
+                table.insert(unique_mail_ids, mail_id)
+            end
         end
-
-        mails.mails_info[mail_id] = nil
+    end
+    if #unique_mail_ids == 0 then
+        rsp.code = ErrorCode.ParamInvalid
+        rsp.error = "无效请求参数"
+        return context.S2C(context.net_id, CmdCode["PBDelMailRspCmd"], rsp, req.msg_context.stub_id)
     end
 
-    -- Mail.SaveMailsNow()
-    scripts.UserModel.AddDirtyModule("Mail")
+    local deleted_ids = {}
+    local cleared_ids = {}
+    local skipped_unclaimed = 0
+    for _, mail_id in ipairs(unique_mail_ids) do
+        local mail_info = mails.mails_info[mail_id]
+        if not mail_info then
+            -- 幂等处理：已过期/已被自动清理的邮件视为已清除，方便客户端同步红点
+            table.insert(cleared_ids, mail_id)
+        elseif mail_info.simple_data.is_have_items == 1 and mail_info.simple_data.is_get == 0 then
+            -- 防误删：禁止删除包含未领取附件的邮件
+            skipped_unclaimed = skipped_unclaimed + 1
+        else
+            mails.mails_info[mail_id] = nil
+            table.insert(deleted_ids, mail_id)
+            table.insert(cleared_ids, mail_id)
+        end
+    end
 
+    if #deleted_ids > 0 then
+        Mail.SaveMailsNow()
+    end
+
+    if #cleared_ids == 0 and skipped_unclaimed > 0 then
+        rsp.code = ErrorCode.ParamInvalid
+        rsp.error = "邮件包含未领取附件，无法删除"
+        return context.S2C(context.net_id, CmdCode["PBDelMailRspCmd"], rsp, req.msg_context.stub_id)
+    end
+
+    rsp.mail_ids = cleared_ids
     return context.S2C(context.net_id, CmdCode["PBDelMailRspCmd"], rsp, req.msg_context.stub_id)
 end
 
