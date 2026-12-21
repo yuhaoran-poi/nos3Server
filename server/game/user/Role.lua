@@ -3459,6 +3459,29 @@ function Role.PBRoleEquipmentRepairReqCmd(req)
         return ErrorCode.None, fix_durability, change_cost_items, change_cost_coins
     end
 
+    local seen_repairs = {}
+    for _, need_repair in ipairs(req.msg.need_repairs) do
+        local smallType = ItemDefine.GetItemType(need_repair.config_id)
+        local dedup_key
+        if smallType == ItemDefine.EItemSmallType.HumanDiagrams then
+            dedup_key = string.format("%d_%s_%s", smallType, tostring(need_repair.pos), tostring(need_repair.uniqid))
+        else
+            dedup_key = string.format("%d_%s", smallType, tostring(need_repair.uniqid))
+        end
+        if seen_repairs[dedup_key] then
+            return context.S2C(context.net_id, CmdCode.PBRoleEquipmentRepairRspCmd,
+                {
+                    code = ErrorCode.ParamInvalid,
+                    error = "存在重复修理条目",
+                    uid = req.msg.uid,
+                    roleid = req.msg.roleid or 0,
+                    already_repairs = {},
+                },
+                req.msg_context.stub_id)
+        end
+        seen_repairs[dedup_key] = true
+    end
+
     local cost_items = {}
     local cost_coins = {}
     local add_durability_list = {}

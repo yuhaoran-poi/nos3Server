@@ -47,7 +47,7 @@ function City.PBApplySwitchCityReqCmd(req)
         }, req.msg_context.stub_id)
     end
 
-    local res, err = clusterd.call(3999, "citymgr", "Citymgr.ApplySwitchCity", req.msg.uid, req.msg.cityid)
+    local res, err = clusterd.call(3999, "citymgr", "Citymgr.ApplySwitchCity", context.uid, req.msg.cityid)
     if err then
         moon.error(string.format("City.PBApplySwitchCityReqCmd err:%s", err))
         return context.S2C(context.net_id, CmdCode.PBApplySwitchCityRspCmd, {

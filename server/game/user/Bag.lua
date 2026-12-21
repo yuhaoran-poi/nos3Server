@@ -2642,7 +2642,7 @@ function Bag.CheckItemsEnoughPos(bagType, del_items)
             return ErrorCode.ItemNotExist
         end
 
-        if not del_items.uniqid or del_items.uniqid == 0 then
+        if not item.uniqid or item.uniqid == 0 then
             if not baginfo.items[pos]
                 or baginfo.items[pos].common_info.config_id ~= item.config_id
                 or baginfo.items[pos].common_info.item_count + item.item_count < 0 then
@@ -2650,6 +2650,7 @@ function Bag.CheckItemsEnoughPos(bagType, del_items)
             end
         else
             if not baginfo.items[pos]
+                or baginfo.items[pos].common_info.config_id ~= item.config_id
                 or baginfo.items[pos].common_info.uniqid ~= item.uniqid
                 or baginfo.items[pos].common_info.item_count + item.item_count < 0 then
                 return ErrorCode.ItemNotEnough
@@ -4281,7 +4282,12 @@ function Bag.PBDecomposeReqCmd(req)
     end
 
     for _, decompose_item in pairs(req.msg.decompose_items) do
-        if decompose_item.item_count <= 0 then
+        if not decompose_item.item_count
+            or decompose_item.item_count <= 0
+            or math.floor(decompose_item.item_count) ~= decompose_item.item_count
+            or not decompose_item.pos
+            or decompose_item.pos <= 0
+            or (decompose_item.uniqid and decompose_item.uniqid > 0 and decompose_item.item_count ~= 1) then
             return context.S2C(context.net_id, CmdCode.PBDecomposeRspCmd, {
                 code = ErrorCode.ParamInvalid,
                 error = "参数错误",
@@ -4299,9 +4305,15 @@ function Bag.PBDecomposeReqCmd(req)
     local function decompose_func()
         -- local retxx = LuaPanda and LuaPanda.BP and LuaPanda.BP()
         local cost_items = {}
+        local seen_pos = {}
         local add_items, add_coins = {}, {}
         local allow_empty_output = false -- 0价老赝品纯销毁时允许无产出
         for _, value in pairs(req.msg.decompose_items) do
+            if seen_pos[value.pos] then
+                return ErrorCode.ParamInvalid
+            end
+            seen_pos[value.pos] = true
+
             -- 获取分解配置
             local decompose_cfg = {}
 

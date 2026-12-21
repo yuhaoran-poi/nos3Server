@@ -1131,15 +1131,15 @@ function Trade.PBTradeBuyReqCmd(req)
     end
 
     if res.data.remain_coin and res.data.remain_coin > 0 then
-        scripts.Bag.RollBackWithChange(bag_change_logs)
-        -- 重新确定扣除的正确金额
-        bag_change_logs = {}
-        cost_coins[trade_cfg.order_currency].coin_count = cost_coins[trade_cfg.order_currency].coin_count +
-            res.data.remain_coin
-
-        err_code_coins = scripts.Bag.DealCoins(cost_coins, bag_change_logs)
+        -- 按差额退款，避免 RollBackWithChange 覆盖等待期间到账的并发货币变更
+        local refund_coins = {}
+        refund_coins[trade_cfg.order_currency] = {
+            coin_id = trade_cfg.order_currency,
+            coin_count = res.data.remain_coin,
+        }
+        err_code_coins = scripts.Bag.DealCoins(refund_coins, bag_change_logs, false)
         if err_code_coins ~= ErrorCode.None then
-            moon.error("Trade.PBTradeBuyReqCmd DealCoins err", err_code_coins)
+            moon.error("Trade.PBTradeBuyReqCmd refund DealCoins err", err_code_coins)
             scripts.Bag.RollBackWithChange(bag_change_logs)
             return context.S2C(context.net_id, CmdCode.PBTradeBuyRspCmd, {
                 code = err_code_coins,
@@ -1575,15 +1575,18 @@ function Trade.PBTradeBuyComplexReqCmd(req)
     end
 
     if lock_coin_count > 0 then
-        scripts.Bag.RollBackWithChange(bag_change_logs)
-        -- 重新确定扣除的正确金额
-        bag_change_logs = {}
         cost_coins[trade_cfg.order_currency].coin_count = cost_coins[trade_cfg.order_currency].coin_count +
             lock_coin_count
 
-        err_code_coins = scripts.Bag.DealCoins(cost_coins, bag_change_logs)
+        -- 按差额退款，避免 RollBackWithChange 覆盖等待期间到账的并发货币变更
+        local refund_coins = {}
+        refund_coins[trade_cfg.order_currency] = {
+            coin_id = trade_cfg.order_currency,
+            coin_count = lock_coin_count,
+        }
+        err_code_coins = scripts.Bag.DealCoins(refund_coins, bag_change_logs, false)
         if err_code_coins ~= ErrorCode.None then
-            moon.error("Trade.PBTradeBuyComplexReqCmd DealCoins err", err_code_coins)
+            moon.error("Trade.PBTradeBuyComplexReqCmd refund DealCoins err", err_code_coins)
             scripts.Bag.RollBackWithChange(bag_change_logs)
             return context.S2C(context.net_id, CmdCode.PBTradeBuyComplexRspCmd, {
                 code = err_code_coins,

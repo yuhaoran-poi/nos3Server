@@ -3258,10 +3258,24 @@ function Mission.DelOverTimeLinearMission(mission_info)
     end
 end
 
+local function has_duplicate_ids(ids)
+    local seen = {}
+    for _, id in pairs(ids) do
+        if seen[id] then
+            return true
+        end
+        seen[id] = true
+    end
+    return false
+end
+
 function Mission.GetLinearMissionReward(mission_info, linear_ids)
     if not mission_info.linear_info.complete_ids
         or table.size(mission_info.linear_info.complete_ids) <= 0 then
         return ErrorCode.MissionNotFound
+    end
+    if has_duplicate_ids(linear_ids) then
+        return ErrorCode.MissionAlreadyGetReward
     end
 
     local now_ts = moon.time()
@@ -3463,6 +3477,7 @@ function Mission.GetVitalityAwardReward(mission_info, vitality_type, award_ids)
 
     local add_list = {}
     local add_treasures = {}
+    local seen_got_keys = {}
     for _, award_id in pairs(award_ids) do
         local award_cfg = registry.get_award(award_id, sub_type)
         if not award_cfg or not award_cfg.award then
@@ -3472,9 +3487,10 @@ function Mission.GetVitalityAwardReward(mission_info, vitality_type, award_ids)
         if registry.make_got_key then
             got_key = registry.make_got_key(award_id, sub_type)
         end
-        if vitality_info[registry.got_field][got_key] then
+        if seen_got_keys[got_key] or vitality_info[registry.got_field][got_key] then
             return ErrorCode.MissionAlreadyGetReward
         end
+        seen_got_keys[got_key] = true
         if total_vitality < award_cfg.award_target then
             return ErrorCode.MissionVitalityNotEnough
         end
@@ -3557,6 +3573,9 @@ function Mission.GetActivityMissionReward(mission_info, activity_ids)
     if not mission_info.activity_info.complete_ids
         or table.size(mission_info.activity_info.complete_ids) <= 0 then
         return ErrorCode.MissionNotFound
+    end
+    if has_duplicate_ids(activity_ids) then
+        return ErrorCode.MissionAlreadyGetReward
     end
 
     local now_ts = moon.time()
@@ -3687,6 +3706,9 @@ function Mission.GetAchievementMissionReward(mission_info, achivement_ids)
         or table.size(mission_info.achivement_info.complete_ids) <= 0 then
         return ErrorCode.MissionNotFound
     end
+    if has_duplicate_ids(achivement_ids) then
+        return ErrorCode.MissionAlreadyGetReward
+    end
 
     local now_ts = moon.time()
     local add_list = {}
@@ -3792,6 +3814,9 @@ function Mission.GetPeriodMissionReward(mission_info, period_ids)
             and table.size(mission_info.period_info.complete_month_ids) <= 0) then
         return ErrorCode.MissionNotFound
     end
+    if has_duplicate_ids(period_ids) then
+        return ErrorCode.MissionAlreadyGetReward
+    end
 
     local now_ts = moon.time()
     local add_list = {}
@@ -3848,11 +3873,6 @@ function Mission.GetPeriodMissionReward(mission_info, period_ids)
         end
     end
 
-    -- 发放宝箱奖励（局外宝箱系统）
-    for chest_id, chest_cnt in pairs(add_treasures) do
-        scripts.Shop.AddTreasure(chest_id, chest_cnt)
-    end
-
     -- 整理道具奖励
     local add_items, add_coins = {}, {}
     ItemDefine.GetItemsFromCfg(add_list, 1, false, add_items, add_coins)
@@ -3893,6 +3913,11 @@ function Mission.GetPeriodMissionReward(mission_info, period_ids)
         end
     end
     scripts.Bag.SaveAndLog(bag_change_log, ItemDef.ChangeReason.TakeMissionReward)
+
+    -- 发放宝箱奖励(局外宝箱系统): 放在入包成功之后, 背包失败不白给宝箱
+    for chest_id, chest_cnt in pairs(add_treasures) do
+        scripts.Shop.AddTreasure(chest_id, chest_cnt)
+    end
 
     -- 累加每日/每周活跃点
     local period_info = mission_info.period_info

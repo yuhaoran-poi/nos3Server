@@ -1041,11 +1041,13 @@ function Auction.PBAuctionBuyReqCmd(req)
     end
 
     if res.real_buy_price < req.msg.buy_price then
-        scripts.Bag.RollBackWithChange(bag_change_logs)
-        -- 重新扣除正确的金额
-        bag_change_logs = {}
-        cost_coins[auction_cfg.order_currency].coin_count = -res.real_buy_price
-        err_code_coins = scripts.Bag.DealCoins(cost_coins, bag_change_logs)
+        -- 按差额退款，避免 RollBackWithChange 覆盖等待期间到账的并发货币变更
+        local refund_coins = {}
+        refund_coins[auction_cfg.order_currency] = {
+            coin_id = auction_cfg.order_currency,
+            coin_count = req.msg.buy_price - res.real_buy_price,
+        }
+        err_code_coins = scripts.Bag.DealCoins(refund_coins, bag_change_logs, false)
         if err_code_coins ~= ErrorCode.None then
             scripts.Bag.RollBackWithChange(bag_change_logs)
             return context.S2C(context.net_id, CmdCode.PBAuctionBuyRspCmd, {

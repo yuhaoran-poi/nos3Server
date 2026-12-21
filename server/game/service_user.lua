@@ -6,6 +6,7 @@ local buffer = require("buffer")
 local common = require("common")
 local setup = require("common.setup")
 local json = require "json"
+local queue = require("moon.queue")
 local protocol = common.protocol
 local CmdCode = common.CmdCode
 local GameDef = common.GameDef
@@ -58,6 +59,66 @@ local function forward(subname, reqmsg)
     --redirect(msg, address, PTYPE_C2S)
 end
 
+local econ_lock = queue()
+local STATE_MUTATE_ECON_CMDS = {
+    PBDecomposeReqCmd = true,
+    PBBagOperateItemReqCmd = true,
+    PBBagAddCapacityReqCmd = true,
+    PBBagSortOutReqCmd = true,
+    PBAntiqueIdentifyReqCmd = true,
+    PBAntiqueShowReqCmd = true,
+    PBAntiquePresetUnlockReqCmd = true,
+    PBAntiquePresetUseReqCmd = true,
+    PBAntiquePresetRemoveReqCmd = true,
+    PBItemSellNpcReqCmd = true,
+    PBBagSortOutRangeReqCmd = true,
+    PBBagItemLockReqCmd = true,
+    PBShopAddBuyCarReqCmd = true,
+    PBShopDelBuyCarReqCmd = true,
+    PBShopBuyReqCmd = true,
+    PBTradeSaleReqCmd = true,
+    PBTradeBuyReqCmd = true,
+    PBTradeBuyComplexReqCmd = true,
+    PBTradeTakeOffProductReqCmd = true,
+    PBAuctionSaleReqCmd = true,
+    PBAuctionBuyReqCmd = true,
+    PBAuctionTakeOffProductReqCmd = true,
+    PBHeavenlyRewardCoinClaimReqCmd = true,
+    PBApplyBillOrderReqCmd = true,
+    PBCheckBillOrderReqCmd = true,
+    PBGetRewardReqCmd = true,
+    PBDelMailReqCmd = true,
+    PBGetMissionRewardReqCmd = true,
+    PBGetVitalityAwardReqCmd = true,
+    PBRrefreshMissionReqCmd = true,
+    PBGetGradeRewardReqCmd = true,
+    PBRoleWearEquipReqCmd = true,
+    PBRoleTakeOffEquipReqCmd = true,
+    PBRoleUnlockEquipSchemeReqCmd = true,
+    PBRoleSwitchEquipSchemeReqCmd = true,
+    PBRoleWearSkinReqCmd = true,
+    PBRoleChangeEmojiReqCmd = true,
+    PBChangeBattleRoleReqCmd = true,
+    PBRoleSkillUpStarReqCmd = true,
+    PBRoleGetUpLvRewardReqCmd = true,
+    PBRoleStudyBookReqCmd = true,
+    PBRoleSkillCompositeReqCmd = true,
+    PBRoleSkillSwitchReqCmd = true,
+    PBRoleEquipmentRepairReqCmd = true,
+    PBRoleEquipmentStrongRepairReqCmd = true,
+    PBOpenChosenTreasureChestReqCmd = true,
+    PBBuyChosenTreasureChestTicketReqCmd = true,
+    PBGetChosenTreasureChestGiftReqCmd = true,
+    PBAweItemUpLvReqCmd = true,
+    PBGodsUnlockReqCmd = true,
+    PBGodsUpLvReqCmd = true,
+    PBGodsBlockUnlockReqCmd = true,
+    PBGodsWearOrTakeoffReqCmd = true,
+    PBGodsBurnIncenseReqCmd = true,
+    PBUnlockSeasonPassReqCmd = true,
+    PBGetSeasonPassRewardReqCmd = true,
+}
+
 moon.raw_dispatch("C2S", function(msg)
     local name, req = protocol.decode(moon.decode(msg, "B"))
     for key, MessagePack in ipairs(req.messages) do
@@ -81,6 +142,7 @@ moon.raw_dispatch("C2S", function(msg)
 
             local fn = command[subname]
             moon.async(function()
+                local scope <close> = STATE_MUTATE_ECON_CMDS[subname] and econ_lock() or nil
                 local ok, res = xpcall(fn, debug.traceback, reqmsg)
                 --
                 if not ok then

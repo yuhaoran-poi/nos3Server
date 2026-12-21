@@ -502,6 +502,9 @@ function Citymgr.ApplySwitchCity(uid, cityid)
         local scope <close> = lock_run()
 
         local now_city = context.citys[cityid]
+        if not now_city then
+            return { code = ErrorCode.CityNotFound, error = "主城不存在", cityid = cityid }
+        end
         if now_city.now_num >= max_num then
             return { code = ErrorCode.CityFull, error = "主城已满", cityid = cityid }
         end
