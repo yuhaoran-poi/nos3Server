@@ -18,7 +18,10 @@ local context = ...
 local scripts = context.scripts
 
 local MAX_SEARCH_IDS_COUNT = 100
+local MAX_SEARCH_CONFIG_IDS_COUNT = 500
 local TRADE_LOG_MAX_COUNT = 100
+local MAX_TRADE_PRICE = 1000000000
+local MAX_TRADE_NUM = 1000000
 
 ---@class Trade
 local Trade = {}
@@ -248,6 +251,11 @@ function Trade.SearchTradeRecordWithIds(ids, sort_type, start_idx)
 end
 
 function Trade.OnTradeTakeDownMail(trade_product, now_state, positive)
+    -- 身份闸门: 寄回邮件只发给卖家本人, 防错投
+    if not trade_product or trade_product.seller_uid ~= context.uid then
+        return
+    end
+
     local trade_cfg = GameCfg.TransactionConfig[1]
     if not trade_cfg or not trade_cfg.unsell_email or not trade_cfg.expire_email then
         moon.error(string.format("OnTradeTakeDownMail trade_cfg not found = %s", trade_product))
@@ -290,9 +298,27 @@ function Trade.OnTradeTakeDownMail(trade_product, now_state, positive)
             return
         end
     end
+
+    -- 清理玩家内存中的在售列表与槽位占用（在线过期下架）
+    local player_trade_data = scripts.UserModel.GetTradeData()
+    if player_trade_data and player_trade_data.product_list[trade_product.trade_id] then
+        player_trade_data.product_list[trade_product.trade_id] = nil
+        for idx, trade_id in ipairs(player_trade_data.simple_info.trade_ids) do
+            if trade_id == trade_product.trade_id then
+                table.remove(player_trade_data.simple_info.trade_ids, idx)
+                break
+            end
+        end
+        scripts.UserModel.AddDirtyModule("Trade")
+    end
 end
 
 function Trade.OnTradeLogSaleMail(trade_log, need_save)
+    -- 身份闸门: 卖家收钱邮件只发给卖家本人, 防错投
+    if not trade_log or trade_log.seller_uid ~= context.uid then
+        return
+    end
+
     if trade_log.send_mail ~= 0 then
         moon.error(string.format("OnTradeLogSaleMail trade_log.send_mail not 0 trade_log = %s",
             json.pretty_encode(trade_log)))
@@ -436,8 +462,9 @@ function Trade.OnTradeLogListSaleMail(trade_log_list, need_save)
             for log_id, trade_log in pairs(trade_logs) do
                 local missing = missing_fields(trade_log)
                 if #missing > 0 then
-                    -- 字段缺失,记录并跳过
+                    -- 字段缺失,记录并跳过，同时加入 notify 列表标记已处理，避免下次登录死循环卡死正常收款
                     table.insert(skip_log_ids, log_id)
+                    table.insert(notify_log_ids, log_id)
                     total_skip_count = total_skip_count + 1
                     moon.warn(string.format(
                         "OnTradeLogListSaleMail skip trade_log due to missing fields: " ..
@@ -456,40 +483,45 @@ function Trade.OnTradeLogListSaleMail(trade_log_list, need_save)
             -- 该 config_id 处理完成,打一条汇总(便于核对账目)
             if #skip_log_ids > 0 then
                 moon.warn(string.format(
-                    "OnTradeLogListSaleMail config_id=%s summary: process=%d, skip=%d, skip_log_ids=[%s]",
-                    tostring(config_id), #price_map - #skip_log_ids, #skip_log_ids,
+                    "OnTradeLogListSaleMail config_id=%s summary: skip=%d, skip_log_ids=[%s]",
+                    tostring(config_id), #skip_log_ids,
                     table.concat(skip_log_ids, ",")))
-                return
             end
 
-            per_content_param.num = per_deal_num
-            per_content_param.price = per_deal_price
-            local per_content_param_str = json.encode(per_content_param)
-            table.insert(content_params, per_content_param_str)
+            if per_deal_num > 0 then
+                per_content_param.num = per_deal_num
+                per_content_param.price = per_deal_price
+                local per_content_param_str = json.encode(per_content_param)
+                table.insert(content_params, per_content_param_str)
 
-            total_deal_num = total_deal_num + per_deal_num
-            total_deal_price = total_deal_price + per_deal_price
+                total_deal_num = total_deal_num + per_deal_num
+                total_deal_price = total_deal_price + per_deal_price
+            end
         end
     end
 
-    add_coins[trade_cfg.order_currency] = {
-        coin_id = trade_cfg.order_currency,
-        coin_count = total_deal_price,
-    }
-    local mail_ret = scripts.Mail.RecvImmediateMail(trade_cfg.sell_email, {}, {}, add_coins, content_params)
-    if not mail_ret then
-        moon.error(string.format("OnTradeLogListSaleMail mail_ret false id_price_map = %s",
-            json.pretty_encode(id_price_map)))
-        return
-    end
+    if #content_params > 0 or total_deal_price > 0 then
+        add_coins[trade_cfg.order_currency] = {
+            coin_id = trade_cfg.order_currency,
+            coin_count = total_deal_price,
+        }
+        local mail_ret = scripts.Mail.RecvImmediateMail(trade_cfg.sell_email, {}, {}, add_coins, content_params)
+        if not mail_ret then
+            moon.error(string.format("OnTradeLogListSaleMail mail_ret false id_price_map = %s",
+                json.pretty_encode(id_price_map)))
+            return
+        end
 
-    -- 交易行收益金额(批量汇总的净收益,邮件发送成功后计)
-    if total_deal_price > 0 then
-        scripts.Mission.TriggerCondition(MissionDef.EConditionIds.TRADE_HOUSE_EARN, {}, total_deal_price)
+        -- 交易行收益金额(批量汇总的净收益,邮件发送成功后计)
+        if total_deal_price > 0 then
+            scripts.Mission.TriggerCondition(MissionDef.EConditionIds.TRADE_HOUSE_EARN, {}, total_deal_price)
+        end
     end
 
     -- 通知Trademgr更改邮件发送记录
-    clusterd.send(3999, "trademgr", "Trademgr.UserDealTradeLogList", notify_log_ids)
+    if #notify_log_ids > 0 then
+        clusterd.send(3999, "trademgr", "Trademgr.UserDealTradeLogList", notify_log_ids)
+    end
 
     if need_save then
         for _, trade_log in pairs(trade_log_list) do
@@ -504,17 +536,19 @@ function Trade.OnTradeLogListSaleMail(trade_log_list, need_save)
                     return
                 end
                 local now_num = player_trade_data.product_list[trade_log.trade_id].trade_data.now_num
-                if now_num - trade_log.deal_num <= 0 then
-                    player_trade_data.product_list[trade_log.trade_id] = nil
-                    for idx, trade_id in pairs(player_trade_data.simple_info.trade_ids) do
-                        if trade_id == trade_log.trade_id then
-                            table.remove(player_trade_data.simple_info.trade_ids, idx)
-                            break
+                if trade_log.deal_num ~= nil then
+                    if now_num - trade_log.deal_num <= 0 then
+                        player_trade_data.product_list[trade_log.trade_id] = nil
+                        for idx, trade_id in pairs(player_trade_data.simple_info.trade_ids) do
+                            if trade_id == trade_log.trade_id then
+                                table.remove(player_trade_data.simple_info.trade_ids, idx)
+                                break
+                            end
                         end
+                    else
+                        player_trade_data.product_list[trade_log.trade_id].trade_data.now_num = now_num -
+                            trade_log.deal_num
                     end
-                else
-                    player_trade_data.product_list[trade_log.trade_id].trade_data.now_num = now_num -
-                        trade_log.deal_num
                 end
             end
             table.insert(player_trade_data.log_list, trade_log)
@@ -529,6 +563,11 @@ function Trade.OnTradeLogListSaleMail(trade_log_list, need_save)
 end
 
 function Trade.OnTradeAddLog(trade_log)
+    -- 身份闸门: 买家日志只写给买家本人, 防错投
+    if not trade_log or trade_log.buyer_uid ~= context.uid then
+        return
+    end
+
     local player_trade_data = scripts.UserModel.GetTradeData()
     if not player_trade_data then
         return
@@ -654,8 +693,10 @@ function Trade.PBTradeSaleReqCmd(req)
         or not req.msg.pos
         or not req.msg.sale_num
         or req.msg.sale_num <= 0
+        or req.msg.sale_num > MAX_TRADE_NUM
         or not req.msg.single_price
         or req.msg.single_price <= 0
+        or req.msg.single_price > MAX_TRADE_PRICE
         or not req.msg.sale_ts then
         return context.S2C(context.net_id, CmdCode.PBTradeSaleRspCmd, {
             code = ErrorCode.ParamInvalid,
@@ -879,7 +920,7 @@ function Trade.PBSearchTradeProductReqCmd(req)
 
     if req.msg.config_ids and table.size(req.msg.config_ids) > 0 then
         local trade_cfg = GameCfg.TransactionConfig[1]
-        local max_search_num = MAX_SEARCH_IDS_COUNT
+        local max_search_num = MAX_SEARCH_CONFIG_IDS_COUNT
         if trade_cfg and trade_cfg.collection_num and trade_cfg.collection_num > max_search_num then
             max_search_num = trade_cfg.collection_num
         end
@@ -996,8 +1037,10 @@ function Trade.PBTradeBuyReqCmd(req)
     if not req.msg.config_id
         or not req.msg.buy_num
         or req.msg.buy_num <= 0
+        or req.msg.buy_num > MAX_TRADE_NUM
         or not req.msg.buy_max_price
-        or req.msg.buy_max_price <= 0 then
+        or req.msg.buy_max_price <= 0
+        or req.msg.buy_max_price > MAX_TRADE_PRICE then
         return context.S2C(context.net_id, CmdCode.PBTradeBuyRspCmd, {
             code = ErrorCode.ParamInvalid,
             error = "无效请求参数",
@@ -1244,7 +1287,18 @@ function Trade.PBTradeTakeOffProductReqCmd(req)
 
     local res, err = clusterd.call(3999, "trademgr", "Trademgr.TakeOffProduct", context.uid, req.msg.trade_id)
     if err or res ~= ErrorCode.None then
-        moon.error(string.format("Trade.PBTradeTakeOffProductReqCmd Trademgr.TakeOffProduct err:%s", err))
+        moon.error(string.format("Trade.PBTradeTakeOffProductReqCmd Trademgr.TakeOffProduct err:%s res:%s",
+            tostring(err), tostring(res)))
+        if not err and res == ErrorCode.TradeProductNotExist then
+            player_trade_data.product_list[req.msg.trade_id] = nil
+            for idx, trade_id in ipairs(player_trade_data.simple_info.trade_ids) do
+                if trade_id == req.msg.trade_id then
+                    table.remove(player_trade_data.simple_info.trade_ids, idx)
+                    break
+                end
+            end
+            Trade.SaveTradeInfoNow()
+        end
         return context.S2C(context.net_id, CmdCode.PBTradeTakeOffProductRspCmd, {
             code = ErrorCode.TradeTakeOffError,
             error = "下架商品出错",
@@ -1364,7 +1418,8 @@ function Trade.PBTradeBuyComplexReqCmd(req)
     -- 参数验证
     if not req.msg.uid
         or not req.msg.buy_prods
-        or table.size(req.msg.buy_prods) == 0 then
+        or table.size(req.msg.buy_prods) == 0
+        or table.size(req.msg.buy_prods) > 100 then
         return context.S2C(context.net_id, CmdCode.PBTradeBuyComplexRspCmd, {
             code = ErrorCode.ParamInvalid,
             error = "无效请求参数",
@@ -1374,14 +1429,23 @@ function Trade.PBTradeBuyComplexReqCmd(req)
     for config_id, buy_prod in pairs(req.msg.buy_prods) do
         if not buy_prod.buy_num
             or buy_prod.buy_num <= 0
+            or buy_prod.buy_num > MAX_TRADE_NUM
             or not buy_prod.buy_max_price
-            or buy_prod.buy_max_price <= 0 then
+            or buy_prod.buy_max_price <= 0
+            or buy_prod.buy_max_price > MAX_TRADE_PRICE then
             return context.S2C(context.net_id, CmdCode.PBTradeBuyComplexRspCmd, {
                 code = ErrorCode.ParamInvalid,
                 error = "无效请求参数",
                 uid = context.uid,
             }, req.msg_context.stub_id)
         end
+    end
+
+    local user_attr = scripts.UserModel.GetUserAttr()
+    if (user_attr and user_attr.is_demo and user_attr.is_demo == 1)
+        or (user_attr and user_attr.ban_trade_ts and user_attr.ban_trade_ts > moon.time()) then
+        return context.S2C(context.net_id, CmdCode.PBTradeBuyComplexRspCmd,
+            { code = ErrorCode.TradeItemNotAllowed, error = "账号不允许交易", uid = context.uid }, req.msg_context.stub_id)
     end
 
     local trade_cfg = GameCfg.TransactionConfig[1]
@@ -1478,18 +1542,24 @@ function Trade.PBTradeBuyComplexReqCmd(req)
                     get_itemid = bind_cfg.id_bind
                 end
             end
-            add_list[get_itemid] = {
-                id = get_itemid,
-                count = res.data.total_real_buy_num,
-                pos = 0,
-            }
+            if add_list[get_itemid] then
+                add_list[get_itemid].count = add_list[get_itemid].count + res.data.total_real_buy_num
+            else
+                add_list[get_itemid] = {
+                    id = get_itemid,
+                    count = res.data.total_real_buy_num,
+                    pos = 0,
+                }
+            end
             buy_id_num_ret[config_id] = res.data.total_real_buy_num
         end
 
         lock_coin_count = res.data.remain_coin
         if lock_coin_count <= 0 then
-            moon.error(string.format("Trade.PBTradeBuyComplexReqCmd remain_coin<=0 add_list:%s",
-            json.pretty_encode(add_list)))
+            if lock_coin_count < 0 then
+                moon.error(string.format("Trade.PBTradeBuyComplexReqCmd remain_coin<0 add_list:%s",
+                    json.pretty_encode(add_list)))
+            end
             break
         end
     end
@@ -1586,7 +1656,7 @@ function Trade.PBTradeBuyComplexReqCmd(req)
         error = "购买商品成功",
         uid = context.uid,
         buy_id_num = {},
-        buy_total_price = cost_coins[trade_cfg.order_currency].coin_count,
+        buy_total_price = -cost_coins[trade_cfg.order_currency].coin_count,
     }
     if use_mail then
         msg_ret.code = ErrorCode.TradeMailSend
@@ -1621,7 +1691,7 @@ function Trade.PBSearchTradeProductOnSaleReqCmd(req)
 
     if req.msg.config_ids and table.size(req.msg.config_ids) > 0 then
         local trade_cfg = GameCfg.TransactionConfig[1]
-        local max_search_num = MAX_SEARCH_IDS_COUNT
+        local max_search_num = MAX_SEARCH_CONFIG_IDS_COUNT
         if trade_cfg and trade_cfg.collection_num and trade_cfg.collection_num > max_search_num then
             max_search_num = trade_cfg.collection_num
         end

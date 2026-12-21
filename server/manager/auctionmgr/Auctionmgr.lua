@@ -287,7 +287,10 @@ function Auctionmgr.AddAuctionProduct(req_data)
         return 0
     end
     local product_data = req_data.product_data
+    -- 先分配 auction_id 再落库: Database.addauctionproduct 内部是 moon.call, 会让出协程,
+    -- 若把自增放在调用之后, 并发上架会分配相同 auction_id 触发主键冲突(mysql errno 1062)
     product_data.auction_id = Auctionmgr.now_auction_id
+    Auctionmgr.now_auction_id = Auctionmgr.now_auction_id + 1
     -- 添加到交易行商品表
     local ret_rows = Database.addauctionproduct(context.addr_db_game, product_data, req_data.condition1,
         req_data.condition2, req_data.condition3, req_data.condition4, req_data.condition5, req_data.custom_conditions1,
@@ -298,9 +301,8 @@ function Auctionmgr.AddAuctionProduct(req_data)
 
     local scope <close> = lock_auction_data()
 
-    Auctionmgr.now_auction_id = Auctionmgr.now_auction_id + 1
     Auctionmgr.product_endts[product_data.auction_id] = product_data.end_ts
-    if Auctionmgr.min_endts > product_data.end_ts then
+    if Auctionmgr.min_endts == 0 or Auctionmgr.min_endts > product_data.end_ts then
         Auctionmgr.min_endts = product_data.end_ts
     end
     Auctionmgr.product_list[product_data.auction_id] = product_data
@@ -327,9 +329,23 @@ function Auctionmgr.BuyAuctionProduct(buyer_uid, auction_id, uniqid, buy_price)
         return {code = ErrorCode.TradeProductNotExist}
     end
     local product_data = Auctionmgr.product_list[auction_id]
+    local now_ts = moon.time()
+    if now_ts >= product_data.end_ts then
+        return { code = ErrorCode.TradeProductNotExist }
+    end
+    if product_data.uniqid ~= uniqid then
+        return { code = ErrorCode.TradeProductNotExist }
+    end
+    if product_data.seller_uid == buyer_uid then
+        return { code = ErrorCode.TradeBuyError }
+    end
+    if product_data.auction_data.buyer_uid == buyer_uid then
+        return { code = ErrorCode.TradeBuyError }
+    end
     -- 判断价格是否允许,最低价,向上取整
+    -- 无人出价时允许按起拍价出价，已有出价者时按 cur_price * bid_percentage 计算最低加价
     local floor_price = product_data.auction_data.start_price
-    if product_data.auction_data.cur_price > 0 then
+    if product_data.auction_data.buyer_uid > 0 and product_data.auction_data.cur_price > 0 then
         floor_price = math.ceil(product_data.auction_data.cur_price * auction_cfg.bid_percentage / 10000)
     end
     if floor_price > product_data.auction_data.buyout_price then
@@ -343,7 +359,6 @@ function Auctionmgr.BuyAuctionProduct(buyer_uid, auction_id, uniqid, buy_price)
         real_buy_price = product_data.auction_data.buyout_price
     end
 
-    local now_ts = moon.time()
     -- 记录旧拍卖者,准备退回
     local old_buy_price = product_data.auction_data.cur_price
     local old_buyer_uid = product_data.auction_data.buyer_uid
@@ -439,6 +454,17 @@ function Auctionmgr.TakeOffProduct(uid, auction_id)
             return ErrorCode.TradeProductNotSeller
         end
 
+        -- 先同步执行 MySQL CAS 将 ON_SALE(1) 置为 TAKE_DOWNING(2)，防异步消息丢失导致永久僵尸商品
+        local ret = Database.updateauctionproduct(context.addr_db_game, auction_id,
+            { state = AuctionDef.StateType.ON_SALE }, { state = AuctionDef.StateType.TAKE_DOWNING }, true)
+        if ret ~= 1 then
+            moon.error(string.format("Auctionmgr.TakeOffProduct CAS err auction_id=%d uid=%d ret=%s",
+                auction_id, uid, tostring(ret)))
+            return ErrorCode.TradeTakeOffError
+        end
+
+        product_data.state = AuctionDef.StateType.TAKE_DOWNING
+
         if product_data.auction_data.buyer_uid > 0 then
             local now_ts = moon.time()
             -- 给失败的买家退回邮件
@@ -456,7 +482,7 @@ function Auctionmgr.TakeOffProduct(uid, auction_id)
         end
 
         context.send_user(product_data.seller_uid, "Auction.OnAuctionTakeDownMail", product_data,
-            AuctionDef.StateType.ON_SALE, true)
+            AuctionDef.StateType.TAKE_DOWNING, true)
 
         Auctionmgr.product_list[auction_id] = nil
         Auctionmgr.product_endts[auction_id] = nil

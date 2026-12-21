@@ -17,7 +17,10 @@ local context = ...
 local scripts = context.scripts
 
 local MAX_SEARCH_IDS_COUNT = 10
+local MAX_SEARCH_CONFIG_IDS_COUNT = 500
+local MAX_SEARCH_RETURN_NUM = 2000
 local TRADE_LOG_MAX_COUNT = 100
+local MAX_AUCTION_PRICE = 1000000000
 
 ---@class Auction
 local Auction = {}
@@ -116,6 +119,9 @@ function Auction.SearchAuctionWitchConditions(state_type, condition1, condition2
     if not AuctionDef.SortDescribe[sort_type] then
         return ErrorCode.SearchProductTypeErr
     end
+    if start_idx < 0 then
+        return ErrorCode.SearchProductStartErr
+    end
 
     local auction_products = Database.getauctionwithconditions(context.addr_db_user, state_type, condition1, condition2,
         condition3, condition4, condition5, custome_conditions1, custome_condition2, AuctionDef.SortDescribe[sort_type],
@@ -168,6 +174,12 @@ function Auction.OnAuctionFailMail(wait_data)
         return
     end
 
+    local del_cnt = Database.RedisDelAuctionWaitMailSync(context.addr_db_redis, context.uid, wait_data.auction_id,
+        wait_data.price)
+    if del_cnt <= 0 then
+        return
+    end
+
     local add_coins = {}
     add_coins[auction_cfg.order_currency] = {
         coin_id = auction_cfg.order_currency,
@@ -178,10 +190,9 @@ function Auction.OnAuctionFailMail(wait_data)
     local mail_ret = scripts.Mail.RecvImmediateMail(auction_cfg.failed_email, {}, {}, add_coins, content_params)
     if not mail_ret then
         moon.error(string.format("OnAuctionFailMail mail_ret false wait_data = %s", json.pretty_encode(wait_data)))
+        Database.RedisSetAuctionWaitMail(context.addr_db_redis, wait_data)
         return
     end
-
-    Database.RedisDelAuctionWaitMail(context.addr_db_redis, context.uid, wait_data.auction_id, wait_data.price)
 
     -- 发送提示消息
     if wait_data.win_uid and wait_data.win_uid == 0 then
@@ -235,6 +246,19 @@ function Auction.OnAuctionTakeDownMail(auction_product, now_state, positive)
                 json.pretty_encode(auction_product)))
             return
         end
+    end
+
+    -- 清理玩家内存中的在售列表与槽位占用（在线过期下架）
+    local player_auction_data = scripts.UserModel.GetAuctionData()
+    if player_auction_data and player_auction_data.product_list[auction_product.auction_id] then
+        player_auction_data.product_list[auction_product.auction_id] = nil
+        for idx, auction_id in ipairs(player_auction_data.simple_info.auction_ids) do
+            if auction_id == auction_product.auction_id then
+                table.remove(player_auction_data.simple_info.auction_ids, idx)
+                break
+            end
+        end
+        Auction.SaveAuctionInfoNow()
     end
 end
 
@@ -432,8 +456,10 @@ function Auction.PBAuctionSaleReqCmd(req)
         or not req.msg.pos
         or not req.msg.start_price
         or req.msg.start_price <= 0
+        or req.msg.start_price > MAX_AUCTION_PRICE
         or not req.msg.buyout_price
         or req.msg.buyout_price <= 0
+        or req.msg.buyout_price > MAX_AUCTION_PRICE
         or req.msg.start_price > req.msg.buyout_price
         or not req.msg.sale_ts then
         return context.S2C(context.net_id, CmdCode.PBAuctionSaleRspCmd, {
@@ -680,6 +706,7 @@ function Auction.PBAuctionSaleReqCmd(req)
 
         product_data.auction_id = res
         player_auction_data.product_list[product_data.auction_id] = product_data
+        player_auction_data.simple_info.can_onsale_cnt = math.max(0, player_auction_data.simple_info.can_onsale_cnt - 1)
         table.insert(player_auction_data.simple_info.auction_ids, product_data.auction_id)
     end
 
@@ -714,7 +741,7 @@ function Auction.PBSearchAuctionProductReqCmd(req)
     end
 
     if req.msg.config_ids and table.size(req.msg.config_ids) > 0 then
-        local max_search_num = MAX_SEARCH_IDS_COUNT
+        local max_search_num = MAX_SEARCH_CONFIG_IDS_COUNT
         if auction_cfg and auction_cfg.collection_num and auction_cfg.collection_num > max_search_num then
             max_search_num = auction_cfg.collection_num
         end
@@ -727,7 +754,7 @@ function Auction.PBSearchAuctionProductReqCmd(req)
         end
 
         local errcode, auction_products = Auction.SearchAuctionWithIds(AuctionDef.StateType.ON_SALE, req.msg.config_ids,
-            req.msg.sort_type, req.msg.start_idx, 100)
+            req.msg.sort_type, req.msg.start_idx, MAX_SEARCH_RETURN_NUM)
         if errcode ~= ErrorCode.None then
             return context.S2C(context.net_id, CmdCode.PBSearchAuctionProductRspCmd, {
                 code = errcode,
@@ -754,7 +781,7 @@ function Auction.PBSearchAuctionProductReqCmd(req)
 
         local errcode, auction_products = Auction.SearchAuctionWitchConditions(AuctionDef.StateType.ON_SALE,
             req.msg.condition1, req.msg.condition2, req.msg.condition3, req.msg.condition4, req.msg.condition5,
-            req.msg.custom_conditions1, req.msg.custom_condition2, req.msg.sort_type, req.msg.start_idx, 100)
+            req.msg.custom_conditions1, req.msg.custom_condition2, req.msg.sort_type, req.msg.start_idx, MAX_SEARCH_RETURN_NUM)
         if errcode ~= ErrorCode.None then
             return context.S2C(context.net_id, CmdCode.PBSearchAuctionProductRspCmd, {
                 code = errcode,
@@ -778,7 +805,8 @@ function Auction.PBAuctionBuyReqCmd(req)
     if not req.msg.auction_id
         or not req.msg.uniqid
         or not req.msg.buy_price
-        or req.msg.buy_price <= 0 then
+        or req.msg.buy_price <= 0
+        or req.msg.buy_price > MAX_AUCTION_PRICE then
         return context.S2C(context.net_id, CmdCode.PBAuctionBuyRspCmd, {
             code = ErrorCode.ParamInvalid,
             error = "无效请求参数",
@@ -825,7 +853,7 @@ function Auction.PBAuctionBuyReqCmd(req)
     end
     -- 校验玩家身上货币是否足够
     local coin_count = scripts.Bag.GetCoinCount(auction_cfg.order_currency)
-    if coin_count <= req.msg.buy_price then
+    if coin_count < req.msg.buy_price then
         return context.S2C(context.net_id, CmdCode.PBAuctionBuyRspCmd, {
             code = ErrorCode.CoinNotEnough,
             error = "货币不足",
@@ -950,7 +978,18 @@ function Auction.PBAuctionTakeOffProductReqCmd(req)
 
     local res, err = clusterd.call(3999, "auctionmgr", "Auctionmgr.TakeOffProduct", context.uid, req.msg.auction_id)
     if err or res ~= ErrorCode.None then
-        moon.error(string.format("Auction.PBAuctionTakeOffProductReqCmd Auctionmgr.TakeOffProduct err:%s", err))
+        moon.error(string.format("Auction.PBAuctionTakeOffProductReqCmd Auctionmgr.TakeOffProduct err:%s res:%s",
+            tostring(err), tostring(res)))
+        if not err and res == ErrorCode.TradeProductNotExist then
+            player_auction_data.product_list[req.msg.auction_id] = nil
+            for idx, auction_id in ipairs(player_auction_data.simple_info.auction_ids) do
+                if auction_id == req.msg.auction_id then
+                    table.remove(player_auction_data.simple_info.auction_ids, idx)
+                    break
+                end
+            end
+            Auction.SaveAuctionInfoNow()
+        end
         return context.S2C(context.net_id, CmdCode.PBAuctionTakeOffProductRspCmd, {
             code = ErrorCode.TradeTakeOffError,
             error = "下架商品出错",

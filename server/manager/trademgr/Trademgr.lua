@@ -50,10 +50,15 @@ function Trademgr.Init()
         while true do
             moon.sleep(3000) -- 每3秒检查一次
             if Trademgr.load_finish then
-                Trademgr.CheckEndts()
-                Trademgr.UpdateChangeTradeRecords()
-                Trademgr.TakeDownProduct()
-                Trademgr.RecycleProduct()
+                local ok, err = xpcall(function()
+                    Trademgr.CheckEndts()
+                    Trademgr.UpdateChangeTradeRecords()
+                    Trademgr.TakeDownProduct()
+                    Trademgr.RecycleProduct()
+                end, debug.traceback)
+                if not ok then
+                    moon.error("Trademgr.CheckEndts polling error:\n", err)
+                end
             end
         end
     end)
@@ -62,8 +67,13 @@ function Trademgr.Init()
         while true do
             moon.sleep(1000) -- 每1秒检查一次
             if Trademgr.load_finish then
-                Trademgr.UpdateProductNumState()
-                Trademgr.AddTradeLog()
+                local ok, err = xpcall(function()
+                    Trademgr.UpdateProductNumState()
+                    Trademgr.AddTradeLog()
+                end, debug.traceback)
+                if not ok then
+                    moon.error("Trademgr.AddTradeLog polling error:\n", err)
+                end
             end
         end
     end)
@@ -464,17 +474,19 @@ function Trademgr.CheckEndts()
         local remove_trade_ids = {}
         for trade_id, end_ts in pairs(Trademgr.product_endts) do
             if now_ts >= end_ts then
-                Trademgr.take_down_trade_ids[trade_id] = {
-                    config_id = Trademgr.product_list[trade_id].config_id,
-                    state = TradeDef.StateType.TAKE_DOWNING,
-                }
-                table.insert(remove_trade_ids, trade_id)
-
-                if Trademgr.product_list[trade_id] then
-                    local product_simple_data = Trademgr.product_list[trade_id]
+                local product_simple_data = Trademgr.product_list[trade_id]
+                if product_simple_data then
+                    Trademgr.take_down_trade_ids[trade_id] = {
+                        config_id = product_simple_data.config_id,
+                        state = TradeDef.StateType.TAKE_DOWNING,
+                    }
                     Trademgr.ChangeTradeRecord(product_simple_data)
                     Trademgr.product_list[trade_id] = nil
+                    Trademgr.wait_recycle_trades[trade_id] = nil
+                else
+                    moon.warn("CheckEndts orphan product_endts cleaned", "trade_id", trade_id)
                 end
+                table.insert(remove_trade_ids, trade_id)
             else
                 if Trademgr.min_endts < now_ts or Trademgr.min_endts > end_ts then
                     Trademgr.min_endts = end_ts
@@ -538,14 +550,14 @@ function Trademgr.TakeDownProduct()
         end
     end
     if select_num > 0 then
+        -- 先把待落库的数量/状态变更刷入 DB 队列(FIFO)，确保后续 SELECT 读到最新 now_num，防止到期多退道具
+        Trademgr.UpdateProductNumState()
         local trade_products = Database.gettradeproductwithids(context.addr_db_game, select_trade_ids)
         if trade_products and table.size(trade_products) > 0 then
-            local del_trade_ids = {}
             local close_trade_ids = {}
             local take_down_ids = {}
             local take_down_products = {}
             for _, trade_product in pairs(trade_products) do
-                table.insert(del_trade_ids, trade_product.trade_id)
                 if trade_product.trade_data.now_num == 0 then
                     -- 数量为0，认为是已售罄
                     table.insert(close_trade_ids, trade_product.trade_id)
@@ -565,10 +577,8 @@ function Trademgr.TakeDownProduct()
                     { state = TradeDef.StateType.ON_SALE }, { state = TradeDef.StateType.TAKE_DOWNING }
                 )
             end
-            if table.size(del_trade_ids) > 0 then
-                for _, trade_id in pairs(del_trade_ids) do
-                    Trademgr.take_down_trade_ids[trade_id] = nil
-                end
+            for _, trade_id in ipairs(select_trade_ids) do
+                Trademgr.take_down_trade_ids[trade_id] = nil
             end
             for _, trade_product in pairs(take_down_products) do
                 -- 通知卖家商品已下架
@@ -576,6 +586,11 @@ function Trademgr.TakeDownProduct()
                     context.send_user(trade_product.seller_uid, "Trade.OnTradeTakeDownMail", trade_product,
                         TradeDef.StateType.TAKE_DOWNING, false)
                 end
+            end
+        elseif trade_products ~= nil then
+            -- 查询成功但无在售记录（可能已售罄/已下架），清理 take_down_trade_ids 避免永久重试
+            for _, trade_id in ipairs(select_trade_ids) do
+                Trademgr.take_down_trade_ids[trade_id] = nil
             end
         end
     end
@@ -800,7 +815,7 @@ function Trademgr.AddTradeProduct(req_data)
     end
 
     Trademgr.product_endts[product_data.trade_id] = product_data.end_ts
-    if Trademgr.min_endts > product_data.end_ts then
+    if Trademgr.min_endts == 0 or Trademgr.min_endts > product_data.end_ts then
         Trademgr.min_endts = product_data.end_ts
     end
     Trademgr.product_list[product_data.trade_id] = {
@@ -929,6 +944,7 @@ function Trademgr.BuyTradeProduct(buyer_uid, config_id, buy_num, buy_max_price, 
     table.sort(price_list)
 
     -- 从低到高遍历价格, 凑足buy_num数量, 单价不高于buy_max_price, 总价不高于lock_coin_num
+    local now_ts = moon.time()
     local remain_coin = lock_coin_num
     local total_real_buy_num = 0
     local buy_list = {}
@@ -943,7 +959,7 @@ function Trademgr.BuyTradeProduct(buyer_uid, config_id, buy_num, buy_max_price, 
             if can_buy_num > 0 then
                 for _, trade_id in pairs(price_data.trade_id_list) do
                     local product_data = Trademgr.product_list[trade_id]
-                    if product_data and product_data.trade_data.now_num > 0 then
+                    if product_data and product_data.trade_data.now_num > 0 and product_data.end_ts > now_ts then
                         local cur_num = math.min(can_buy_num, product_data.trade_data.now_num)
                         table.insert(buy_list, {
                             trade_id = trade_id,
@@ -1001,9 +1017,11 @@ function Trademgr.BuyTradeProduct(buyer_uid, config_id, buy_num, buy_max_price, 
         table.insert(Trademgr.add_trade_logs, trade_log)
     end
     -- 根据buy_list修改Trademgr.product_list, Trademgr.product_list和record_info数据
-    local now_ts = moon.time()
     local is_min_price_sold_out = false
-    for _, buy_data in pairs(buy_list) do
+    if not datetime.is_same_day(record_info.update_ts, now_ts) then
+        Trademgr.UpdateSaleNum(record_info, now_ts)
+    end
+    for _, buy_data in ipairs(buy_list) do
         local product_data = Trademgr.product_list[buy_data.trade_id]
         if product_data then
             product_data.trade_data.sale_num = product_data.trade_data.sale_num + buy_data.num
@@ -1020,7 +1038,7 @@ function Trademgr.BuyTradeProduct(buyer_uid, config_id, buy_num, buy_max_price, 
             local price_data = record_info.price_to_num[buy_data.price]
             if price_data then
                 price_data.now_num = price_data.now_num - buy_data.num
-                if price_data.now_num == 0 then
+                if price_data.now_num <= 0 then
                     is_min_price_sold_out = true
                     record_info.min_price = 0
                     record_info.min_price_num = 0
@@ -1043,6 +1061,7 @@ function Trademgr.BuyTradeProduct(buyer_uid, config_id, buy_num, buy_max_price, 
             if product_data.state == TradeDef.StateType.CLOSE then
                 Trademgr.product_endts[buy_data.trade_id] = nil
                 Trademgr.product_list[buy_data.trade_id] = nil
+                Trademgr.wait_recycle_trades[buy_data.trade_id] = nil
                 -- 从redis中删除商品
                 Database.RedisDelProductData(context.addr_db_redis, { buy_data.trade_id })
             else
@@ -1148,29 +1167,64 @@ end
 function Trademgr.TakeOffProduct(uid, trade_id)
     local scope <close> = lock_trade_data()
 
-    if Trademgr.product_list[trade_id] then
-        moon.debug(string.format("TakeOffProduct trade_id=%d", trade_id))
-        local product_simple_data = Trademgr.product_list[trade_id]
-        if product_simple_data.seller_uid ~= uid then
-            return ErrorCode.TradeProductNotSeller
-        end
-        Trademgr.ChangeTradeRecord(product_simple_data)
-        Trademgr.product_list[trade_id] = nil
-        Trademgr.product_endts[trade_id] = nil
-        -- 从redis中删除商品
-        Database.RedisDelProductData(context.addr_db_redis, {trade_id})
-
-        local trade_products = Database.gettradeproductwithids(context.addr_db_game, { trade_id })
-        if trade_products and #trade_products == 1 then
-            local trade_product = trade_products[1]
-            -- GM_UID不会主动下架
-            context.send_user(trade_product.seller_uid, "Trade.OnTradeTakeDownMail", trade_product,
-                TradeDef.StateType.ON_SALE, true)
-            return ErrorCode.None
-        end
+    local product_simple_data = Trademgr.product_list[trade_id]
+    if not product_simple_data then
+        return ErrorCode.TradeProductNotExist
     end
-    
-    return ErrorCode.TradeProductNotExist
+    if product_simple_data.seller_uid ~= uid then
+        return ErrorCode.TradeProductNotSeller
+    end
+    if not product_simple_data.trade_data or product_simple_data.trade_data.now_num <= 0 then
+        return ErrorCode.TradeProductNotExist
+    end
+
+    moon.debug(string.format("TakeOffProduct trade_id=%d now_num=%d sale_num=%d",
+        trade_id, product_simple_data.trade_data.now_num, product_simple_data.trade_data.sale_num))
+
+    -- 先摘除该商品的待异步写库记录，防旧状态覆盖 CAS 结果（严格锁序：lock_trade_data -> lock_trade_log）
+    do
+        local short_scope <close> = lock_trade_log()
+        Trademgr.change_product_num_state[trade_id] = nil
+    end
+
+    -- 同步执行 MySQL CAS 将 ON_SALE(1) 置为 TAKE_DOWNING(2) 并写入权威 sale_num/now_num，防刷道具和僵尸商品
+    local ret = Database.updatetradeproduct(context.addr_db_game, trade_id,
+        { state = TradeDef.StateType.ON_SALE },
+        {
+            state = TradeDef.StateType.TAKE_DOWNING,
+            sale_num = product_simple_data.trade_data.sale_num,
+            now_num = product_simple_data.trade_data.now_num,
+        }, true)
+    if ret ~= 1 then
+        moon.error(string.format("Trademgr.TakeOffProduct CAS err trade_id=%d uid=%d ret=%s",
+            trade_id, uid, tostring(ret)))
+        return ErrorCode.TradeTakeOffError
+    end
+
+    Trademgr.ChangeTradeRecord(product_simple_data)
+    Trademgr.product_list[trade_id] = nil
+    Trademgr.product_endts[trade_id] = nil
+    Trademgr.wait_recycle_trades[trade_id] = nil
+    -- 从redis中删除商品
+    Database.RedisDelProductData(context.addr_db_redis, { trade_id })
+
+    local trade_product = {
+        trade_id = product_simple_data.trade_id,
+        config_id = product_simple_data.config_id,
+        total_num = product_simple_data.total_num,
+        seller_uid = product_simple_data.seller_uid,
+        end_ts = product_simple_data.end_ts,
+        state = TradeDef.StateType.TAKE_DOWNING,
+        trade_data = {
+            single_price = product_simple_data.trade_data.single_price,
+            sale_num = product_simple_data.trade_data.sale_num,
+            now_num = product_simple_data.trade_data.now_num,
+        },
+    }
+    -- GM_UID不会主动下架
+    context.send_user(product_simple_data.seller_uid, "Trade.OnTradeTakeDownMail", trade_product,
+        TradeDef.StateType.TAKE_DOWNING, true)
+    return ErrorCode.None
 end
 
 -- function Trademgr.AddAuctionProduct(req_data)
