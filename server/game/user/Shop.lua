@@ -180,7 +180,7 @@ function Shop.PBShopAddBuyCarReqCmd(req)
 
     local shops = scripts.UserModel.GetShopData()
     if not shops then
-        return context.S2C(context.net_id, CmdCode["PBShopAddBuyCarReqCmd"],
+        return context.S2C(context.net_id, CmdCode["PBShopAddBuyCarRspCmd"],
             { code = ErrorCode.ServerInternalError, error = "数据加载出错", uid = context.uid }, req.msg_context.stub_id)
     end
 
@@ -194,10 +194,12 @@ function Shop.PBShopAddBuyCarReqCmd(req)
     }
 
     local kind_max_cfg = GameCfg.StoreConfig[ShopDef.ShopConfigId.BuyCarKindMax]
-    if not kind_max_cfg or table.size(shops.buy_car_data) + 1 > kind_max_cfg.value then
-        rsp_msg.code = ErrorCode.ShopBuyCarKindOverflow
-        rsp_msg.error = "购物车种类超出限制"
-        return context.S2C(context.net_id, CmdCode.PBShopAddBuyCarRspCmd, rsp_msg, req.msg_context.stub_id)
+    if not shops.buy_car_data[req.msg.product_id] then
+        if not kind_max_cfg or table.size(shops.buy_car_data) + 1 > kind_max_cfg.value then
+            rsp_msg.code = ErrorCode.ShopBuyCarKindOverflow
+            rsp_msg.error = "购物车种类超出限制"
+            return context.S2C(context.net_id, CmdCode.PBShopAddBuyCarRspCmd, rsp_msg, req.msg_context.stub_id)
+        end
     end
 
     local now_buy_car_cnt = shops.buy_car_data[req.msg.product_id] or 0
@@ -222,6 +224,21 @@ function Shop.PBShopAddBuyCarReqCmd(req)
         rsp_msg.code = ErrorCode.ShopBuyInvalid
         rsp_msg.error = "不允许购买"
         return context.S2C(context.net_id, CmdCode.PBShopAddBuyCarRspCmd, rsp_msg, req.msg_context.stub_id)
+    end
+    local has_price1 = product_cfg.price1 and table.size(product_cfg.price1) > 0
+    local has_price2 = product_cfg.price2 and table.size(product_cfg.price2) > 0
+    if not has_price1 and not has_price2 then
+        rsp_msg.code = ErrorCode.ShopBuyInvalid
+        rsp_msg.error = "不允许购买"
+        return context.S2C(context.net_id, CmdCode.PBShopAddBuyCarRspCmd, rsp_msg, req.msg_context.stub_id)
+    end
+    for config_id, _ in pairs(product_cfg.prop or {}) do
+        if RoleDef.RoleDefine.RoleID.Start <= config_id
+            and config_id <= RoleDef.RoleDefine.RoleID.End then
+            rsp_msg.code = ErrorCode.ShopBuyInvalid
+            rsp_msg.error = "商城不允许解锁角色"
+            return context.S2C(context.net_id, CmdCode.PBShopAddBuyCarRspCmd, rsp_msg, req.msg_context.stub_id)
+        end
     end
 
     shops.buy_car_data[req.msg.product_id] = now_buy_car_cnt + req.msg.product_num
@@ -350,13 +367,16 @@ function Shop.PBShopBuyReqCmd(req)
             table.insert(product_id_num, selecbuy)
         end
     else
+        local car_need_cnt = {}
         for _, selecbuy in pairs(req.msg.buy_id_num) do
+            local need = (car_need_cnt[selecbuy.product_id] or 0) + selecbuy.product_num
             if not shops.buy_car_data[selecbuy.product_id]
-                or selecbuy.product_num > shops.buy_car_data[selecbuy.product_id] then
+                or need > shops.buy_car_data[selecbuy.product_id] then
                 rsp_msg.code = ErrorCode.ShopBuyCarNotExist
                 rsp_msg.error = "购物车不存在"
                 return context.S2C(context.net_id, CmdCode.PBShopBuyRspCmd, rsp_msg, req.msg_context.stub_id)
             end
+            car_need_cnt[selecbuy.product_id] = need
             table.insert(product_id_num, selecbuy)
         end
     end
@@ -367,6 +387,7 @@ function Shop.PBShopBuyReqCmd(req)
     local add_roles = {}
     local server_product_list = {}
     local person_product_list = {}
+    local req_product_cnt = {}
     local buy_data = {}
     local add_treasure_list = {}
     for _, selecbuy in pairs(product_id_num) do
@@ -384,30 +405,28 @@ function Shop.PBShopBuyReqCmd(req)
             or now_ts > product_cfg.validity_time_stamp[2] then
             rsp_msg.code = ErrorCode.ShopBuyInvalid
             rsp_msg.error = "不允许购买"
-            return context.S2C(context.net_id, CmdCode.PBShopAddBuyCarRspCmd, rsp_msg, req.msg_context.stub_id)
+            return context.S2C(context.net_id, CmdCode.PBShopBuyRspCmd, rsp_msg, req.msg_context.stub_id)
         end
+        req_product_cnt[selecbuy.product_id] = (req_product_cnt[selecbuy.product_id] or 0) + selecbuy.product_num
         local now_buy_cnt = shops.buy_product_list[selecbuy.product_id] or 0
         if product_cfg.quota_type ~= ShopDef.ShopQuotaType.NoQuota
-            and now_buy_cnt + selecbuy.product_num > product_cfg.quota_num then
+            and now_buy_cnt + req_product_cnt[selecbuy.product_id] > product_cfg.quota_num then
             rsp_msg.code = ErrorCode.ShopBuyQuotaExceed
             rsp_msg.error = "购买次数超过限购"
             return context.S2C(context.net_id, CmdCode.PBShopBuyRspCmd, rsp_msg, req.msg_context.stub_id)
         end
         if product_cfg.limited_type == ShopDef.ShopLimitType.ServerLimit then
-            server_product_list[selecbuy.product_id] = selecbuy.product_num
+            server_product_list[selecbuy.product_id] = (server_product_list[selecbuy.product_id] or 0) + selecbuy.product_num
         else
-            person_product_list[selecbuy.product_id] = selecbuy.product_num
+            person_product_list[selecbuy.product_id] = (person_product_list[selecbuy.product_id] or 0) + selecbuy.product_num
         end
 
         for config_id, prop_num in pairs(product_cfg.prop) do
             if RoleDef.RoleDefine.RoleID.Start <= config_id
                 and config_id <= RoleDef.RoleDefine.RoleID.End then
-                if prop_num * selecbuy.product_num > 1 or add_roles[config_id] then
-                    rsp_msg.code = ErrorCode.ShopBuyNumError
-                    rsp_msg.error = "购买数量错误"
-                    return context.S2C(context.net_id, CmdCode.PBShopBuyRspCmd, rsp_msg, req.msg_context.stub_id)
-                end
-                add_roles[config_id] = 1
+                rsp_msg.code = ErrorCode.ShopBuyInvalid
+                rsp_msg.error = "商城不允许解锁角色"
+                return context.S2C(context.net_id, CmdCode.PBShopBuyRspCmd, rsp_msg, req.msg_context.stub_id)
             else
                 if not add_list[config_id] then
                     add_list[config_id] = 0
@@ -537,7 +556,9 @@ function Shop.PBShopBuyReqCmd(req)
             rsp_msg.error = "消耗物品不足"
 
             scripts.Bag.RollBackWithChange(bag_change_log)
-            clusterd.send(3999, "shopmgr", "Shopmgr.DelShopServerBuy", server_product_list)
+            if table.size(server_product_list) > 0 then
+                clusterd.send(3999, "shopmgr", "Shopmgr.DelShopServerBuy", server_product_list)
+            end
             return context.S2C(context.net_id, CmdCode.PBShopBuyRspCmd, rsp_msg, req.msg_context.stub_id)
         end
     end
@@ -547,7 +568,9 @@ function Shop.PBShopBuyReqCmd(req)
             rsp_msg.error = "消耗金币不足"
 
             scripts.Bag.RollBackWithChange(bag_change_log)
-            clusterd.send(3999, "shopmgr", "Shopmgr.DelShopServerBuy", server_product_list)
+            if table.size(server_product_list) > 0 then
+                clusterd.send(3999, "shopmgr", "Shopmgr.DelShopServerBuy", server_product_list)
+            end
             return context.S2C(context.net_id, CmdCode.PBShopBuyRspCmd, rsp_msg, req.msg_context.stub_id)
         end
     end
@@ -560,7 +583,9 @@ function Shop.PBShopBuyReqCmd(req)
                 rsp_msg.error = "添加道具失败"
 
                 scripts.Bag.RollBackWithChange(bag_change_log)
-                clusterd.send(3999, "shopmgr", "Shopmgr.DelShopServerBuy", server_product_list)
+                if table.size(server_product_list) > 0 then
+                    clusterd.send(3999, "shopmgr", "Shopmgr.DelShopServerBuy", server_product_list)
+                end
                 return context.S2C(context.net_id, CmdCode.PBShopBuyRspCmd, rsp_msg, req.msg_context.stub_id)
             end
         end
@@ -586,7 +611,9 @@ function Shop.PBShopBuyReqCmd(req)
             rsp_msg.error = "发送邮件失败"
 
             scripts.Bag.RollBackWithChange(bag_change_log)
-            clusterd.send(3999, "shopmgr", "Shopmgr.DelShopServerBuy", server_product_list)
+            if table.size(server_product_list) > 0 then
+                clusterd.send(3999, "shopmgr", "Shopmgr.DelShopServerBuy", server_product_list)
+            end
             return context.S2C(context.net_id, CmdCode.PBShopBuyRspCmd, rsp_msg, req.msg_context.stub_id)
         end
     end
@@ -597,7 +624,9 @@ function Shop.PBShopBuyReqCmd(req)
             rsp_msg.error = "添加货币失败"
 
             scripts.Bag.RollBackWithChange(bag_change_log)
-            clusterd.send(3999, "shopmgr", "Shopmgr.DelShopServerBuy", server_product_list)
+            if table.size(server_product_list) > 0 then
+                clusterd.send(3999, "shopmgr", "Shopmgr.DelShopServerBuy", server_product_list)
+            end
             return context.S2C(context.net_id, CmdCode.PBShopBuyRspCmd, rsp_msg, req.msg_context.stub_id)
         end
     end
@@ -611,7 +640,9 @@ function Shop.PBShopBuyReqCmd(req)
             rsp_msg.error = "角色添加失败"
 
             scripts.Bag.RollBackWithChange(bag_change_log)
-            clusterd.send(3999, "shopmgr", "Shopmgr.DelShopServerBuy", server_product_list)
+            if table.size(server_product_list) > 0 then
+                clusterd.send(3999, "shopmgr", "Shopmgr.DelShopServerBuy", server_product_list)
+            end
             return context.S2C(context.net_id, CmdCode.PBShopBuyRspCmd, rsp_msg, req.msg_context.stub_id)
         end
 
