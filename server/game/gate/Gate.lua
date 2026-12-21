@@ -330,7 +330,7 @@ end
 
 -- 发送系统消息到本gate所有玩家
 function Gate.BroadcastSysChat(channel_msgs)
-    moon.info("BroadcastSysChat channel_msgs = ", channel_msgs)
+    moon.debug("BroadcastSysChat count = ", type(channel_msgs) == "table" and #channel_msgs or 0)
     if next(context.uid_map) == nil then
         return true
     end

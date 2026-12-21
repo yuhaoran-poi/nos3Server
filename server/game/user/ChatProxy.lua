@@ -117,7 +117,7 @@ function ChatProxy.PBChatReqCmd(req)
     local DB = scripts.UserModel.Get()
     local now_ts = moon.time()
     --是否处于禁言状态
-    if user_attr.chat_ban and user_attr.chat_ban_time <= now_ts then
+    if user_attr.chat_ban and (user_attr.chat_ban_time or 0) <= now_ts then
         user_attr.chat_ban = false
         context.re_chat_cnt = 0
         context.chat_repeat_scopes = nil
@@ -222,7 +222,7 @@ function ChatProxy.PBChatReqCmd(req)
             return { code = ErrorCode.GuildNotExist }
         end
     elseif channel_type == ChatEnum.EChannelType.CHANNEL_TYPE_TEAM then --队伍
-        if DB.team.team_id == 0 then
+        if not DB.team or DB.team.team_id == 0 then
             context.R2C(CmdCode.PBChatRspCmd, { code = ErrorCode.TeamNotExist }, req)
             return { code = ErrorCode.TeamNotExist }
         end
@@ -371,6 +371,9 @@ function ChatProxy.PBChatReqCmd(req)
 end
 
 function ChatProxy.OnChatMsg(channel_msgs)
+    if not context.chat_online or not context.net_id or context.net_id == 0 then
+        return
+    end
     moon.debug(string.format("OnChatMsg uid:%d count:%d", context.uid or 0, table.size(channel_msgs)))
 
     local msg = { infos = {} }
@@ -399,10 +402,12 @@ function ChatProxy.OnJoinChannel(channel_type, channel_addr)
     DB.chat_addrs[channel_type] = channel_addr
 end
 
-function ChatProxy.OnLeaveChannel(channel_type)
+function ChatProxy.OnLeaveChannel(channel_type, channel_addr)
     local DB = scripts.UserModel.Get()
     DB.chat_addrs = DB.chat_addrs or {}
-    DB.chat_addrs[channel_type] = nil
+    if not channel_addr or DB.chat_addrs[channel_type] == channel_addr then
+        DB.chat_addrs[channel_type] = nil
+    end
 end
 
 function ChatProxy.Online()

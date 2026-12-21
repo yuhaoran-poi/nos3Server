@@ -108,7 +108,7 @@ end
 function ChatChannel.RemovePlayer(uid)
     local scope <close> = lock()
     context.memember_uids[uid] = nil
-    context.send_user(uid, "ChatProxy.OnLeaveChannel",context.channel_type)
+    context.send_user(uid, "ChatProxy.OnLeaveChannel", context.channel_type, context.channel_addr)
     moon.info("ChatChannel.RemovePlayer uid = ", uid, " channel_id = ", context.channel_id, " channel_type = ", context.channel_type)
     return true
 end
@@ -128,8 +128,9 @@ function ChatChannel.AddMsg(msg)
         table.insert(context.history_msgs, msg)
         prune_history(moon.time())
     end
-    moon.info("ChatChannel.AddMsg msg = ", msg, " channel_id = ", context.channel_id, " channel_type = ",
-    context.channel_type)
+    moon.debug(string.format("ChatChannel.AddMsg channel_id:%s channel_type:%s uid:%s",
+        tostring(context.channel_id), tostring(context.channel_type),
+        tostring(msg and msg.chat_msg and msg.chat_msg.uid)))
     return true
 end
 function ChatChannel.GetHistoryMsgs(uid)
