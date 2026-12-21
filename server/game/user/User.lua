@@ -540,6 +540,17 @@ function User.Init()
             moon.error("User.Init err: return-mail config not active, id=", mail_id_cfg.value)
         end
     end
+
+    -- 合成溢出补发邮件配置自检
+    local composite_mail_cfg = CommonCfgDef.getConf("CompositeOverflowMail")
+    if not composite_mail_cfg then
+        moon.error("User.Init err: CompositeOverflowMail cfg missing, composite overflow mail will fail")
+    else
+        local mail_cfg = GameCfg.ImmediatelyEmailTemplateConfig[composite_mail_cfg.value]
+        if not mail_cfg or mail_cfg.is_active == 0 then
+            moon.error("User.Init err: composite overflow mail config not active, id=", composite_mail_cfg.value)
+        end
+    end
 end
 
 function User.Start()
@@ -2802,6 +2813,52 @@ function User.Composite(composite_cfg, add_roles, add_items, com_item_list)
     return { code = ErrorCode.None, error = "合成成功" }
 end
 
+local function can_send_composite_overflow_mail()
+    local mail_id_cfg = CommonCfgDef.getConf("CompositeOverflowMail")
+    if not mail_id_cfg or not mail_id_cfg.value then
+        moon.error("can_send_composite_overflow_mail CompositeOverflowMail cfg missing")
+        return false
+    end
+    local mail_cfg = GameCfg.ImmediatelyEmailTemplateConfig[mail_id_cfg.value]
+    if not mail_cfg or mail_cfg.is_active == 0 then
+        moon.error("can_send_composite_overflow_mail config not active id=", mail_id_cfg.value)
+        return false
+    end
+    if not scripts.UserModel.GetMails() then
+        moon.error("can_send_composite_overflow_mail GetMails failed")
+        return false
+    end
+    return true
+end
+
+local function send_composite_overflow_mail(stack_items, unstack_items)
+    local mail_id_cfg = CommonCfgDef.getConf("CompositeOverflowMail")
+    if not mail_id_cfg or not mail_id_cfg.value then
+        moon.error("send_composite_overflow_mail CompositeOverflowMail cfg missing")
+        return false
+    end
+
+    local items_simple = {}
+    for item_id, item in pairs(stack_items) do
+        local new_simple_item = ItemDef.newItemSimple()
+        new_simple_item.config_id = item_id
+        new_simple_item.item_count = item.common_info.item_count
+        items_simple[item_id] = new_simple_item
+    end
+    local item_datas = {}
+    for _, item_data in pairs(unstack_items) do
+        table.insert(item_datas, item_data)
+    end
+
+    local mail_ret = scripts.Mail.RecvImmediateMail(mail_id_cfg.value, items_simple, item_datas, {})
+    if not mail_ret then
+        moon.error(string.format("send_composite_overflow_mail failed uid=%d mail_cfg_id=%s",
+            context.uid, tostring(mail_id_cfg.value)))
+        return false
+    end
+    return true
+end
+
 function User.PBSureCompositeReqCmd(req)
     -- 参数验证
     if not req.msg.uid
@@ -2884,14 +2941,6 @@ function User.PBSureCompositeReqCmd(req)
             return context.S2C(context.net_id, CmdCode.PBSureCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
         end
     end
-    if table.size(add_items) > 0 then
-        local err_code = scripts.Bag.CheckEmptyEnough(BagDef.BagType.Cangku, add_items, 0)
-        if err_code ~= ErrorCode.None then
-            rsp_msg.code = err_code
-            rsp_msg.error = "背包空间不足"
-            return context.S2C(context.net_id, CmdCode.PBSureCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
-        end
-    end
 
     local ok, stack_items, unstack_items, deal_coins = false, {}, {}, {}
     if table.size(add_items) > 0 then
@@ -2921,10 +2970,22 @@ function User.PBSureCompositeReqCmd(req)
         end
     end
 
-    if table.size(stack_items) + table.size(unstack_items) > 0 then
-        rsp_msg.code = scripts.Bag.AddItems(BagDef.BagType.Cangku, stack_items, unstack_items, bag_change_log)
-        if rsp_msg.code ~= ErrorCode.None then
+    local space_code = ErrorCode.None
+    local has_out_items = (table.size(stack_items) + table.size(unstack_items) > 0)
+    if has_out_items then
+        -- 扣材料后按实时 baginfo.items 检测空位：计入本次消耗腾出的格子；仍满仓则转邮件补发
+        space_code = scripts.Bag.CheckEmptyFromItems(BagDef.BagType.Cangku, add_items, 0)
+        if space_code == ErrorCode.BagFull then
+            if not can_send_composite_overflow_mail() then
+                scripts.Bag.RollBackWithChange(bag_change_log)
+                rsp_msg.code = ErrorCode.BagFull
+                rsp_msg.error = "背包空间不足"
+                return context.S2C(context.net_id, CmdCode.PBSureCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
+            end
+        elseif space_code ~= ErrorCode.None then
             scripts.Bag.RollBackWithChange(bag_change_log)
+            rsp_msg.code = space_code
+            rsp_msg.error = "背包校验失败"
             return context.S2C(context.net_id, CmdCode.PBSureCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
         end
     end
@@ -2939,14 +3000,34 @@ function User.PBSureCompositeReqCmd(req)
             return context.S2C(context.net_id, CmdCode.PBSureCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
         end
 
-        change_roles[req.msg.roleid] = "AddRole"
+        change_roles[roleid] = "AddRole"
     end
 
-    if table.size(add_items) > 0 and table.size(stack_items) + table.size(unstack_items) == 0 then
+    if table.size(add_items) > 0 and not has_out_items then
         rsp_msg.code = User.SpecialComposite(add_items)
         if rsp_msg.code ~= ErrorCode.None then
             scripts.Bag.RollBackWithChange(bag_change_log)
             return context.S2C(context.net_id, CmdCode.PBSureCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
+        end
+    end
+
+    if has_out_items then
+        if space_code == ErrorCode.None then
+            rsp_msg.code = scripts.Bag.AddItems(BagDef.BagType.Cangku, stack_items, unstack_items, bag_change_log)
+            if rsp_msg.code ~= ErrorCode.None then
+                scripts.Bag.RollBackWithChange(bag_change_log)
+                return context.S2C(context.net_id, CmdCode.PBSureCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
+            end
+        elseif space_code == ErrorCode.BagFull then
+            if not send_composite_overflow_mail(stack_items, unstack_items) then
+                scripts.Bag.RollBackWithChange(bag_change_log)
+                rsp_msg.code = ErrorCode.BagFull
+                rsp_msg.error = "背包空间不足"
+                return context.S2C(context.net_id, CmdCode.PBSureCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
+            end
+            rsp_msg.error = "COMPOSITE_OVERFLOW_MAIL"
+            moon.info(string.format("PBSureCompositeReqCmd warehouse full, sent overflow mail: uid=%d composite_id=%d cnt=%d",
+                context.uid, req.msg.composite_id, req.msg.composite_cnt))
         end
     end
 
@@ -3074,14 +3155,6 @@ function User.PBRandomCompositeReqCmd(req)
             return context.S2C(context.net_id, CmdCode.PBRandomCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
         end
     end
-    if table.size(add_items) > 0 then
-        local err_code = scripts.Bag.CheckEmptyEnough(BagDef.BagType.Cangku, add_items, 0)
-        if err_code ~= ErrorCode.None then
-            rsp_msg.code = err_code
-            rsp_msg.error = "背包空间不足"
-            return context.S2C(context.net_id, CmdCode.PBRandomCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
-        end
-    end
 
     local ok, stack_items, unstack_items, deal_coins = false, {}, {}, {}
     if table.size(add_items) > 0 then
@@ -3111,10 +3184,22 @@ function User.PBRandomCompositeReqCmd(req)
         end
     end
 
-    if table.size(stack_items) + table.size(unstack_items) > 0 then
-        rsp_msg.code = scripts.Bag.AddItems(BagDef.BagType.Cangku, stack_items, unstack_items, bag_change_log)
-        if rsp_msg.code ~= ErrorCode.None then
+    local space_code = ErrorCode.None
+    local has_out_items = (table.size(stack_items) + table.size(unstack_items) > 0)
+    if has_out_items then
+        -- 扣材料后按实时 baginfo.items 检测空位：计入本次消耗腾出的格子；仍满仓则转邮件补发
+        space_code = scripts.Bag.CheckEmptyFromItems(BagDef.BagType.Cangku, add_items, 0)
+        if space_code == ErrorCode.BagFull then
+            if not can_send_composite_overflow_mail() then
+                scripts.Bag.RollBackWithChange(bag_change_log)
+                rsp_msg.code = ErrorCode.BagFull
+                rsp_msg.error = "背包空间不足"
+                return context.S2C(context.net_id, CmdCode.PBRandomCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
+            end
+        elseif space_code ~= ErrorCode.None then
             scripts.Bag.RollBackWithChange(bag_change_log)
+            rsp_msg.code = space_code
+            rsp_msg.error = "背包校验失败"
             return context.S2C(context.net_id, CmdCode.PBRandomCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
         end
     end
@@ -3129,7 +3214,27 @@ function User.PBRandomCompositeReqCmd(req)
             return context.S2C(context.net_id, CmdCode.PBRandomCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
         end
 
-        change_roles[req.msg.roleid] = "AddRole"
+        change_roles[roleid] = "AddRole"
+    end
+
+    if has_out_items then
+        if space_code == ErrorCode.None then
+            rsp_msg.code = scripts.Bag.AddItems(BagDef.BagType.Cangku, stack_items, unstack_items, bag_change_log)
+            if rsp_msg.code ~= ErrorCode.None then
+                scripts.Bag.RollBackWithChange(bag_change_log)
+                return context.S2C(context.net_id, CmdCode.PBRandomCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
+            end
+        elseif space_code == ErrorCode.BagFull then
+            if not send_composite_overflow_mail(stack_items, unstack_items) then
+                scripts.Bag.RollBackWithChange(bag_change_log)
+                rsp_msg.code = ErrorCode.BagFull
+                rsp_msg.error = "背包空间不足"
+                return context.S2C(context.net_id, CmdCode.PBRandomCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
+            end
+            rsp_msg.error = "COMPOSITE_OVERFLOW_MAIL"
+            moon.info(string.format("PBRandomCompositeReqCmd warehouse full, sent overflow mail: uid=%d composite_id=%d cnt=%d",
+                context.uid, req.msg.composite_id, req.msg.composite_cnt))
+        end
     end
 
     if table.size(stack_items) > 0 then

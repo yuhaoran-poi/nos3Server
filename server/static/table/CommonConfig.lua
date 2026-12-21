@@ -51,5 +51,6 @@ return {
 [46] = { id=46,name="RoomKeepAliveMaxCount",value=10,items={} },
 [47] = { id=47,name="RoomQuickJoinCooldown",value=60,items={} },
 [48] = { id=48,name="RoomKeepAliveExtendSec",value=300,items={} },
-[49] = { id=49,name="RoomKeepAliveAllReadyMaxCount",value=3,items={} }
+[49] = { id=49,name="RoomKeepAliveAllReadyMaxCount",value=3,items={} },
+[50] = { id=50,name="CompositeOverflowMail",value=2000025,items={} }
 }

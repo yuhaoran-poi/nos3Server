@@ -2847,6 +2847,71 @@ function Bag.TryEmptyEnough(bagType, add_items, use_pos_num)
     return ret_code
 end
 
+-- 基于实时 baginfo.items 检测是否有足够空位添加道具（纯同步，不依赖延迟同步的 Bag.dataMap）
+-- 适用于已在同一事务内执行过 DelItems 但尚未 SaveAndLog 的场景（如合成消耗腾出空格）
+function Bag.CheckEmptyFromItems(bagType, add_items, use_pos_num)
+    if bagType ~= BagDef.BagType.Cangku
+        and bagType ~= BagDef.BagType.Consume
+        and bagType ~= BagDef.BagType.Booty
+        and bagType ~= BagDef.BagType.Tool then
+        return ErrorCode.BagNotExist
+    end
+
+    local bagdata = scripts.UserModel.GetBagData()
+    if not bagdata or not bagdata[bagType] then
+        return ErrorCode.BagNotExist
+    end
+
+    local baginfo = bagdata[bagType]
+    local empty_pos_num = baginfo.capacity - table.size(baginfo.items) - (use_pos_num or 0)
+    if empty_pos_num < 0 then
+        return ErrorCode.BagFull
+    end
+
+    for itemid, item in pairs(add_items) do
+        if not (itemid >= ItemDefine.AweItem.start and itemid <= ItemDefine.AweItem.End) then
+            if item.count < 0 then
+                return ErrorCode.ParamInvalid
+            end
+            local item_cfg = GameCfg.Item[itemid]
+            local uniqitem_cfg = GameCfg.UniqueItem[itemid]
+            if not item_cfg and not uniqitem_cfg then
+                return ErrorCode.ConfigError
+            end
+
+            local item_big_type = ItemDefine.GetItemPosType(itemid)
+            if item_big_type == ItemDefine.EItemBigType.StackItem and item_cfg then
+                local stack_space = 0
+                for _, cur_item in pairs(baginfo.items) do
+                    if cur_item and cur_item.common_info
+                        and cur_item.common_info.config_id == itemid
+                        and cur_item.common_info.uniqid == 0
+                        and cur_item.common_info.item_count < item_cfg.stack_count then
+                        stack_space = stack_space + (item_cfg.stack_count - cur_item.common_info.item_count)
+                    end
+                end
+                local remain = item.count - stack_space
+                if remain > 0 then
+                    empty_pos_num = empty_pos_num - math.ceil(remain / item_cfg.stack_count)
+                    if empty_pos_num < 0 then
+                        return ErrorCode.BagFull
+                    end
+                end
+            elseif (item_big_type == ItemDefine.EItemBigType.UnStackItem and uniqitem_cfg)
+                or (item_big_type == ItemDefine.EItemBigType.UniqueItem and uniqitem_cfg) then
+                empty_pos_num = empty_pos_num - item.count
+                if empty_pos_num < 0 then
+                    return ErrorCode.BagFull
+                end
+            else
+                return ErrorCode.ItemNotExist
+            end
+        end
+    end
+
+    return ErrorCode.None
+end
+
 -- 扣除道具
 -- param del_items可由ItemDefine.GetItemsFromCfg生成
 -- param del_unique_items={[uniqid] = {config_id = 1, uniqid = 1, pos = 1}}
