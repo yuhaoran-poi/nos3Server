@@ -99,10 +99,14 @@ function Auctionmgr.Start()
 
     local start_auction_id = 0
     while true do
-        local auction_products = Database.getauctionproductwithnum(context.addr_db_game, start_auction_id,
-            AuctionDef.StateType.ON_SALE, MAX_SEARCH_NUM)
-        if not auction_products or table.size(auction_products) <= 0 then
+        local auction_products, raw_count, max_id = Database.getauctionproductwithnum(context.addr_db_game,
+            start_auction_id, AuctionDef.StateType.ON_SALE, MAX_SEARCH_NUM)
+        if not auction_products then
             moon.error("Auctionmgr.Start getauctionproductwithnum failed", start_auction_id, MAX_SEARCH_NUM)
+            break
+        end
+        local page_rows = raw_count or table.size(auction_products)
+        if page_rows <= 0 then
             break
         end
 
@@ -136,7 +140,11 @@ function Auctionmgr.Start()
             end
         end
 
-        if table.size(auction_products) < MAX_SEARCH_NUM then
+        -- 即使本页存在被跳过的坏 PB 行, 也按原始行 max_id 与 raw_count 推进分页, 防止提前截断漏载后续在售品
+        if max_id and max_id > start_auction_id then
+            start_auction_id = max_id
+        end
+        if page_rows < MAX_SEARCH_NUM then
             break
         end
     end
@@ -313,6 +321,21 @@ function Auctionmgr.AddAuctionProduct(req_data)
     return product_data.auction_id
 end
 
+-- 持久化待退款邮件记录(重试一次), 避免 Redis 瞬时抖动导致后续 OnAuctionFailMail 原子 HDEL 返回 0 造成永久漏退
+local function persist_auction_wait_mail(wait_data)
+    local ok = Database.RedisSetAuctionWaitMail(context.addr_db_redis, wait_data)
+    if not ok then
+        ok = Database.RedisSetAuctionWaitMail(context.addr_db_redis, wait_data)
+    end
+    if not ok then
+        moon.error(string.format(
+            "Auctionmgr persist_auction_wait_mail failed after retry uid=%s auction_id=%s price=%s win_uid=%s",
+            tostring(wait_data.uid), tostring(wait_data.auction_id),
+            tostring(wait_data.price), tostring(wait_data.win_uid)))
+    end
+    return ok
+end
+
 function Auctionmgr.BuyAuctionProduct(buyer_uid, auction_id, uniqid, buy_price)
     if not Auctionmgr.load_finish then
         return { code = ErrorCode.TradeProductNotExist }
@@ -430,7 +453,7 @@ function Auctionmgr.BuyAuctionProduct(buyer_uid, auction_id, uniqid, buy_price)
             send_ts = now_ts,
             win_uid = buyer_uid,
         }
-        Database.RedisSetAuctionWaitMail(context.addr_db_redis, wait_data)
+        persist_auction_wait_mail(wait_data)
         context.send_user(old_buyer_uid, "Auction.OnAuctionFailMail", wait_data)
     end
 
@@ -477,7 +500,7 @@ function Auctionmgr.TakeOffProduct(uid, auction_id)
                 send_ts = now_ts,
                 win_uid = 0,
             }
-            Database.RedisSetAuctionWaitMail(context.addr_db_redis, wait_data)
+            persist_auction_wait_mail(wait_data)
             context.send_user(product_data.auction_data.buyer_uid, "Auction.OnAuctionFailMail", wait_data)
         end
 

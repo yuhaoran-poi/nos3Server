@@ -2030,7 +2030,6 @@ function _M.gettradeproductwithids(addr, trade_ids)
         end
         return ret
     end
-    moon.debug("gettradeproductwithids empty", where_str)
     return {}
 end
 
@@ -2325,7 +2324,6 @@ function _M.getauctionwithids(addr, state_type, ids, sort_describe, start_idx, n
         end
         return auction_products
     end
-    moon.debug("getauctionwithids empty", where_str)
     return {}
 end
 
@@ -2458,7 +2456,6 @@ function _M.getauctionwithconditions(addr, state_type, condition1, condition2, c
         end
         return auction_products
     end
-    moon.debug("getauctionwithconditions empty", where_str)
     return {}
 end
 
@@ -2645,7 +2642,12 @@ function _M.getauctionproductwithnum(addr, start_auction_id, state, num)
     end
     if res and #res > 0 then
         local auction_products = {}
+        local max_auction_id = start_auction_id
         for i = 1, #res do
+            local row_aid = res[i].auction_id or 0
+            if row_aid > max_auction_id then
+                max_auction_id = row_aid
+            end
             local product = AuctionDef.newAuctionProductBaseData()
             product.auction_id = res[i].auction_id
             product.seller_uid = res[i].seller_uid
@@ -2680,10 +2682,9 @@ function _M.getauctionproductwithnum(addr, start_auction_id, state, num)
                 table.insert(auction_products, product)
             end
         end
-        return auction_products
+        return auction_products, #res, max_auction_id
     end
-    moon.debug("getauctionproductwithnum empty", start_auction_id, state, err)
-    return {}
+    return {}, 0, start_auction_id
 end
 
 function _M.updateauctionproduct(addr, auction_id, where_data, update_data, need_ret)
@@ -2897,7 +2898,9 @@ function _M.gettraderecordwithids(addr, ids, sort_describe)
         end
         return trade_records
     end
-    moon.debug("gettraderecordwithids empty", where_str)
+    if moon.DEBUG and moon.DEBUG() then
+        moon.debug("Database.gettraderecordwithids", "req_count", #ids, "rows", 0)
+    end
     return {}
 end
 
@@ -2962,7 +2965,6 @@ function _M.gettraderecordswithconditions(addr, condition1, condition2, conditio
         end
         return trade_records
     end
-    moon.debug("gettraderecordswithconditions empty", where_str)
     return {}
 end
 
@@ -3029,7 +3031,6 @@ function _M.gettraderecordsonsale(addr, condition1, condition2, condition3, cond
         end
         return trade_records
     end
-    moon.debug("gettraderecordsonsale empty", where_str)
     return {}
 end
 
@@ -3328,7 +3329,9 @@ function _M.loadplayerauctionlog(addr, uid)
         moon.error("loadplayerauctionlog failed", uid, err)
         return nil
     end
-    moon.debug("loadplayerauctionlog empty", uid)
+    if moon.DEBUG and moon.DEBUG() then
+        moon.debug("Database.loadplayerauctionlog", "uid", uid, "rows", 0)
+    end
     return {}
 end
 
@@ -3416,7 +3419,9 @@ function _M.getgetauctionlognomail(addr, uid)
         moon.error("getauctionlognomail failed", uid, err)
         return nil
     end
-    moon.debug("getauctionlognomail empty", uid)
+    if moon.DEBUG and moon.DEBUG() then
+        moon.debug("Database.getgetauctionlognomail", "uid", uid, "rows", 0)
+    end
     return {}
 end
 
@@ -3548,14 +3553,19 @@ end
 
 -- 读取版本化拍卖行摘要缓存(fail-open: Redis 异常时返回 miss 走 DB)
 function _M.RedisGetAuctionSummaryCache(addr_db_redis, cache_suffix, state_type)
-    if not addr_db_redis or not cache_suffix or #cache_suffix > 512 then
+    if not addr_db_redis or not cache_suffix then
         return false, nil, nil
+    end
+    -- 超长 suffix(如 75~200 个 config_id 列表)改用 SHA-1 短哈希作为缓存键, 避免绕过 Redis 缓存穿透到 MySQL
+    local key_suffix = cache_suffix
+    if #key_suffix > 512 then
+        key_suffix = "h:" .. crypt.hexencode(crypt.sha1(cache_suffix))
     end
     local ver = redis_call(addr_db_redis, "GET", AUCTION_SUMMARY_VER_KEY)
     if ver == false then
         return false, nil, nil
     end
-    local full_key = AUCTION_SUMMARY_CACHE_PREFIX .. tostring(ver or "0") .. ":" .. cache_suffix
+    local full_key = AUCTION_SUMMARY_CACHE_PREFIX .. tostring(ver or "0") .. ":" .. key_suffix
     local raw = redis_call(addr_db_redis, "GET", full_key)
     if raw == false then
         return false, nil, nil

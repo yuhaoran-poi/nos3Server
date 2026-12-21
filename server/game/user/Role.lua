@@ -186,6 +186,7 @@ function Role.SaveAndLog(change_roles)
             update_info.role_list[roleid] = table.copy(roleinfo, true)
             if reason == "WearEquipment"
                 or reason == "TakeOffEquipment"
+                or reason == "WearSkin"
                 or reason == "UpLvReward"
                 or reason == "AddRole"
                 or reason == "LightMagicItem"

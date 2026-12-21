@@ -550,8 +550,21 @@ function Trademgr.TakeDownProduct()
         end
     end
     if select_num > 0 then
-        -- 先把待落库的数量/状态变更刷入 DB 队列(FIFO)，确保后续 SELECT 读到最新 now_num，防止到期多退道具
-        Trademgr.UpdateProductNumState()
+        -- 同步刷入本次待下架商品的待落库数量/状态变更(need_ret=true),
+        -- 避免 db_game 连接池(poolsize=5)下异步 UPDATE 与后续 SELECT 落到不同连接并发执行导致读到旧 now_num
+        local pending_updates = {}
+        do
+            local short_scope <close> = lock_trade_log()
+            for _, trade_id in ipairs(select_trade_ids) do
+                if Trademgr.change_product_num_state[trade_id] then
+                    pending_updates[trade_id] = Trademgr.change_product_num_state[trade_id]
+                    Trademgr.change_product_num_state[trade_id] = nil
+                end
+            end
+        end
+        for trade_id, change_data in pairs(pending_updates) do
+            Database.updatetradeproduct(context.addr_db_game, trade_id, nil, change_data, true)
+        end
         local trade_products = Database.gettradeproductwithids(context.addr_db_game, select_trade_ids)
         if trade_products and table.size(trade_products) > 0 then
             local close_trade_ids = {}
@@ -1182,8 +1195,10 @@ function Trademgr.TakeOffProduct(uid, trade_id)
         trade_id, product_simple_data.trade_data.now_num, product_simple_data.trade_data.sale_num))
 
     -- 先摘除该商品的待异步写库记录，防旧状态覆盖 CAS 结果（严格锁序：lock_trade_data -> lock_trade_log）
+    local pending_change = nil
     do
         local short_scope <close> = lock_trade_log()
+        pending_change = Trademgr.change_product_num_state[trade_id]
         Trademgr.change_product_num_state[trade_id] = nil
     end
 
@@ -1196,6 +1211,13 @@ function Trademgr.TakeOffProduct(uid, trade_id)
             now_num = product_simple_data.trade_data.now_num,
         }, true)
     if ret ~= 1 then
+        -- CAS 失败时恢复刚才摘除的待写记录(避免丢失尚未落库的部分成交 sale_num/now_num)
+        if pending_change then
+            local short_scope <close> = lock_trade_log()
+            if not Trademgr.change_product_num_state[trade_id] then
+                Trademgr.change_product_num_state[trade_id] = pending_change
+            end
+        end
         moon.error(string.format("Trademgr.TakeOffProduct CAS err trade_id=%d uid=%d ret=%s",
             trade_id, uid, tostring(ret)))
         return ErrorCode.TradeTakeOffError
