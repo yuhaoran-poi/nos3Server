@@ -239,11 +239,20 @@ function Room.OnRoomInfoSync(sync_msg)
         end
         for _, player_info in pairs(sync_msg.sync_info.players) do
             if player_info.mem_info and player_info.mem_info.uid == context.uid then
+                local leave_roomid = context.roomid
                 context.roomid = nil
                 clear_room_sync_markers()
-                mark_room_left(sync_msg.roomid)
+                mark_room_left(leave_roomid)
                 moon.info("OnMemberExit roomid", context.roomid, sync_msg.roomid)
                 context.lock_item_role = 0
+                if leave_roomid and leave_roomid > 0 then
+                    local chat_ret = ChatLogic.LeaveRoomChannel(leave_roomid, context.uid)
+                    if not chat_ret or chat_ret.code ~= ErrorCode.None then
+                        moon.error(string.format("LeaveRoomChannel uid:%d, roomid:%s, code:%s, error:%s", context.uid,
+                            tostring(leave_roomid), tostring(chat_ret and chat_ret.code),
+                            tostring(chat_ret and chat_ret.error)))
+                    end
+                end
             end
         end
     elseif sync_msg.sync_type == RoomDef.SyncType.PlayerKick

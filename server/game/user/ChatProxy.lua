@@ -18,6 +18,69 @@ local CHAT_MIN_CD_CONFID = 3
 local CHAT_REPEAT_CONFID = 4
 local CHAT_TEMP_BAN_CONFID = 5
 
+local REPEAT_WINDOW_SEC = 60
+local STRANGER_BROADCAST_WINDOW_SEC = 60
+local STRANGER_SAME_MSG_MAX_TARGETS = 8
+local STRANGER_TOTAL_TARGETS_MAX = 15
+local MAX_TRACKED_REPEAT_SCOPES = 32
+
+-- 转义 ASCII 尖括号防止 UE URichTextBlock 吞字或注入富文本标签；有附件时保留合法 <Item id="N"></>
+local function sanitize_rich_text(content, has_attach)
+    if not content or content == "" then
+        return content
+    end
+    if not content:find("[<>]") then
+        return content
+    end
+    local saved = {}
+    local idx = 0
+    local text = content
+    if has_attach then
+        text = text:gsub('<Item id="%d+"></>', function(tok)
+            idx = idx + 1
+            saved[idx] = tok
+            return string.format("\1ITEM_%d_\1", idx)
+        end)
+    end
+    text = text:gsub("<", "＜"):gsub(">", "＞")
+    if idx > 0 then
+        text = text:gsub("\1ITEM_(%d+)_\1", function(n)
+            return saved[tonumber(n)] or ""
+        end)
+    end
+    return text
+end
+
+local function prune_repeat_scopes(scopes, now_ts)
+    local count = 0
+    local expired = {}
+    for k, entry in pairs(scopes) do
+        if not entry or not entry.ts or (now_ts - entry.ts) > REPEAT_WINDOW_SEC then
+            table.insert(expired, k)
+        else
+            count = count + 1
+        end
+    end
+    for _, k in ipairs(expired) do
+        scopes[k] = nil
+    end
+    while count >= MAX_TRACKED_REPEAT_SCOPES do
+        local oldest_key = nil
+        local oldest_ts = nil
+        for k, entry in pairs(scopes) do
+            if not oldest_ts or entry.ts < oldest_ts then
+                oldest_ts = entry.ts
+                oldest_key = k
+            end
+        end
+        if not oldest_key then
+            break
+        end
+        scopes[oldest_key] = nil
+        count = count - 1
+    end
+end
+
 ---@class ChatProxy
 local ChatProxy = {}
 
@@ -57,6 +120,8 @@ function ChatProxy.PBChatReqCmd(req)
     if user_attr.chat_ban and user_attr.chat_ban_time <= now_ts then
         user_attr.chat_ban = false
         context.re_chat_cnt = 0
+        context.chat_repeat_scopes = nil
+        context.stranger_pm_history = nil
     end
     if user_attr.chat_ban then
         context.R2C(CmdCode.PBChatRspCmd, { code = ErrorCode.ChatSilence }, req)
@@ -99,6 +164,9 @@ function ChatProxy.PBChatReqCmd(req)
         return { code = ErrorCode.ChatWordLimit }
     end
 
+    -- 富文本标签安全转义（必须在长度校验后、组装 PBChatMsgInfo 前执行）
+    msg_content = sanitize_rich_text(msg_content, msg_attach ~= nil and msg_attach ~= "")
+
     -- 检测发送间隔
     local last_chat_time = user_attr.last_chat_time or 0
     local send_interval = 1 -- 发送间隔，单位秒
@@ -126,7 +194,7 @@ function ChatProxy.PBChatReqCmd(req)
     moon.info(string.format("PBChatReqCmd PBChatMsgInfo:%s", json.encode(PBChatMsgInfo)))
     -- 检查频道类型
     if channel_type == ChatEnum.EChannelType.CHANNEL_TYPE_PRIVATE then --私聊
-        if not to_uid or to_uid <= 0 then
+        if not to_uid or to_uid <= 0 or to_uid == context.uid then
             context.R2C(CmdCode.PBChatRspCmd, { code = ErrorCode.ChatInvalidParam }, req)
             return { code = ErrorCode.ChatInvalidParam }
         end
@@ -191,32 +259,78 @@ function ChatProxy.PBChatReqCmd(req)
         end
     end
 
-    -- 检测重复发送（先计算，真正投递成功后再落盘状态，避免目标离线等失败误触发 CD）
+    -- 检测重复发送（按频道/私聊对象隔离 + 60s 时间窗口 + 好友豁免/陌生人群发防护；投递成功后再落盘状态）
     local repeat_cnt = 3 -- todo 配置
     if GameCfg.ChatChannelConfig[CHAT_REPEAT_CONFID] then
         repeat_cnt = GameCfg.ChatChannelConfig[CHAT_REPEAT_CONFID].value
     end
-    local cur_msg_key = msg_content .. (msg_attach or " ")
+    local ban_time = 60 -- 禁言时间，单位秒
+    if GameCfg.ChatChannelConfig[CHAT_TEMP_BAN_CONFID] then
+        ban_time = GameCfg.ChatChannelConfig[CHAT_TEMP_BAN_CONFID].value
+    end
+    local is_private = (channel_type == ChatEnum.EChannelType.CHANNEL_TYPE_PRIVATE)
+    local is_friend = is_private and scripts.Friend.IsFriend(to_uid) or false
+    local cur_msg_key = msg_content .. "\0" .. (msg_attach or "")
+    local scope_key = is_private and ("P:" .. tostring(to_uid)) or ("C:" .. tostring(channel_type))
+    context.chat_repeat_scopes = context.chat_repeat_scopes or {}
+    prune_repeat_scopes(context.chat_repeat_scopes, now_ts)
+    local scope_entry = context.chat_repeat_scopes[scope_key]
     local next_re_chat_cnt = 0
-    if context.last_chat_msg and context.last_chat_msg == cur_msg_key then
-        next_re_chat_cnt = (context.re_chat_cnt or 0) + 1
+    if scope_entry and scope_entry.msg == cur_msg_key and (now_ts - scope_entry.ts) <= REPEAT_WINDOW_SEC then
+        next_re_chat_cnt = (scope_entry.cnt or 0) + 1
         if next_re_chat_cnt > repeat_cnt then
-            -- 禁言
-            local ban_time = 60 -- 禁言时间，单位秒
-            if GameCfg.ChatChannelConfig[CHAT_TEMP_BAN_CONFID] then
-                ban_time = GameCfg.ChatChannelConfig[CHAT_TEMP_BAN_CONFID].value
+            if is_private then
+                -- 单聊重复刷屏仅软拦截本条，不封全频道
+                scope_entry.ts = now_ts
+                context.R2C(CmdCode.PBChatRspCmd, { code = ErrorCode.ChatRepeat }, req)
+                return { code = ErrorCode.ChatRepeat }
             end
             user_attr.chat_ban = true
             user_attr.chat_ban_time = now_ts + ban_time
-            context.re_chat_cnt = 0
-            context.last_chat_msg = nil
+            context.chat_repeat_scopes[scope_key] = nil
             context.R2C(CmdCode.PBChatRspCmd, { code = ErrorCode.ChatRepeat }, req)
             return { code = ErrorCode.ChatRepeat }
         end
     end
 
+    -- 陌生人私聊群发滑动窗口检测（好友完全豁免跨人群发限制）
+    if is_private and not is_friend then
+        local valid_history = {}
+        local same_msg_uids = { [to_uid] = true }
+        local all_stranger_uids = { [to_uid] = true }
+        local same_msg_target_cnt = 1
+        local all_stranger_cnt = 1
+        if context.stranger_pm_history then
+            for _, item in ipairs(context.stranger_pm_history) do
+                if item and item.ts and (now_ts - item.ts) <= STRANGER_BROADCAST_WINDOW_SEC then
+                    table.insert(valid_history, item)
+                    if item.to_uid and not all_stranger_uids[item.to_uid] then
+                        all_stranger_uids[item.to_uid] = true
+                        all_stranger_cnt = all_stranger_cnt + 1
+                    end
+                    if item.key == cur_msg_key and item.to_uid and not same_msg_uids[item.to_uid] then
+                        same_msg_uids[item.to_uid] = true
+                        same_msg_target_cnt = same_msg_target_cnt + 1
+                    end
+                end
+            end
+        end
+        context.stranger_pm_history = valid_history
+        if same_msg_target_cnt >= STRANGER_SAME_MSG_MAX_TARGETS then
+            user_attr.chat_ban = true
+            user_attr.chat_ban_time = now_ts + ban_time
+            context.stranger_pm_history = nil
+            context.R2C(CmdCode.PBChatRspCmd, { code = ErrorCode.ChatRepeat }, req)
+            return { code = ErrorCode.ChatRepeat }
+        end
+        if all_stranger_cnt >= STRANGER_TOTAL_TARGETS_MAX then
+            context.R2C(CmdCode.PBChatRspCmd, { code = ErrorCode.ChatSendInterval }, req)
+            return { code = ErrorCode.ChatSendInterval }
+        end
+    end
+
     -- 发送消息
-    if channel_type == ChatEnum.EChannelType.CHANNEL_TYPE_PRIVATE then --私聊
+    if is_private then --私聊
         local msg_array = {}
         local private_msg = {
             chat_msg = PBChatMsgInfo,
@@ -227,12 +341,14 @@ function ChatProxy.PBChatReqCmd(req)
             context.R2C(CmdCode.PBChatRspCmd, { code = ErrorCode.UserOffline }, req)
             return { code = ErrorCode.UserOffline }
         end
-        context.re_chat_cnt = next_re_chat_cnt
-        context.last_chat_msg = cur_msg_key
+        context.chat_repeat_scopes[scope_key] = { msg = cur_msg_key, cnt = next_re_chat_cnt, ts = now_ts }
+        if not is_friend then
+            context.stranger_pm_history = context.stranger_pm_history or {}
+            table.insert(context.stranger_pm_history, { ts = now_ts, to_uid = to_uid, key = cur_msg_key })
+        end
         user_attr.last_chat_time = now_ts
     else
-        context.re_chat_cnt = next_re_chat_cnt
-        context.last_chat_msg = cur_msg_key
+        context.chat_repeat_scopes[scope_key] = { msg = cur_msg_key, cnt = next_re_chat_cnt, ts = now_ts }
         user_attr.last_chat_time = now_ts
         if channel_type == ChatEnum.EChannelType.CHANNEL_TYPE_WORLD
             or channel_type == ChatEnum.EChannelType.CHANNEL_TYPE_RECRUIT then

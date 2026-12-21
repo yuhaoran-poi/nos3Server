@@ -508,6 +508,22 @@ function Friend.IsBlack(other_uid)
     return false
 end
 
+function Friend.IsFriend(other_uid)
+    if not other_uid or other_uid <= 0 then
+        return false
+    end
+    local friends = scripts.UserModel.GetFriends()
+    if not friends or not friends.friend_groups then
+        return false
+    end
+    for _, group_data in pairs(friends.friend_groups) do
+        if group_data.group_friends and group_data.group_friends[other_uid] then
+            return true
+        end
+    end
+    return false
+end
+
 function Friend.GetBlacks()
     local friends = scripts.UserModel.GetFriends()
     if not friends then
