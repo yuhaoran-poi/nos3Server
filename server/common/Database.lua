@@ -2260,7 +2260,10 @@ function _M.addauctionproduct(addr, product_data, condition1, condition2, condit
         product_data.auction_data.start_price, product_data.auction_data.buyout_price,
         product_data.auction_data.cur_price, product_data.auction_data.buyer_uid, condition1, condition2, condition3,
         condition4, condition5, custome_condition_str, custom_condition2, product_data.state)
-    moon.warn("addauctionproduct cmd", cmd)
+    moon.info("Database.addauctionproduct pending",
+        "auction_id", product_data.auction_id,
+        "seller_uid", product_data.seller_uid,
+        "config_id", product_data.item_data.common_info.config_id)
 
     local res, err = moon.call("lua", addr, cmd)
     if err then
@@ -2268,7 +2271,6 @@ function _M.addauctionproduct(addr, product_data, condition1, condition2, condit
         return 0
     else
         if res then
-            moon.debug(string.format("addauctionproduct res = %s", json.pretty_encode(res)))
             return res.affected_rows
         end
     end
@@ -2287,7 +2289,6 @@ function _M.getauctionwithids(addr, state_type, ids, sort_describe, start_idx, n
     local cmd = string.format([[
         SELECT auction_id, config_id, uniqid, seller_uid, beg_ts, end_ts, delay_cnt, item_data, start_price, buyout_price, cur_price, buyer_uid FROM mgame.auction_product WHERE %s ORDER BY %s LIMIT %d OFFSET %d;
     ]], where_str, sort_describe, num, start_idx)
-    moon.debug(cmd)
     local res, err = moon.call("lua", addr, cmd)
     if err then
         moon.error(string.format("getauctionwithids err = %s", json.pretty_encode(err)))
@@ -2408,13 +2409,16 @@ function _M.getauctionwithconditions(addr, state_type, condition1, condition2, c
     local cmd = string.format([[
         SELECT auction_id, config_id, uniqid, seller_uid, delay_cnt, beg_ts, end_ts, item_data, start_price, buyout_price, cur_price, buyer_uid FROM mgame.auction_product WHERE %s ORDER BY %s LIMIT %d OFFSET %d;
     ]], where_str, sort_describe, num, start_idx)
-    moon.debug(cmd)
     local res, err = moon.call("lua", addr, cmd)
     if err then
         moon.error(string.format("getauctionwithconditions err = %s", json.pretty_encode(err)))
         return nil
     end
-    moon.debug(string.format("getauctionwithconditions res = %s", json.pretty_encode(res)))
+    if moon.DEBUG and moon.DEBUG() then
+        moon.debug("Database.getauctionwithconditions", "state", state_type,
+            "start_idx", start_idx, "num", num,
+            "rows", type(res) == "table" and #res or 0)
+    end
     if res and #res > 0 then
         local auction_products = {}
         for i = 1, #res do
@@ -2472,13 +2476,15 @@ function _M.getauctionproduct(addr, where_data, num)
     local cmd = string.format([[
         SELECT auction_id, config_id, uniqid, seller_uid, delay_cnt, beg_ts, end_ts, item_data, start_price, buyout_price, cur_price, buyer_uid FROM mgame.auction_product WHERE %s LIMIT %d;
     ]], where_str, num)
-    moon.debug(cmd)
     local res, err = moon.call("lua", addr, cmd)
     if err then
         moon.error(string.format("getauctionproduct err = %s", json.pretty_encode(err)))
         return nil
     end
-    moon.debug(string.format("getauctionproduct res = %s", json.pretty_encode(res)))
+    if moon.DEBUG and moon.DEBUG() then
+        moon.debug("Database.getauctionproduct", "num", num,
+            "rows", type(res) == "table" and #res or 0)
+    end
     if res and #res > 0 then
         local auction_products = {}
         for i = 1, #res do
@@ -2523,7 +2529,11 @@ function _M.getauctionproductwithnum(addr, start_auction_id, state, num)
         moon.error(string.format("getauctionproductwithnum err = %s", json.pretty_encode(err)))
         return nil
     end
-    moon.debug(string.format("getauctionproductwithnum res = %s", json.pretty_encode(res)))
+    if moon.DEBUG and moon.DEBUG() then
+        moon.debug("Database.getauctionproductwithnum", "start_auction_id", start_auction_id,
+            "state", state, "num", num,
+            "rows", type(res) == "table" and #res or 0)
+    end
     if res and #res > 0 then
         local auction_products = {}
         for i = 1, #res do
@@ -2616,7 +2626,6 @@ function _M.updateauctionproduct(addr, auction_id, where_data, update_data, need
             return 0
         else
             if res then
-                moon.debug(string.format("updateauctionproduct res = %s", json.pretty_encode(res)))
                 return res.affected_rows
             end
         end
