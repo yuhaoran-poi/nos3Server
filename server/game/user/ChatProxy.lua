@@ -2,6 +2,7 @@ local moon = require "moon"
 local common = require "common"
 local cluster = require("cluster")
 local json = require("json")
+local queue = require("moon.queue")
 local ChatEnum = require("common.Enum.ChatEnum")
 local GameCfg = common.GameCfg
 local ErrorCode = common.ErrorCode
@@ -23,6 +24,7 @@ local STRANGER_BROADCAST_WINDOW_SEC = 60
 local STRANGER_SAME_MSG_MAX_TARGETS = 8
 local STRANGER_TOTAL_TARGETS_MAX = 15
 local MAX_TRACKED_REPEAT_SCOPES = 32
+local chat_lock = queue()
 
 -- 转义 ASCII 尖括号防止 UE URichTextBlock 吞字或注入富文本标签；有附件时保留合法 <Item id="N"></>
 local function sanitize_rich_text(content, has_attach)
@@ -109,6 +111,7 @@ end
 
 -- 客户端聊天消息请求
 function ChatProxy.PBChatReqCmd(req)
+    local scope <close> = chat_lock()
     local channel_type = req.msg.channel_type
     local msg_content = req.msg.msg_content
     local msg_attach = req.msg.msg_attach
