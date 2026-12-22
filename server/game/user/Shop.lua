@@ -553,6 +553,17 @@ function Shop.PBShopBuyReqCmd(req)
         end
     end
 
+    -- clusterd.call 期间可能发生协程让出，进入纯同步扣费/加角色段前再次复核邮箱安全空位，
+    -- 彻底消除极端竞态下 Role.AddRole 完成后发信失败导致角色无法回滚的隐患
+    if use_mail and not scripts.Mail.HasSafeSlot() then
+        if table.size(server_product_list) > 0 then
+            clusterd.send(3999, "shopmgr", "Shopmgr.DelShopServerBuy", server_product_list)
+        end
+        rsp_msg.code = ErrorCode.BagAndMailFull
+        rsp_msg.error = "仓库和邮箱均已满，请先清理后再操作"
+        return context.S2C(context.net_id, CmdCode.PBShopBuyRspCmd, rsp_msg, req.msg_context.stub_id)
+    end
+
     local bag_change_log = {}
     -- 扣除道具消耗
     if table.size(cost_items) > 0 then
