@@ -1170,6 +1170,7 @@ function Room.PBCheckReturnRoomReqCmd(req)
         }, req.msg_context.stub_id)
     end
 
+    local prev_roomid = context.roomid
     local res, err = clusterd.call(3999, "roommgr", "Roommgr.ReturnRoom", req.msg)
     if err then
         return context.S2C(context.net_id, CmdCode["PBCheckReturnRoomRspCmd"], {
@@ -1184,6 +1185,8 @@ function Room.PBCheckReturnRoomReqCmd(req)
         context.room_channel_synced_id = context.roomid
         if res.room_data.state and res.room_data.state == 1 then
             context.lock_item_role = 1
+        else
+            context.lock_item_role = 0
         end
 
         local records = scripts.Season.GetBattleRecord()
@@ -1212,6 +1215,13 @@ function Room.PBCheckReturnRoomReqCmd(req)
         if chat_ret.code ~= ErrorCode.None then
             moon.error(string.format("JoinRoomChannel uid:%d, roomid:%d, code:%d, error:%s", context.uid,
                 context.roomid, chat_ret.code, chat_ret.error))
+        end
+    elseif res.code == ErrorCode.RoomNotFound or res.code == ErrorCode.RoomMemberNotFound then
+        -- 房间已解散或玩家已被移出时兜底清理残留 roomid 与锁定态（若异步让出期间已加入新房则不覆盖）
+        if context.roomid == prev_roomid then
+            context.roomid = nil
+            clear_room_sync_markers()
+            context.lock_item_role = 0
         end
     end
     return context.S2C(context.net_id, CmdCode["PBCheckReturnRoomRspCmd"], res, req.msg_context.stub_id)
