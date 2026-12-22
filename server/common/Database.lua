@@ -3510,17 +3510,19 @@ function _M.RedisGetProductData(addr_db_redis, product_ids)
         local res, err = redis_call(addr_db_redis, "HMGET", PRODUCT_DATA, table.unpack(product_ids, i, last))
         if err then
             moon.error("RedisGetProductData failed:" .. tostring(err))
-        elseif res and next(res) then
-            if moon.DEBUG and moon.DEBUG() then
-                moon.debug("Database.RedisGetProductData", "batch_count", last - i + 1, "rows", #res)
-            end
+        elseif type(res) == "table" and next(res) then
+            local decoded_rows = 0
             for _, raw_data in pairs(res) do
                 if raw_data and type(raw_data) == "string" and #raw_data > 0 then
                     local ok, decoded = pcall(json.decode, raw_data)
                     if ok and type(decoded) == "table" and decoded.trade_id then
                         product_datas[decoded.trade_id] = decoded
+                        decoded_rows = decoded_rows + 1
                     end
                 end
+            end
+            if moon.DEBUG and moon.DEBUG() then
+                moon.debug("Database.RedisGetProductData", "batch_count", last - i + 1, "rows", decoded_rows)
             end
         end
     end
@@ -4168,7 +4170,7 @@ function _M.RedisGetAllAuctionWaitMails(addr_db_redis, uid)
         return {}
     end
     local mails = {}
-    if res and #res > 0 then
+    if type(res) == "table" and #res > 0 then
         for i = 1, #res, 2 do
             local key_str = res[i]
             local raw_val = res[i + 1]

@@ -101,14 +101,12 @@ function Citymgr.CheckWaitDSCitys()
             v.lasttime = now
             
             if v.status == 0 then
-                moon.warn(string.format("allocate_url:\n%s", context.conf.allocate_url))
                 -- pcall 只为保证这个轮询协程不因 httpc 异常而退出, 其余判定与失败处理逻辑保持原样
                 local request_ok, response = pcall(httpc.post, context.conf.allocate_url, v.allocate_data)
                 if not request_ok then
                     moon.error(string.format("allocate request failed:\n%s", tostring(response)))
                     response = {}
                 end
-                moon.warn(string.format("allocate response:\n%s", response))
                 --local retxx = LuaPanda and LuaPanda.BP and LuaPanda.BP()
                 --local rsp_data = json.decode(response.body)
                 local json_success, rsp_data = pcall(json.decode, response.body or "")
@@ -121,7 +119,6 @@ function Citymgr.CheckWaitDSCitys()
                         moon.error(string.format("allocate_cb rsp_data:\n%s", json.pretty_encode(rsp_data)))
                         v.failcnt = v.failcnt + 1
                     else
-                        moon.info(string.format("allocate_cb rsp_data:\n%s", json.pretty_encode(rsp_data)))
                         v.ds_ip = ret.ds_ip
                         v.region = ret.region
                         v.serverssion = ret.serverssion
@@ -132,7 +129,6 @@ function Citymgr.CheckWaitDSCitys()
                 end
             elseif v.status == 1 then
                 local get_url = context.conf.query_url .. "?name=" .. v.region
-                moon.warn(string.format("query_url:\n%s", get_url))
                 -- 同 status==0: pcall 只为保证轮询协程不因 httpc 异常而退出, 其余逻辑保持原样
                 local request_ok, response = pcall(httpc.get, get_url)
                 if not request_ok then
@@ -151,7 +147,6 @@ function Citymgr.CheckWaitDSCitys()
                         moon.error(string.format("query_cb rsp_data:\n%s", json.pretty_encode(rsp_data)))
                         v.failcnt = v.failcnt + 1
                     else
-                        moon.info(string.format("query_cb rsp_data:\n%s", json.pretty_encode(rsp_data)))
                         v.ds_address = ret
 
                         v.status = 2
@@ -183,15 +178,13 @@ function Citymgr.CheckWaitDSCitys()
         context.waitds_citys[cityid] = nil
     end
     
-    if table.size(allocated_citys) > 0 then
-        moon.warn(string.format("allocated_citys:\n%s", json.pretty_encode(allocated_citys)))
-    end
     return allocated_citys
 end
 
 function Citymgr.SetNewDsCitys(allocated_citys)
-    if table.size(allocated_citys) > 0 then
-        moon.info(string.format("Citymgr.SetNewDsCitys allocated_citys:\n%s", json.pretty_encode(allocated_citys)))
+    local pending_count = table.size(allocated_citys)
+    if pending_count > 0 then
+        moon.info("Citymgr.SetNewDsCitys pending", "count", pending_count)
     end
     for cityid, allocate_info in pairs(allocated_citys) do
         local city = {
@@ -215,7 +208,6 @@ function Citymgr.SetNewDsCitys(allocated_citys)
 
         local scope <close> = lock_run()
         context.citys[cityid] = city
-        moon.info(string.format("Citymgr.SetNewDsCitys context.citys:\n%s", json.pretty_encode(context.citys)))
         if not context.citys[1] then
             moon.error(string.format("Citymgr.SetNewDsCitys context.citys[1] is nil"))
         end
@@ -364,7 +356,7 @@ function Citymgr.CreateCity()
         fleet = context.conf.fleet,
         room = city_str,
     }
-    moon.info(string.format("CreateCity allocate_data =\n%s", json.pretty_encode(allocate_data)))
+    moon.info("Citymgr.CreateCity request", "cityid", cityid)
     Citymgr.AddWaitDSCitys(cityid, json.encode(allocate_data))
 end
 
@@ -395,9 +387,6 @@ function Citymgr.ConnectCity(req)
         return { code = ErrorCode.None, error = "连接主城成功" }
     end
 
-    moon.warn(string.format("ConnectCity req:\n%s", json.pretty_encode(req)))
-    moon.warn(string.format("ConnectCity context.citys:\n%s", json.pretty_encode(context.citys)))
-
     if not context.citys[req.cityid] then
         moon.error(string.format("ConnectCity req.cityid:%d, error:CityNotFound", req.cityid))
         return { code = ErrorCode.CityNotFound, error = "主城不存在" }
@@ -406,7 +395,7 @@ function Citymgr.ConnectCity(req)
     local city = context.citys[req.cityid]
     city.nid = req.nid
     city.addr_dsnode = req.addr_dsnode
-    moon.warn(string.format("ConnectCity success context.citys:\n%s", json.pretty_encode(context.citys)))
+    moon.info("Citymgr.ConnectCity success", "cityid", req.cityid, "nid", city.nid)
     return { code = ErrorCode.None, error = "连接主城成功" }
 end
 
@@ -529,7 +518,6 @@ function Citymgr.GetAllCityNum()
     for cityid, city_info in pairs(context.citys) do
         res[cityid] = city_info.now_num
     end
-    moon.info(string.format("GetAllCityNum res:\n%s", json.pretty_encode(res)))
     return res
 end
 
