@@ -3595,16 +3595,18 @@ function Bag.InlayTabooWord(taboo_word_id, inlay_type, uniqid)
             or not item_data.special_info.magic_item then
             return ErrorCode.ItemNotExist
         end
-    else--[[if inlay_type == 2 then]]
+    elseif inlay_type == 2 then
         if not item_data.special_info
             or not item_data.special_info.diagrams_item then
             return ErrorCode.ItemNotExist
         end
-    -- elseif inlay_type == 3 then
-    --     if not item_data.special_info
-    --         or not item_data.special_info.space_ring then
-    --         return ErrorCode.ItemNotExist
-    --     end
+    elseif inlay_type == 3 then
+        if not item_data.special_info
+            or not item_data.special_info.space_ring then
+            return ErrorCode.ItemNotExist
+        end
+    else
+        return ErrorCode.InlayTypeInvalid
     end
 
     local uniqitem_cfg = GameCfg.UniqueItem[item_data.common_info.config_id]
@@ -3625,7 +3627,7 @@ function Bag.InlayTabooWord(taboo_word_id, inlay_type, uniqid)
     --     end
     -- end
     local is_match = false
-    for _, inlay in pairs(uniqitem_cfg.text_type) do
+    for _, inlay in pairs(uniqitem_cfg.text_type or {}) do
         if inlay == item_cfg.type4 then
             is_match = true
             break
@@ -3663,10 +3665,10 @@ function Bag.InlayTabooWord(taboo_word_id, inlay_type, uniqid)
     -- 镶嵌讳字
     if inlay_type == 1 then
         item_data.special_info.magic_item.tabooword_id = taboo_word_id
-    else--[[if inlay_type == 2 then]]
+    elseif inlay_type == 2 then
         item_data.special_info.diagrams_item.tabooword_id = taboo_word_id
-    -- elseif inlay_type == 3 then
-    --     item_data.special_info.space_ring.tabooword_id = taboo_word_id
+    elseif inlay_type == 3 then
+        item_data.special_info.space_ring.tabooword_id = taboo_word_id
     end
 
     return ErrorCode.None, bag_change_log
