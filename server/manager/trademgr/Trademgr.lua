@@ -494,10 +494,14 @@ function Trademgr.CheckEndts()
             end
         end
         if table.size(remove_trade_ids) > 0 then
-            -- 从redis中删除商品
-            Database.RedisDelProductData(context.addr_db_redis, remove_trade_ids)
+            -- 先摘除内存态，避免 Redis 清理异常时过期记录滞留导致反复重试
             for _, trade_id in pairs(remove_trade_ids) do
                 Trademgr.product_endts[trade_id] = nil
+            end
+            -- 从 redis 中批量删除商品
+            local ok, err = pcall(Database.RedisDelProductData, context.addr_db_redis, remove_trade_ids)
+            if not ok then
+                moon.error("Trademgr.CheckEndts RedisDelProductData failed:", tostring(err))
             end
         end
     end

@@ -3440,23 +3440,41 @@ function _M.updateauctionlog(addr, log_id, send_seller_mail, send_buyer_mail)
     end
 end
 
+local REDIS_BATCH_SIZE = 200
+
+local function redis_hdel_batched(addr_db_redis, hash_key, ids)
+    if not ids or #ids == 0 then
+        return
+    end
+    for i = 1, #ids, REDIS_BATCH_SIZE do
+        local last = math.min(i + REDIS_BATCH_SIZE - 1, #ids)
+        redis_send(addr_db_redis, "HDEL", hash_key, table.unpack(ids, i, last))
+    end
+end
+
 -- 交易行数据前缀常量
 local PRODUCT_DATA = "trade_product_data"
 
 function _M.RedisGetProductData(addr_db_redis, product_ids)
-    local res, err = redis_call(addr_db_redis, "HMGET", PRODUCT_DATA, table.unpack(product_ids))
-    if err then
-        moon.error("RedisGetProductData failed:" .. tostring(err))
+    if not product_ids or #product_ids == 0 then
         return {}
     end
     local product_datas = {}
-    if res and next(res) then
-        moon.warn(string.format("RedisGetProductData res = %s", json.pretty_encode(res)))
-        for _, raw_data in pairs(res) do
-            if raw_data and type(raw_data) == "string" and #raw_data > 0 then
-                local ok, decoded = pcall(json.decode, raw_data)
-                if ok and type(decoded) == "table" and decoded.trade_id then
-                    product_datas[decoded.trade_id] = decoded
+    for i = 1, #product_ids, REDIS_BATCH_SIZE do
+        local last = math.min(i + REDIS_BATCH_SIZE - 1, #product_ids)
+        local res, err = redis_call(addr_db_redis, "HMGET", PRODUCT_DATA, table.unpack(product_ids, i, last))
+        if err then
+            moon.error("RedisGetProductData failed:" .. tostring(err))
+        elseif res and next(res) then
+            if moon.DEBUG and moon.DEBUG() then
+                moon.debug("Database.RedisGetProductData", "batch_count", last - i + 1, "rows", #res)
+            end
+            for _, raw_data in pairs(res) do
+                if raw_data and type(raw_data) == "string" and #raw_data > 0 then
+                    local ok, decoded = pcall(json.decode, raw_data)
+                    if ok and type(decoded) == "table" and decoded.trade_id then
+                        product_datas[decoded.trade_id] = decoded
+                    end
                 end
             end
         end
@@ -3473,28 +3491,36 @@ function _M.RedisSetProductData(addr_db_redis, product_data)
 end
 
 function _M.RedisDelProductData(addr_db_redis, product_ids)
-    redis_send(addr_db_redis, "HDEL", PRODUCT_DATA, table.unpack(product_ids))
+    redis_hdel_batched(addr_db_redis, PRODUCT_DATA, product_ids)
 end
 
 -- 拍卖行数据前缀常量
 local AUCTION_PRODUCT_DATA = "auction_product_data"
 
 function _M.RedisGetAuctionProductData(addr_db_redis, product_ids)
-    local res, err = redis_call(addr_db_redis, "HMGET", AUCTION_PRODUCT_DATA, table.unpack(product_ids))
-    if err then
-        moon.error("RedisGetAuctionProductData failed:" .. tostring(err))
+    if not product_ids or #product_ids == 0 then
         return {}
     end
     local product_datas = {}
-    if res and #res > 0 then
-        moon.warn(string.format("RedisGetAuctionProductData res = %s", json.pretty_encode(res)))
-        for i = 1, #res do
-            -- HMGET 缺失槽位 json.decode("null") 返回 json.null 哨兵(userdata),
-            -- 落表会导致下游取字段崩溃(Auction "attempt to index a userdata value"),
-            -- 缺失槽位不落表, 交由调用方按"无该拍卖品"处理
-            local data = json.decode(res[i] or "null")
-            if data ~= json.null then
-                product_datas[product_ids[i]] = data
+    for i = 1, #product_ids, REDIS_BATCH_SIZE do
+        local last = math.min(i + REDIS_BATCH_SIZE - 1, #product_ids)
+        local res, err = redis_call(addr_db_redis, "HMGET", AUCTION_PRODUCT_DATA, table.unpack(product_ids, i, last))
+        if err then
+            moon.error("RedisGetAuctionProductData failed:" .. tostring(err))
+        elseif type(res) == "table" then
+            local batch_len = last - i + 1
+            if moon.DEBUG and moon.DEBUG() then
+                moon.debug("Database.RedisGetAuctionProductData", "batch_count", batch_len)
+            end
+            for j = 1, batch_len do
+                -- HMGET 缺失槽位为 nil 或 json.null, 逐槽按 batch_len 遍历避免 Lua 稀疏数组 #res 截断
+                local raw = res[j]
+                if type(raw) == "string" and #raw > 0 then
+                    local ok, data = pcall(json.decode, raw)
+                    if ok and data ~= json.null and type(data) == "table" then
+                        product_datas[product_ids[i + j - 1]] = data
+                    end
+                end
             end
         end
     end
@@ -3515,7 +3541,10 @@ function _M.RedisSetAuctionProductData(addr_db_redis, product_data)
 end
 
 function _M.RedisDelAuctionProductData(addr_db_redis, product_ids)
-    redis_send(addr_db_redis, "HDEL", AUCTION_PRODUCT_DATA, table.unpack(product_ids))
+    if not product_ids or #product_ids == 0 then
+        return
+    end
+    redis_hdel_batched(addr_db_redis, AUCTION_PRODUCT_DATA, product_ids)
     redis_send(addr_db_redis, "INCR", AUCTION_SUMMARY_VER_KEY)
 end
 
@@ -4058,11 +4087,15 @@ function _M.RedisGetAuctionWaitMail(addr_db_redis, uid, auction_id, price)
     local key_str = tostring(auction_id) .. "_" .. tostring(price)
     local res, err = redis_call(addr_db_redis, "HGET", AUCTION_WAIT_MAIL_KEY .. uid, key_str)
     if err then
-        error("RedisGetAuctionWaitMail failed:" .. tostring(err))
+        moon.error("RedisGetAuctionWaitMail failed:", uid, auction_id, price, tostring(err))
         return nil
     end
-    if res then
-        return json.decode(res)
+    if type(res) == "string" and #res > 0 then
+        local ok, mail_data = pcall(json.decode, res)
+        if ok and mail_data ~= json.null and type(mail_data) == "table" then
+            return mail_data
+        end
+        moon.error("RedisGetAuctionWaitMail decode failed:", uid, auction_id, price, tostring(mail_data))
     end
     return nil
 end
@@ -4086,16 +4119,21 @@ end
 function _M.RedisGetAllAuctionWaitMails(addr_db_redis, uid)
     local res, err = redis_call(addr_db_redis, "HGETALL", AUCTION_WAIT_MAIL_KEY .. uid)
     if err then
-        error("RedisGetAllAuctionWaitMails failed:" .. tostring(err))
+        moon.error("RedisGetAllAuctionWaitMails failed:", uid, tostring(err))
         return {}
     end
     local mails = {}
     if res and #res > 0 then
         for i = 1, #res, 2 do
             local key_str = res[i]
-            local mail_data = json.decode(res[i + 1])
-            if key_str and mail_data then
-                mails[key_str] = mail_data
+            local raw_val = res[i + 1]
+            if key_str and type(raw_val) == "string" and #raw_val > 0 then
+                local ok, mail_data = pcall(json.decode, raw_val)
+                if ok and mail_data ~= json.null and type(mail_data) == "table" then
+                    mails[key_str] = mail_data
+                else
+                    moon.error("RedisGetAllAuctionWaitMails decode failed:", uid, key_str, tostring(mail_data))
+                end
             end
         end
     end

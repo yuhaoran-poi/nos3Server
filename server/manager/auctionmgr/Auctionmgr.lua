@@ -224,12 +224,15 @@ function Auctionmgr.CheckEndts()
             end
         end
         if table.size(remove_auction_ids) > 0 then
-            -- 删除从redis商品表
-            Database.RedisDelAuctionProductData(context.addr_db_redis, remove_auction_ids)
-
+            -- 先摘除内存态，避免 Redis 清理异常时过期商品滞留导致每 3 秒重复结算/报错死循环
             for _, auction_id in pairs(remove_auction_ids) do
                 Auctionmgr.product_list[auction_id] = nil
                 Auctionmgr.product_endts[auction_id] = nil
+            end
+            -- 从 redis 商品表批量删除
+            local ok, err = pcall(Database.RedisDelAuctionProductData, context.addr_db_redis, remove_auction_ids)
+            if not ok then
+                moon.error("Auctionmgr.CheckEndts RedisDelAuctionProductData failed:", tostring(err))
             end
         end
     end
