@@ -17,6 +17,7 @@ local context = ...
 local scripts = context.scripts
 
 local MAX_MAIL_COUNT = 200
+local HARD_MAX_MAIL_COUNT = 300
 local MAIL_EXPIRE_TIME = 30 * 24 * 60 * 60
 local AFTER_READ_MAIL_EXPIRE_TIME = 7 * 24 * 60 * 60
 local AFTER_GET_MAIL_EXPIRE_TIME = 24 * 60 * 60
@@ -187,7 +188,29 @@ local function get_mail_display_rank(sd)
     end
 end
 
-function Mail.AddMail(mails, mail_info)
+-- 判断邮箱是否有安全空位可接收新的主动溢出发信（不淘汰任何未领附件邮件）
+function Mail.HasSafeSlot()
+    Mail.CheckExpireMail()
+    local mails = scripts.UserModel.GetMails()
+    if not mails or not mails.mails_info then
+        return false
+    end
+    if table.size(mails.mails_info) < MAX_MAIL_COUNT then
+        return true
+    end
+    for _, _mail_info in pairs(mails.mails_info) do
+        local _, has_unclaimed = get_mail_evict_priority(_mail_info)
+        if not has_unclaimed then
+            return true
+        end
+    end
+    return false
+end
+
+function Mail.AddMail(mails, mail_info, allow_overflow)
+    if allow_overflow == nil then
+        allow_overflow = true
+    end
     if mails.mails_info[mail_info.simple_data.mail_id] then
         moon.error("Mail.AddMail uid, mail_id already exist", context.uid, mail_info.simple_data.mail_id)
         return false
@@ -229,36 +252,63 @@ function Mail.AddMail(mails, mail_info)
     end
 
     if cur_count >= MAX_MAIL_COUNT then
-        -- 单遍 O(N) 线性扫描选出淘汰目标（零临时表分配）
-        -- 比较顺序：priority 升序 -> beg_ts 升序 -> mail_id 升序
-        local victim_id = nil
-        local victim_priority = nil
-        local victim_beg_ts = nil
-        local victim_unclaimed = false
+        -- 单遍 O(N) 线性扫描（零临时表分配），同时记录：
+        -- empty_victim_*: 最佳空邮件淘汰目标（仅 has_unclaimed == false）
+        -- any_victim_*: 全量 6 级优先级最佳淘汰目标（仅突破 HARD_MAX_MAIL_COUNT 时兜底使用）
+        local empty_victim_id, empty_victim_priority, empty_victim_beg_ts = nil, nil, nil
+        local any_victim_id, any_victim_priority, any_victim_beg_ts, any_victim_unclaimed = nil, nil, nil, false
         for _mail_id, _mail_info in pairs(mails.mails_info) do
             local priority, has_unclaimed = get_mail_evict_priority(_mail_info)
             local beg_ts = (_mail_info.simple_data and _mail_info.simple_data.beg_ts) or 0
-            if victim_id == nil
-                or priority < victim_priority
-                or (priority == victim_priority and (
-                    beg_ts < victim_beg_ts
-                    or (beg_ts == victim_beg_ts and _mail_id < victim_id)
+            if not has_unclaimed then
+                if empty_victim_id == nil
+                    or priority < empty_victim_priority
+                    or (priority == empty_victim_priority and (
+                        beg_ts < empty_victim_beg_ts
+                        or (beg_ts == empty_victim_beg_ts and _mail_id < empty_victim_id)
+                    )) then
+                    empty_victim_id = _mail_id
+                    empty_victim_priority = priority
+                    empty_victim_beg_ts = beg_ts
+                end
+            end
+            if any_victim_id == nil
+                or priority < any_victim_priority
+                or (priority == any_victim_priority and (
+                    beg_ts < any_victim_beg_ts
+                    or (beg_ts == any_victim_beg_ts and _mail_id < any_victim_id)
                 )) then
-                victim_id = _mail_id
-                victim_priority = priority
-                victim_beg_ts = beg_ts
-                victim_unclaimed = has_unclaimed
+                any_victim_id = _mail_id
+                any_victim_priority = priority
+                any_victim_beg_ts = beg_ts
+                any_victim_unclaimed = has_unclaimed
             end
         end
 
-        if victim_id then
-            if victim_unclaimed then
+        if empty_victim_id then
+            -- 优先淘汰无未领附件的空邮件，零资产损失
+            mails.mails_info[empty_victim_id] = nil
+            table.insert(del_mail_ids, empty_victim_id)
+        elseif not allow_overflow then
+            -- 主动操作类溢出发信：全为未领附件时直接拒绝，绝不挤丢旧邮件
+            moon.warn(string.format(
+                "Mail.AddMail reject active mail when all slots have unclaimed attachments: uid=%d cur_count=%d new_mail_id=%s",
+                context.uid, cur_count, tostring(mail_info.simple_data.mail_id)))
+            return false, del_mail_ids
+        elseif cur_count < HARD_MAX_MAIL_COUNT then
+            -- 被动/系统/退款发信：允许临时进入 [200, 300) 紧急缓冲区间，保护未领附件不被静默删除
+            moon.warn(string.format(
+                "Mail.AddMail overflow buffer used: uid=%d cur_count=%d hard_max=%d new_mail_id=%s",
+                context.uid, cur_count, HARD_MAX_MAIL_COUNT, tostring(mail_info.simple_data.mail_id)))
+        elseif any_victim_id then
+            if any_victim_unclaimed then
                 moon.warn(string.format(
-                    "Mail.AddMail evict unclaimed mail: uid=%d del_mail_id=%s priority=%d new_mail_id=%s",
-                    context.uid, tostring(victim_id), victim_priority, tostring(mail_info.simple_data.mail_id)))
+                    "Mail.AddMail hard cap evict unclaimed mail: uid=%d cur_count=%d del_mail_id=%s priority=%d new_mail_id=%s",
+                    context.uid, cur_count, tostring(any_victim_id), any_victim_priority,
+                    tostring(mail_info.simple_data.mail_id)))
             end
-            mails.mails_info[victim_id] = nil
-            table.insert(del_mail_ids, victim_id)
+            mails.mails_info[any_victim_id] = nil
+            table.insert(del_mail_ids, any_victim_id)
         end
     end
 
@@ -446,7 +496,8 @@ function Mail.RecvTriggerMail(config_id)
     return ret
 end
 
-function Mail.RecvImmediateMail(config_id, items_simple, item_datas, coins, content_params)
+function Mail.RecvImmediateMail(config_id, items_simple, item_datas, coins, content_params, allow_overflow)
+    local overflow = (allow_overflow ~= false)
     -- 检查并删除过期邮件
     local expired_ids = Mail.CheckExpireMail()
     local mails = scripts.UserModel.GetMails()
@@ -484,7 +535,7 @@ function Mail.RecvImmediateMail(config_id, items_simple, item_datas, coins, cont
     new_mail_info.item_datas = item_datas
     new_mail_info.coins = coins
 
-    local ret, del_mail_ids = Mail.AddMail(mails, new_mail_info)
+    local ret, del_mail_ids = Mail.AddMail(mails, new_mail_info, overflow)
     if ret then
         mails.last_immediate_mail_id = mails.last_immediate_mail_id + 1
         Mail.SaveMailsNow()
@@ -751,6 +802,94 @@ function Mail.PBReadMailReqCmd(req)
     return context.S2C(context.net_id, CmdCode["PBReadMailRspCmd"], rsp, req.msg_context.stub_id)
 end
 
+local function merge_bag_change_log(dst_log, src_log)
+    if not src_log then
+        return
+    end
+    for bagType, logs in pairs(src_log) do
+        if not dst_log[bagType] then
+            dst_log[bagType] = {}
+        end
+        local dst_bucket = dst_log[bagType]
+        for key, old_data in pairs(logs) do
+            -- 仅保留整批操作前该槽位/货币的首次快照，确保末尾单次 SaveAndLog 与 Bag.dataMap 一致
+            if dst_bucket[key] == nil then
+                dst_bucket[key] = old_data
+            end
+        end
+    end
+end
+
+local function collect_single_mail_attachments(mail_info)
+    if not mail_info then
+        return ErrorCode.MailNotExist, "邮件不存在"
+    end
+    if mail_info.simple_data.is_have_items == 0 or mail_info.simple_data.is_get == 1 then
+        return ErrorCode.MailHasGet, "邮件已领取"
+    end
+
+    local attach_items, attach_item_datas, attach_coins = {}, {}, {}
+    local mail_type = mail_info.simple_data.mail_type
+    if mail_type == MailDef.MailType.System then
+        Mail.MergeAttachment(mail_info, attach_items, attach_item_datas, attach_coins)
+    elseif mail_type == MailDef.MailType.TriggerConfig then
+        local mail_common_config = GameCfg.TriggerEmailTemplateConfig[mail_info.simple_data.mail_config_id]
+        if not mail_common_config then
+            return ErrorCode.MailConfigError, "邮件配置错误"
+        end
+        if mail_common_config.attachment and table.size(mail_common_config.attachment) > 0 then
+            -- 深拷贝计算附件: GetAttachmentFromCfg是累加语义, 直接传mail_info.items_simple会把
+            -- 配置附件固化写进邮件本体并随SaveMailsNow落库, 重复领取时每领一次膨胀一份
+            local calc_mail = table.copy(mail_info, true)
+            if not calc_mail then
+                return ErrorCode.ServerInternalError, "数据加载出错"
+            end
+            local ret_code = Mail.GetAttachmentFromCfg(mail_common_config.attachment, calc_mail.items_simple,
+                calc_mail.coins)
+            if ret_code ~= ErrorCode.None then
+                return ret_code, "获取附件失败"
+            end
+            Mail.MergeAttachment(calc_mail, attach_items, attach_item_datas, attach_coins)
+        end
+    elseif mail_type == MailDef.MailType.ImmediateConfig then
+        local mail_common_config = GameCfg.ImmediatelyEmailTemplateConfig[mail_info.simple_data.mail_config_id]
+        if not mail_common_config then
+            return ErrorCode.MailConfigError, "邮件配置错误"
+        end
+        Mail.MergeAttachment(mail_info, attach_items, attach_item_datas, attach_coins)
+    else
+        return ErrorCode.MailTypeError, "邮件类型错误"
+    end
+
+    if table.size(attach_items) + table.size(attach_item_datas) + table.size(attach_coins) <= 0 then
+        return ErrorCode.MailNoReward, "邮件没有奖励"
+    end
+
+    -- 先剔除宝箱（宝箱不占仓库格子）
+    local chest_items = {}
+    for config_id, item in pairs(attach_items) do
+        local item_type = ItemDefine.GetItemType(config_id)
+        if item_type == ItemDefine.EItemSmallType.TreasureChest then
+            chest_items[config_id] = item.count
+        end
+    end
+    for chest_id, _ in pairs(chest_items) do
+        attach_items[chest_id] = nil
+    end
+
+    return ErrorCode.None, "", attach_items, attach_item_datas, attach_coins, chest_items
+end
+
+local function get_claim_fail_priority(code)
+    if code == ErrorCode.BagFull then
+        return 3
+    elseif code == ErrorCode.CoinMaxNumOverflow then
+        return 2
+    else
+        return 1
+    end
+end
+
 function Mail.PBGetRewardReqCmd(req)
     -- 检查并删除过期邮件
     Mail.CheckExpireMail()
@@ -764,165 +903,133 @@ function Mail.PBGetRewardReqCmd(req)
         code = ErrorCode.None,
         error = "",
         uid = context.uid,
-        mail_ids = req.msg.mail_ids,
+        mail_ids = {},
         mail_data = {}
     }
-    --local stack_items, unstack_items, stack_coins = {}, {}, {}
-    local attach_items, attach_item_datas, attach_coins = {}, {}, {}
-    -- 请求级去重: is_get在全部循环结束后才置位, 同一请求里若同一mail_id
-    -- 出现两次(改包可构造), 第二次仍能通过已领检查, 附件被统计两遍,
-    -- 货币双倍入账。先过滤出唯一id, 后续只处理一次
-    local claimed_mail_ids = {}
+
+    -- 请求级去重: 过滤出唯一id, 保持客户端传入顺序逐封判断处理
+    local seen_mail_ids = {}
     local unique_mail_ids = {}
-    for _, mail_id in pairs(req.msg.mail_ids) do
-        if not claimed_mail_ids[mail_id] then
-            claimed_mail_ids[mail_id] = true
-            table.insert(unique_mail_ids, mail_id)
+    if req.msg.mail_ids then
+        for _, mail_id in pairs(req.msg.mail_ids) do
+            if not seen_mail_ids[mail_id] then
+                seen_mail_ids[mail_id] = true
+                table.insert(unique_mail_ids, mail_id)
+            end
         end
     end
-    for _, mail_id in pairs(unique_mail_ids) do
-        local mail_info = mails.mails_info[mail_id]
-        if not mail_info then
-            rsp.code = ErrorCode.MailNotExist
-            rsp.error = "邮件不存在"
-            return context.S2C(context.net_id, CmdCode["PBGetRewardRspCmd"], rsp, req.msg_context.stub_id)
-        end
-        if mail_info.simple_data.is_have_items == 0 or mail_info.simple_data.is_get == 1 then
-            rsp.code = ErrorCode.MailHasGet
-            rsp.error = "邮件已领取"
-            return context.S2C(context.net_id, CmdCode["PBGetRewardRspCmd"], rsp, req.msg_context.stub_id)
-        end
-
-        if mail_info.simple_data.mail_type == MailDef.MailType.System then
-            -- 统计附件
-            Mail.MergeAttachment(mail_info, attach_items, attach_item_datas, attach_coins)
-        elseif mail_info.simple_data.mail_type == MailDef.MailType.TriggerConfig then
-            -- 从配置表添加附件
-            local mail_common_config = GameCfg.TriggerEmailTemplateConfig[mail_info.simple_data.mail_config_id]
-            if not mail_common_config then
-                rsp.code = ErrorCode.MailConfigError
-                rsp.error = "邮件配置错误"
-                return context.S2C(context.net_id, CmdCode["PBGetRewardRspCmd"], rsp, req.msg_context.stub_id)
-            end
-
-            if mail_common_config.attachment
-                and table.size(mail_common_config.attachment) > 0 then
-                -- 深拷贝计算附件: GetAttachmentFromCfg是累加语义, 直接传mail_info.items_simple会把
-                -- 配置附件固化写进邮件本体并随SaveMailsNow落库, 重复领取时每领一次膨胀一份
-                -- (线上661132附件count 1->7递增). PBGetMailDetailReqCmd/PBReadMailReqCmd均对拷贝操作, 保持一致
-                local calc_mail = table.copy(mail_info, true)
-                if not calc_mail then
-                    rsp.code = ErrorCode.ServerInternalError
-                    rsp.error = "数据加载出错"
-                    return context.S2C(context.net_id, CmdCode["PBGetRewardRspCmd"], rsp, req.msg_context.stub_id)
-                end
-                local ret_code = Mail.GetAttachmentFromCfg(mail_common_config.attachment, calc_mail.items_simple,
-                    calc_mail.coins)
-                if ret_code ~= ErrorCode.None then
-                    rsp.code = ret_code
-                    rsp.error = "获取附件失败"
-                    return context.S2C(context.net_id, CmdCode["PBGetRewardRspCmd"], rsp, req.msg_context.stub_id)
-                end
-
-                -- 统计附件
-                Mail.MergeAttachment(calc_mail, attach_items, attach_item_datas, attach_coins)
-            end
-        elseif mail_info.simple_data.mail_type == MailDef.MailType.ImmediateConfig then
-            local mail_common_config = GameCfg.ImmediatelyEmailTemplateConfig[mail_info.simple_data.mail_config_id]
-            if not mail_common_config then
-                rsp.code = ErrorCode.MailConfigError
-                rsp.error = "邮件配置错误"
-                return context.S2C(context.net_id, CmdCode["PBGetRewardRspCmd"], rsp, req.msg_context.stub_id)
-            end
-
-            -- 统计附件
-            Mail.MergeAttachment(mail_info, attach_items, attach_item_datas, attach_coins)
-        else
-            rsp.code = ErrorCode.MailTypeError
-            rsp.error = "邮件类型错误"
-            return context.S2C(context.net_id, CmdCode["PBGetRewardRspCmd"], rsp, req.msg_context.stub_id)
-        end
-    end
-
-    if table.size(attach_items) + table.size(attach_item_datas) + table.size(attach_coins) <= 0 then
+    if #unique_mail_ids == 0 then
         rsp.code = ErrorCode.MailNoReward
         rsp.error = "邮件没有奖励"
         return context.S2C(context.net_id, CmdCode["PBGetRewardRspCmd"], rsp, req.msg_context.stub_id)
     end
 
-    -- 领取奖励
-    -- 先剔除宝箱
-    local chest_items = {}
-    for config_id, item in pairs(attach_items) do
-        local item_type = ItemDefine.GetItemType(config_id)
-        moon.warn(string.format("PBGetRewardReqCmd uid: %d config_id: %d item_type: %d", context.uid, config_id, item_type))
-        if item_type == ItemDefine.EItemSmallType.TreasureChest then
-            chest_items[config_id] = item.count
+    local bag_change_log = {}
+    local claimed_ids = {}
+    local claimed_chest_items = {}
+    local skipped_count = 0
+    local best_fail_code = nil
+    local best_fail_error = nil
+    local best_fail_prio = 0
+
+    local function record_fail(code, err_msg)
+        skipped_count = skipped_count + 1
+        local prio = get_claim_fail_priority(code)
+        if prio > best_fail_prio then
+            best_fail_prio = prio
+            best_fail_code = code
+            best_fail_error = err_msg
         end
     end
-    moon.warn(string.format("PBGetRewardReqCmd uid: %d attach_items: %s", context.uid, json.pretty_encode(attach_items)))
-    moon.warn(string.format("PBGetRewardReqCmd uid: %d chest_items: %s", context.uid, json.pretty_encode(chest_items)))
-    for chest_id, chest_count in pairs(chest_items) do
-        attach_items[chest_id] = nil
+
+    for _, mail_id in ipairs(unique_mail_ids) do
+        local mail_info = mails.mails_info[mail_id]
+        local code, err_msg, attach_items, attach_item_datas, attach_coins, chest_items =
+            collect_single_mail_attachments(mail_info)
+        if code ~= ErrorCode.None then
+            record_fail(code, err_msg)
+        elseif next(chest_items) ~= nil and not scripts.UserModel.GetTreasureData() then
+            record_fail(ErrorCode.ServerInternalError, "数据加载出错")
+        else
+            local item_cnt = table.size(attach_items)
+            local item_data_cnt = table.size(attach_item_datas)
+            local can_claim = true
+
+            -- 基于实时 baginfo.items 校验单封空间；纯货币/纯宝箱邮件不占仓库格子
+            if item_cnt > 0 or item_data_cnt > 0 then
+                local check_code = scripts.Bag.CheckEmptyFromItems(BagDef.BagType.Cangku, attach_items, item_data_cnt)
+                if check_code ~= ErrorCode.None then
+                    record_fail(check_code, check_code == ErrorCode.BagFull and "背包已满" or "获取附件失败")
+                    can_claim = false
+                end
+            end
+
+            local stack_items, unstack_items, deal_coins = {}, {}, {}
+            if can_claim then
+                if item_cnt > 0 then
+                    local ok = ItemDefine.GetItemDataFromIdCount(attach_items, {}, stack_items, unstack_items, deal_coins)
+                    if not ok then
+                        record_fail(ErrorCode.ConfigError, "获取附件失败")
+                        can_claim = false
+                    end
+                end
+            end
+
+            if can_claim then
+                for _, item_data in pairs(attach_item_datas) do
+                    table.insert(unstack_items, item_data)
+                end
+                for coin_id, coin in pairs(attach_coins) do
+                    if not deal_coins[coin_id] then
+                        deal_coins[coin_id] = {
+                            coin_id = coin.coin_id,
+                            coin_count = coin.coin_count,
+                        }
+                    else
+                        deal_coins[coin_id].coin_count = deal_coins[coin_id].coin_count + coin.coin_count
+                    end
+                end
+
+                local mail_change_log = {}
+                local mail_ok = true
+                if next(stack_items) ~= nil or next(unstack_items) ~= nil then
+                    local add_code = scripts.Bag.AddItems(BagDef.BagType.Cangku, stack_items, unstack_items, mail_change_log)
+                    if add_code ~= ErrorCode.None then
+                        scripts.Bag.RollBackWithChange(mail_change_log)
+                        record_fail(add_code, add_code == ErrorCode.BagFull and "背包已满" or "添加物品失败")
+                        mail_ok = false
+                    end
+                end
+                if mail_ok and next(deal_coins) ~= nil then
+                    local coin_code = scripts.Bag.DealCoins(deal_coins, mail_change_log, true)
+                    if coin_code ~= ErrorCode.None then
+                        scripts.Bag.RollBackWithChange(mail_change_log)
+                        record_fail(coin_code, "添加金币失败")
+                        mail_ok = false
+                    end
+                end
+
+                if mail_ok then
+                    merge_bag_change_log(bag_change_log, mail_change_log)
+                    for chest_id, chest_count in pairs(chest_items) do
+                        claimed_chest_items[chest_id] = (claimed_chest_items[chest_id] or 0) + chest_count
+                    end
+                    table.insert(claimed_ids, mail_id)
+                end
+            end
+        end
     end
-    moon.warn(string.format("PBGetRewardReqCmd last uid: %d attach_items: %s", context.uid,
-        json.pretty_encode(attach_items)))
-    -- 检查背包容量
-    rsp.code = scripts.Bag.CheckEmptyEnough(BagDef.BagType.Cangku, attach_items, table.size(attach_item_datas))
-    if rsp.code ~= ErrorCode.None then
-        rsp.error = "背包已满"
+
+    if #claimed_ids == 0 then
+        rsp.code = best_fail_code or ErrorCode.MailNoReward
+        rsp.error = best_fail_error or "邮件没有奖励"
+        rsp.mail_ids = {}
         return context.S2C(context.net_id, CmdCode["PBGetRewardRspCmd"], rsp, req.msg_context.stub_id)
     end
 
-    local stack_items, unstack_items, deal_coins = {}, {}, {}
-    if table.size(attach_items) > 0 then
-        local ok = ItemDefine.GetItemDataFromIdCount(attach_items, {}, stack_items, unstack_items, deal_coins)
-        if not ok then
-            rsp.code = ErrorCode.ConfigError
-            rsp.error = "获取附件失败"
-            return context.S2C(context.net_id, CmdCode["PBGetRewardRspCmd"], rsp, req.msg_context.stub_id)
-        end
-    end
-    for _, item_data in pairs(attach_item_datas) do
-        table.insert(unstack_items, item_data)
-    end
-    for coin_id, coin in pairs(attach_coins) do
-        if not deal_coins[coin_id] then
-            deal_coins[coin_id] = coin
-        else
-            deal_coins[coin_id].coin_count = deal_coins[coin_id].coin_count + coin.coin_count
-        end
-    end
-
-    -- 添加道具
-    local bag_change_log = {}
-    if table.size(stack_items) + table.size(unstack_items) > 0 then
-        rsp.code = scripts.Bag.AddItems(BagDef.BagType.Cangku, stack_items, unstack_items, bag_change_log)
-        if rsp.code ~= ErrorCode.None then
-            scripts.Bag.RollBackWithChange(bag_change_log)
-
-            rsp.error = "添加物品失败"
-            return context.S2C(context.net_id, CmdCode["PBGetRewardRspCmd"], rsp, req.msg_context.stub_id)
-        end
-    end
-    if table.size(deal_coins) > 0 then
-        rsp.code = scripts.Bag.DealCoins(deal_coins, bag_change_log, true)
-        if rsp.code ~= ErrorCode.None then
-            scripts.Bag.RollBackWithChange(bag_change_log)
-
-            rsp.error = "添加金币失败"
-            return context.S2C(context.net_id, CmdCode["PBGetRewardRspCmd"], rsp, req.msg_context.stub_id)
-        end
-    end
-
-    -- 添加宝箱
-    for chest_id, chest_count in pairs(chest_items) do
-        scripts.Shop.AddTreasure(chest_id, chest_count)
-    end
-
-    -- 数据存储更新
+    -- 同步阶段一次性完成已领状态标记、宝箱发奖、背包更新落盘（含 dataMap 同步）与邮件落盘
     local now_ts = moon.time()
-    for _, mail_id in pairs(unique_mail_ids) do
+    for _, mail_id in ipairs(claimed_ids) do
         local mail_info = mails.mails_info[mail_id]
         if mail_info then
             mail_info.simple_data.is_read = 1
@@ -934,15 +1041,24 @@ function Mail.PBGetRewardReqCmd(req)
             end
         end
     end
+
+    for chest_id, chest_count in pairs(claimed_chest_items) do
+        scripts.Shop.AddTreasure(chest_id, chest_count)
+    end
+
+    if next(bag_change_log) ~= nil then
+        scripts.Bag.SaveAndLog(bag_change_log, ItemDef.ChangeReason.GetMailAttach)
+    end
+
     Mail.SaveMailsNow()
 
-    -- local save_bags = {}
-    -- for bagType, _ in pairs(bag_change_log) do
-    --     save_bags[bagType] = 1
-    -- end
-    -- scripts.Bag.SaveAndLog(save_bags, bag_change_log)
-    scripts.Bag.SaveAndLog(bag_change_log, ItemDef.ChangeReason.GetMailAttach)
+    if skipped_count > 0 then
+        moon.info(string.format(
+            "PBGetRewardReqCmd partial claim: uid=%d requested=%d claimed=%d skipped=%d top_fail_code=%s",
+            context.uid, #unique_mail_ids, #claimed_ids, skipped_count, tostring(best_fail_code)))
+    end
 
+    rsp.mail_ids = claimed_ids
     return context.S2C(context.net_id, CmdCode["PBGetRewardRspCmd"], rsp, req.msg_context.stub_id)
 end
 

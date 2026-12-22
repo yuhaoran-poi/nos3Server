@@ -518,6 +518,11 @@ function Shop.PBShopBuyReqCmd(req)
             end
         end
     end
+    if use_mail and not scripts.Mail.HasSafeSlot() then
+        rsp_msg.code = ErrorCode.BagAndMailFull
+        rsp_msg.error = "仓库和邮箱均已满，请先清理后再操作"
+        return context.S2C(context.net_id, CmdCode.PBShopBuyRspCmd, rsp_msg, req.msg_context.stub_id)
+    end
     -- 根据道具表生成item_data
     local stack_items, unstack_items, deal_coins = {}, {}, {}
     if table.size(add_items) + table.size(add_coins) > 0 then
@@ -636,7 +641,7 @@ function Shop.PBShopBuyReqCmd(req)
         for _, item_data in pairs(unstack_items) do
             table.insert(item_datas, item_data)
         end
-        local mail_ret = scripts.Mail.RecvImmediateMail(mail_id_cfg.value, items_simple, item_datas, {})
+        local mail_ret = scripts.Mail.RecvImmediateMail(mail_id_cfg.value, items_simple, item_datas, {}, nil, false)
         if not mail_ret then
             rsp_msg.code = ErrorCode.ShopMailSendFailed
             rsp_msg.error = "发送邮件失败"
@@ -796,11 +801,6 @@ function Shop.OpenTreasure(config_id, num)
         moon.error(string.format("GameCfg.TreasureChest config error config_id=%d", config_id))
         return ErrorCode.ConfigError
     end
-    local mail_id_cfg = CommonCfgDef.getConf("TreasureBoxEmail")
-    if not mail_id_cfg then
-        moon.error("CommonCfgDef.getConf TreasureBoxEmail err")
-        return ErrorCode.ConfigError
-    end
 
     local now_ts = moon.time()
     if (treasure_cfg.start_time > 0 and now_ts < treasure_cfg.start_time)
@@ -833,6 +833,36 @@ function Shop.OpenTreasure(config_id, num)
     local err_code_coins = scripts.Bag.CheckCoinsEnough(cost_coins)
     if err_code_coins ~= ErrorCode.None then
         return err_code_coins
+    end
+
+    local bag_change_log = {}
+    -- 先扣除消耗，确保后续容量校验计入本次消耗腾出的格子且不触发无效 RNG
+    if table.size(cost_items) > 0 then
+        err_code_items = scripts.Bag.DelItems(BagDef.BagType.Cangku, cost_items, {}, bag_change_log)
+        if err_code_items ~= ErrorCode.None then
+            scripts.Bag.RollBackWithChange(bag_change_log)
+            return err_code_items
+        end
+    end
+    if table.size(cost_coins) > 0 then
+        err_code_coins = scripts.Bag.DealCoins(cost_coins, bag_change_log)
+        if err_code_coins ~= ErrorCode.None then
+            scripts.Bag.RollBackWithChange(bag_change_log)
+            return err_code_coins
+        end
+    end
+
+    -- 扣消耗后、随机抽取前校验实时空位：仓库不足 num 格直接拒绝开启（防 RNG 重随与满仓发信挤丢邮件）
+    local bagdata = scripts.UserModel.GetBagData()
+    local cangku = bagdata and bagdata[BagDef.BagType.Cangku]
+    if not cangku then
+        scripts.Bag.RollBackWithChange(bag_change_log)
+        return ErrorCode.BagNotExist
+    end
+    local empty_slots = cangku.capacity - table.size(cangku.items)
+    if empty_slots < num then
+        scripts.Bag.RollBackWithChange(bag_change_log)
+        return ErrorCode.TreasureBagFull
     end
 
     local trigger_cnt = 0
@@ -869,6 +899,7 @@ function Shop.OpenTreasure(config_id, num)
         local reward_cfg = GameCfg.TreasureChestRewards[pool_id]
         if not reward_cfg then
             moon.error(string.format("GameCfg.TreasureChestRewards config error pool_id=%d", pool_id))
+            scripts.Bag.RollBackWithChange(bag_change_log)
             return ErrorCode.ConfigError
         end
         -- 随机奖品id
@@ -880,6 +911,7 @@ function Shop.OpenTreasure(config_id, num)
         end
         if rand_num == 0 then
             moon.error(string.format("GameCfg.TreasureChestRewards reward_cfg.item_num error rand_id=%d", rand_id))
+            scripts.Bag.RollBackWithChange(bag_change_log)
             return ErrorCode.ConfigError
         end
         if not add_list[rand_id] then
@@ -898,17 +930,17 @@ function Shop.OpenTreasure(config_id, num)
     ItemDefine.GetItemsFromCfg(add_list, 1, false, add_items, add_coins)
     if table.size(add_items) + table.size(add_coins) <= 0 then
         moon.error(string.format("ItemDefine.GetItemsFromCfg config error add_list=%s", json.pretty_encode(add_list)))
+        scripts.Bag.RollBackWithChange(bag_change_log)
         return ErrorCode.ConfigError
     end
-    local use_mail = false
     if table.size(add_items) > 0 then
-        local ret_code = scripts.Bag.TryEmptyEnough(BagDef.BagType.Cangku, add_items, 0)
+        local ret_code = scripts.Bag.CheckEmptyFromItems(BagDef.BagType.Cangku, add_items, 0)
         if ret_code ~= ErrorCode.None then
+            scripts.Bag.RollBackWithChange(bag_change_log)
             if ret_code == ErrorCode.BagFull then
-                use_mail = true
-            else
-                return ret_code
+                return ErrorCode.TreasureBagFull
             end
+            return ret_code
         end
     end
 
@@ -917,54 +949,16 @@ function Shop.OpenTreasure(config_id, num)
     if not ok then
         moon.error(string.format("ItemDefine.GetItemDataFromIdCount config error add_items=%s", json.pretty_encode(add_items)))
         moon.error(string.format("ItemDefine.GetItemDataFromIdCount config error add_coins=%s", json.pretty_encode(add_coins)))
+        scripts.Bag.RollBackWithChange(bag_change_log)
         return ErrorCode.ConfigError
     end
 
-    local bag_change_log = {}
-    -- 扣除道具消耗
-    if table.size(cost_items) > 0 then
-        err_code_items = scripts.Bag.DelItems(BagDef.BagType.Cangku, cost_items, {}, bag_change_log)
+    -- 直接入仓库（仓库不足时已拒绝开启，不走邮件兜底）
+    if table.size(stack_items) + table.size(unstack_items) > 0 then
+        err_code_items = scripts.Bag.AddItems(BagDef.BagType.Cangku, stack_items, unstack_items, bag_change_log)
         if err_code_items ~= ErrorCode.None then
             scripts.Bag.RollBackWithChange(bag_change_log)
             return err_code_items
-        end
-    end
-    if table.size(cost_coins) > 0 then
-        err_code_coins = scripts.Bag.DealCoins(cost_coins, bag_change_log)
-        if err_code_coins ~= ErrorCode.None then
-            scripts.Bag.RollBackWithChange(bag_change_log)
-            return err_code_coins
-        end
-    end
-    
-    if not use_mail then
-        if table.size(stack_items) + table.size(unstack_items) > 0 then
-            err_code_items = scripts.Bag.AddItems(BagDef.BagType.Cangku, stack_items, unstack_items, bag_change_log)
-            if err_code_items ~= ErrorCode.None then
-                scripts.Bag.RollBackWithChange(bag_change_log)
-                return err_code_items
-            end
-        end
-    else
-        -- 发送邮件
-        local items_simple = {}
-        for item_id, item in pairs(stack_items) do
-            local new_simple_item = ItemDef.newItemSimple()
-            new_simple_item.config_id = item_id
-            new_simple_item.item_count = item.common_info.item_count
-            items_simple[item_id] = new_simple_item
-        end
-        -- for _, item_data in pairs(stack_items) do
-        --     table.insert(item_datas, item_data)
-        -- end
-        local item_datas = {}
-        for _, item_data in pairs(unstack_items) do
-            table.insert(item_datas, item_data)
-        end
-        local mail_ret = scripts.Mail.RecvImmediateMail(mail_id_cfg.value, items_simple, item_datas, {})
-        if not mail_ret then
-            scripts.Bag.RollBackWithChange(bag_change_log)
-            return ErrorCode.TreasureMailSendFailed
         end
     end
     -- 添加货币
@@ -992,8 +986,9 @@ function Shop.OpenTreasure(config_id, num)
         { cond_id = MissionDef.EConditionIds.OPEN_TREASURE_CNT, params = { 0 }, change_cnt = treasures.total_open_count },
     }, nil, true)
 
-    Shop.SaveShopsNow()
+    -- 先同步刷新 Bag.dataMap 并落盘背包，再落盘宝箱数据
     scripts.Bag.SaveAndLog(bag_change_log, ItemDef.ChangeReason.TreasureOpen)
+    Shop.SaveShopsNow()
 
     return ErrorCode.None, re_list
 end

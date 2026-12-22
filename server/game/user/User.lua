@@ -2836,6 +2836,9 @@ local function can_send_composite_overflow_mail()
         moon.error("can_send_composite_overflow_mail GetMails failed")
         return false
     end
+    if not scripts.Mail.HasSafeSlot() then
+        return false
+    end
     return true
 end
 
@@ -2858,7 +2861,7 @@ local function send_composite_overflow_mail(stack_items, unstack_items)
         table.insert(item_datas, item_data)
     end
 
-    local mail_ret = scripts.Mail.RecvImmediateMail(mail_id_cfg.value, items_simple, item_datas, {})
+    local mail_ret = scripts.Mail.RecvImmediateMail(mail_id_cfg.value, items_simple, item_datas, {}, nil, false)
     if not mail_ret then
         moon.error(string.format("send_composite_overflow_mail failed uid=%d mail_cfg_id=%s",
             context.uid, tostring(mail_id_cfg.value)))
@@ -2991,8 +2994,13 @@ function User.PBSureCompositeReqCmd(req)
         if space_code == ErrorCode.BagFull then
             if not can_send_composite_overflow_mail() then
                 scripts.Bag.RollBackWithChange(bag_change_log)
-                rsp_msg.code = ErrorCode.BagFull
-                rsp_msg.error = "背包空间不足"
+                if not scripts.Mail.HasSafeSlot() then
+                    rsp_msg.code = ErrorCode.BagAndMailFull
+                    rsp_msg.error = "仓库和邮箱均已满，请先清理后再操作"
+                else
+                    rsp_msg.code = ErrorCode.BagFull
+                    rsp_msg.error = "背包空间不足"
+                end
                 return context.S2C(context.net_id, CmdCode.PBSureCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
             end
         elseif space_code ~= ErrorCode.None then
@@ -3014,8 +3022,13 @@ function User.PBSureCompositeReqCmd(req)
         elseif space_code == ErrorCode.BagFull then
             if not send_composite_overflow_mail(stack_items, unstack_items) then
                 scripts.Bag.RollBackWithChange(bag_change_log)
-                rsp_msg.code = ErrorCode.BagFull
-                rsp_msg.error = "背包空间不足"
+                if not scripts.Mail.HasSafeSlot() then
+                    rsp_msg.code = ErrorCode.BagAndMailFull
+                    rsp_msg.error = "仓库和邮箱均已满，请先清理后再操作"
+                else
+                    rsp_msg.code = ErrorCode.BagFull
+                    rsp_msg.error = "背包空间不足"
+                end
                 return context.S2C(context.net_id, CmdCode.PBSureCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
             end
             rsp_msg.error = "COMPOSITE_OVERFLOW_MAIL"
@@ -3211,8 +3224,13 @@ function User.PBRandomCompositeReqCmd(req)
         if space_code == ErrorCode.BagFull then
             if not can_send_composite_overflow_mail() then
                 scripts.Bag.RollBackWithChange(bag_change_log)
-                rsp_msg.code = ErrorCode.BagFull
-                rsp_msg.error = "背包空间不足"
+                if not scripts.Mail.HasSafeSlot() then
+                    rsp_msg.code = ErrorCode.BagAndMailFull
+                    rsp_msg.error = "仓库和邮箱均已满，请先清理后再操作"
+                else
+                    rsp_msg.code = ErrorCode.BagFull
+                    rsp_msg.error = "背包空间不足"
+                end
                 return context.S2C(context.net_id, CmdCode.PBRandomCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
             end
         elseif space_code ~= ErrorCode.None then
@@ -3234,8 +3252,13 @@ function User.PBRandomCompositeReqCmd(req)
         elseif space_code == ErrorCode.BagFull then
             if not send_composite_overflow_mail(stack_items, unstack_items) then
                 scripts.Bag.RollBackWithChange(bag_change_log)
-                rsp_msg.code = ErrorCode.BagFull
-                rsp_msg.error = "背包空间不足"
+                if not scripts.Mail.HasSafeSlot() then
+                    rsp_msg.code = ErrorCode.BagAndMailFull
+                    rsp_msg.error = "仓库和邮箱均已满，请先清理后再操作"
+                else
+                    rsp_msg.code = ErrorCode.BagFull
+                    rsp_msg.error = "背包空间不足"
+                end
                 return context.S2C(context.net_id, CmdCode.PBRandomCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
             end
             rsp_msg.error = "COMPOSITE_OVERFLOW_MAIL"
@@ -4387,9 +4410,11 @@ function User.PBOpenTreasureReqCmd(req)
     local err_code, re_list = scripts.Shop.OpenTreasure(req.msg.open_treasure_id, req.msg.open_count)
     local treasure_data = scripts.Shop.GetTreasureData(req.msg.open_treasure_id)
     if err_code ~= ErrorCode.None then
+        local err_msg = (err_code == ErrorCode.TreasureBagFull or err_code == ErrorCode.BagFull)
+            and "仓库空间不足，无法开启宝箱" or "打开宝箱失败"
         return context.S2C(context.net_id, CmdCode.PBOpenTreasureRspCmd, {
             code = err_code,
-            error = "打开宝箱失败",
+            error = err_msg,
             uid = context.uid,
             treasure_data = treasure_data,
         }, req.msg_context.stub_id)
