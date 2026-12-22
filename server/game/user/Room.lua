@@ -927,6 +927,7 @@ function Room.PBStartGameRoomReqCmd(req)
     --     end
     -- end
     local err_code_coins = ErrorCode.None
+    local deducted_ticket_coins = nil
     if game_chapter_cfg.cost1 and table.size(game_chapter_cfg.cost1) > 0 then
         local mode_cost_items, mode_cost_coins = {}, {}
         ItemDefine.GetItemsFromCfg(game_chapter_cfg.cost1, 1, true, mode_cost_items, mode_cost_coins)
@@ -941,6 +942,7 @@ function Room.PBStartGameRoomReqCmd(req)
                         error = "消耗模式门票不足",
                     }, req.msg_context.stub_id)
                 end
+                deducted_ticket_coins = mode_cost_coins
             end
         end
     end
@@ -965,6 +967,56 @@ function Room.PBStartGameRoomReqCmd(req)
                     error = "消耗模式门票不足",
                 }, req.msg_context.stub_id)
             end
+            deducted_ticket_coins = mode_cost_coins
+        end
+    end
+
+    -- 跨 yield 开局失败时按增量退还门票货币，避免 RollBackWithChange 覆盖等待期间到账的并发货币
+    local function refund_ticket_coins()
+        local coin_logs = bag_change_log[BagDef.BagType.Coins]
+        bag_change_log[BagDef.BagType.Coins] = nil
+        if table.size(bag_change_log) > 0 then
+            scripts.Bag.RollBackWithChange(bag_change_log)
+        end
+        if not deducted_ticket_coins then
+            return
+        end
+        local changed_coins = {}
+        local need_sync = false
+        for coin_id, coin in pairs(deducted_ticket_coins) do
+            if coin and coin.coin_count and coin.coin_count < 0 then
+                local old_snap = coin_logs and coin_logs[coin_id]
+                local old_count = old_snap and old_snap.coin_count or nil
+                local refund_coins = {
+                    [coin_id] = {
+                        coin_id = coin_id,
+                        coin_count = -coin.coin_count,
+                    }
+                }
+                local refund_err = scripts.Bag.DealCoins(refund_coins, {}, false)
+                if refund_err ~= ErrorCode.None then
+                    moon.error(string.format("Room.PBStartGameRoomReqCmd refund_ticket_coins err=%s coin_id=%s amount=%s",
+                        tostring(refund_err), tostring(coin_id), tostring(-coin.coin_count)))
+                else
+                    local coinsdata = scripts.UserModel.GetCoinsData and scripts.UserModel.GetCoinsData()
+                    local now_coin = coinsdata and coinsdata.coins and coinsdata.coins[coin_id]
+                    if old_count ~= nil and now_coin and now_coin.coin_count ~= old_count then
+                        changed_coins[coin_id] = now_coin
+                        need_sync = true
+                    end
+                end
+            end
+        end
+        deducted_ticket_coins = nil
+        if need_sync then
+            if scripts.Bag.SaveCoinsNow then
+                scripts.Bag.SaveCoinsNow()
+            end
+            context.S2C(context.net_id, CmdCode["PBBagUpdateSyncCmd"], {
+                change_reason = ItemDef.ChangeReason.GameStartCost,
+                update_items = {},
+                update_coins = changed_coins,
+            }, 0)
         end
     end
 
@@ -1039,7 +1091,7 @@ function Room.PBStartGameRoomReqCmd(req)
 
     local res, err = clusterd.call(3999, "roommgr", "Roommgr.StartGame", req.msg)
     if err then
-        scripts.Bag.RollBackWithChange(bag_change_log)
+        refund_ticket_coins()
         refund_all_energy()
         moon.error(string.format("Roommgr.StartGame err:\n%s", json.pretty_encode(err)))
         if res and res.code == ErrorCode.RoomNotAllReady and res.error_uid then
@@ -1061,7 +1113,7 @@ function Room.PBStartGameRoomReqCmd(req)
     local start_ok = (not err) and (res.code == ErrorCode.None)
     if table.size(bag_change_log) > 0 then
         if not start_ok then
-            scripts.Bag.RollBackWithChange(bag_change_log)
+            refund_ticket_coins()
             refund_all_energy()
         else
             scripts.Bag.SaveAndLog(bag_change_log, ItemDef.ChangeReason.GameStartCost)

@@ -91,6 +91,8 @@ function Shopmgr.GetShopServerBuy()
 end
 
 function Shopmgr.DealShopServerBuy(server_product_list)
+    -- 两阶段处理：先全量校验配置、限购类型、购买数量与库存余量，全部通过后再统一累加，
+    -- 避免多商品购买时前面商品已扣减全服库存、后续商品超限失败导致库存永久泄漏
     for product_id, num in pairs(server_product_list) do
         local product_cfg = GameCfg.ExchangeStoreWaresConfig[product_id]
         if not product_cfg then
@@ -99,9 +101,15 @@ function Shopmgr.DealShopServerBuy(server_product_list)
         if product_cfg.limited_type ~= ShopDef.ShopLimitType.ServerLimit then
             return { code = ErrorCode.ShopBuyLimitExceed, error = "product limited type error" }
         end
+        if not num or num <= 0 then
+            return { code = ErrorCode.ParamInvalid, error = "invalid buy num" }
+        end
         if Shopmgr.GetProductSale(product_id) + num > product_cfg.limited_num then
             return { code = ErrorCode.ShopBuyLimitExceed, error = "product buy limit exceed" }
         end
+    end
+
+    for product_id, num in pairs(server_product_list) do
         Shopmgr.ChangeProductSale(product_id, num)
     end
 

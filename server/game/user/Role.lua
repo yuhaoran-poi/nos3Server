@@ -1295,8 +1295,15 @@ function Role.InlayTabooWord(roleid, taboo_word_id, inlay_type, uniqid)
             and role_info.space_ring.common_info.uniqid == uniqid then
             item_data = role_info.space_ring
         end
+    else
+        return ErrorCode.InlayTypeInvalid
     end
     if not item_data then
+        return ErrorCode.ItemNotExist
+    end
+    if (inlay_type == 1 and (not item_data.special_info or not item_data.special_info.magic_item))
+        or (inlay_type == 2 and (not item_data.special_info or not item_data.special_info.diagrams_item))
+        or (inlay_type == 3 and (not item_data.special_info or not item_data.special_info.space_ring)) then
         return ErrorCode.ItemNotExist
     end
 
@@ -1318,7 +1325,7 @@ function Role.InlayTabooWord(roleid, taboo_word_id, inlay_type, uniqid)
     --     end
     -- end
     local is_match = false
-    for _, inlay in pairs(uniqitem_cfg.text_type) do
+    for _, inlay in pairs(uniqitem_cfg.text_type or {}) do
         if inlay == item_cfg.type4 then
             is_match = true
             break

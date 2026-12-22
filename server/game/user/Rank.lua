@@ -592,6 +592,9 @@ function Rank.BoardRewardClaim(req, category, window, raw_category)
         end
     end
 
+    -- 先落盘并同步 Bag.dataMap，再跨服确认已领，避免 ConfirmBoardReward yield 期间
+    -- dataMap 失步或进程退出/崩溃导致榜服已标 claimed=true 但玩家奖励未落盘
+    scripts.Bag.SaveAndLog(bag_change_log, ItemDef.ChangeReason.RankReward)
     confirmBoardRewardClaim(category, context.uid, window)
 
     local reward_data = {}
@@ -599,7 +602,6 @@ function Rank.BoardRewardClaim(req, category, window, raw_category)
         table.insert(reward_data, { item_id = item_id, count = item_cnt, type = "item" })
     end
 
-    scripts.Bag.SaveAndLog(bag_change_log, ItemDef.ChangeReason.RankReward)
     return context.S2C(context.net_id, CmdCode.PBRankGetRewardRspCmd, {
         code = ErrorCode.None,
         error = "",

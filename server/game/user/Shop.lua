@@ -589,33 +589,6 @@ function Shop.PBShopBuyReqCmd(req)
                 return context.S2C(context.net_id, CmdCode.PBShopBuyRspCmd, rsp_msg, req.msg_context.stub_id)
             end
         end
-    else
-        -- 发送邮件
-        local items_simple = {}
-        for item_id, item in pairs(stack_items) do
-            local new_simple_item = ItemDef.newItemSimple()
-            new_simple_item.config_id = item_id
-            new_simple_item.item_count = item.common_info.item_count
-            items_simple[item_id] = new_simple_item
-        end
-        -- for _, item_data in pairs(stack_items) do
-        --     table.insert(item_datas, item_data)
-        -- end
-        local item_datas = {}
-        for _, item_data in pairs(unstack_items) do
-            table.insert(item_datas, item_data)
-        end
-        local mail_ret = scripts.Mail.RecvImmediateMail(mail_id_cfg.value, items_simple, item_datas, {})
-        if not mail_ret then
-            rsp_msg.code = ErrorCode.ShopMailSendFailed
-            rsp_msg.error = "发送邮件失败"
-
-            scripts.Bag.RollBackWithChange(bag_change_log)
-            if table.size(server_product_list) > 0 then
-                clusterd.send(3999, "shopmgr", "Shopmgr.DelShopServerBuy", server_product_list)
-            end
-            return context.S2C(context.net_id, CmdCode.PBShopBuyRspCmd, rsp_msg, req.msg_context.stub_id)
-        end
     end
     -- 添加货币
     if table.size(deal_coins) > 0 then
@@ -647,6 +620,33 @@ function Shop.PBShopBuyReqCmd(req)
         end
 
         change_roles[roleid] = "AddRole"
+    end
+
+    -- 满包走邮件发货放在所有可回滚步骤（扣费/加币/加角色）全部成功之后，
+    -- 避免发完不可撤回邮件后因后续加币/加角色失败回滚花费导致免费刷道具
+    if use_mail then
+        local items_simple = {}
+        for item_id, item in pairs(stack_items) do
+            local new_simple_item = ItemDef.newItemSimple()
+            new_simple_item.config_id = item_id
+            new_simple_item.item_count = item.common_info.item_count
+            items_simple[item_id] = new_simple_item
+        end
+        local item_datas = {}
+        for _, item_data in pairs(unstack_items) do
+            table.insert(item_datas, item_data)
+        end
+        local mail_ret = scripts.Mail.RecvImmediateMail(mail_id_cfg.value, items_simple, item_datas, {})
+        if not mail_ret then
+            rsp_msg.code = ErrorCode.ShopMailSendFailed
+            rsp_msg.error = "发送邮件失败"
+
+            scripts.Bag.RollBackWithChange(bag_change_log)
+            if table.size(server_product_list) > 0 then
+                clusterd.send(3999, "shopmgr", "Shopmgr.DelShopServerBuy", server_product_list)
+            end
+            return context.S2C(context.net_id, CmdCode.PBShopBuyRspCmd, rsp_msg, req.msg_context.stub_id)
+        end
     end
 
     -- 发送非全服限购商品到全服管理器记录

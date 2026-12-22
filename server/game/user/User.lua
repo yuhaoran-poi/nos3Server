@@ -915,6 +915,14 @@ function User.Exit()
     end
     exit_started = true
     moon.warn("User.Exit uid = ", context.uid)
+    -- 排空在途经济协程（如交易/拍卖/开局门票 RPC 等待中），防止在预扣后尚未发货/退款时
+    -- 直接 UserModel.Save() 固化预扣余额并 moon.quit() 导致资损
+    if context.drain_econ_lock then
+        local drained = context.drain_econ_lock(5000)
+        if not drained then
+            moon.error(string.format("User.Exit drain_econ_lock timeout uid=%d", context.uid or 0))
+        end
+    end
     local ok, err = xpcall(scripts.UserModel.Save, debug.traceback)
     if not ok then
         moon.error("user exit save db error", err)
@@ -938,7 +946,7 @@ function User.Exit()
     if err_umg then
         moon.error(string.format("User.Exit err_umg = %s", json.pretty_encode(err_umg)))
     end
-    if res.error ~= "success" then
+    if res and res.error ~= "success" then
         moon.error(string.format("User.Exit res = %s", json.pretty_encode(res)))
     end
 

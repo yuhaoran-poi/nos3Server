@@ -799,15 +799,69 @@ function Auction.PBAuctionSaleReqCmd(req)
         end
     end
     
+    -- 按增量退还预扣货币，避免 RollBackWithChange 覆盖等待 RPC 期间到账的并发货币变更
+    -- 若等待期间有并发货币变更已触发落盘/同步，则同步刷新库与客户端（不重记流水/不重复触发获得任务）
+    local function refund_locked_coins(coin_id, refund_amount, change_logs, change_reason)
+        if not coin_id or not refund_amount or refund_amount <= 0 then
+            return ErrorCode.None
+        end
+        local old_coin_snap = change_logs
+            and change_logs[BagDef.BagType.Coins]
+            and change_logs[BagDef.BagType.Coins][coin_id]
+        local old_count = old_coin_snap and old_coin_snap.coin_count or nil
+
+        local refund_coins = {
+            [coin_id] = {
+                coin_id = coin_id,
+                coin_count = refund_amount,
+            }
+        }
+        local refund_log = {}
+        local err_code = scripts.Bag.DealCoins(refund_coins, refund_log, false)
+        if err_code ~= ErrorCode.None then
+            moon.error(string.format("Auction refund_locked_coins failed coin_id=%s amount=%s err=%s",
+                tostring(coin_id), tostring(refund_amount), tostring(err_code)))
+            return err_code
+        end
+
+        local coinsdata = scripts.UserModel.GetCoinsData and scripts.UserModel.GetCoinsData()
+        local now_coin = coinsdata and coinsdata.coins and coinsdata.coins[coin_id]
+        if old_count ~= nil and now_coin and now_coin.coin_count ~= old_count then
+            if scripts.Bag.SaveCoinsNow then
+                scripts.Bag.SaveCoinsNow()
+            end
+            context.S2C(context.net_id, CmdCode["PBBagUpdateSyncCmd"], {
+                change_reason = change_reason,
+                update_items = {},
+                update_coins = { [coin_id] = now_coin },
+            }, 0)
+        end
+        return ErrorCode.None
+    end
+
+    local function rollback_sale_after_yield(cost_coins, change_log)
+        local coin_logs = change_log[BagDef.BagType.Coins]
+        change_log[BagDef.BagType.Coins] = nil
+        scripts.Bag.RollBackWithChange(change_log)
+        if coin_logs and cost_coins then
+            local coin_only_logs = { [BagDef.BagType.Coins] = coin_logs }
+            for coin_id, coin in pairs(cost_coins) do
+                if coin and coin.coin_count and coin.coin_count < 0 then
+                    refund_locked_coins(coin_id, -coin.coin_count, coin_only_logs, ItemDef.ChangeReason.AuctionSale)
+                end
+            end
+        end
+    end
+
     local res, err = clusterd.call(3999, "auctionmgr", "Auctionmgr.AddAuctionProduct", sale_data)
     if err then
         moon.error("Auction.PBAuctionSaleReqCmd Auctionmgr.AddAuctionProduct err:%s", err)
-        scripts.Bag.RollBackWithChange(bag_change_log)
+        rollback_sale_after_yield(auction_cost_coins, bag_change_log)
         return context.S2C(context.net_id, CmdCode["PBAuctionSaleRspCmd"],
             { code = ErrorCode.SaleProductErr, error = "寄售商品出错", uid = context.uid }, req.msg_context.stub_id)
     else
         if res <= 0 then
-            scripts.Bag.RollBackWithChange(bag_change_log)
+            rollback_sale_after_yield(auction_cost_coins, bag_change_log)
             return context.S2C(context.net_id, CmdCode["PBAuctionSaleRspCmd"],
                 { code = ErrorCode.SaleProductErr, error = "寄售商品出错", uid = context.uid }, req.msg_context.stub_id)
         end
@@ -1020,11 +1074,49 @@ function Auction.PBAuctionBuyReqCmd(req)
         }, req.msg_context.stub_id)
     end
 
+    -- 按增量退还预扣货币，避免 RollBackWithChange 覆盖等待 RPC 期间到账的并发货币变更
+    local function refund_locked_coins(coin_id, refund_amount)
+        if not coin_id or not refund_amount or refund_amount <= 0 then
+            return ErrorCode.None
+        end
+        local old_coin_snap = bag_change_logs[BagDef.BagType.Coins]
+            and bag_change_logs[BagDef.BagType.Coins][coin_id]
+        local old_count = old_coin_snap and old_coin_snap.coin_count or nil
+
+        local refund_coins = {
+            [coin_id] = {
+                coin_id = coin_id,
+                coin_count = refund_amount,
+            }
+        }
+        local refund_log = {}
+        local err_code = scripts.Bag.DealCoins(refund_coins, refund_log, false)
+        if err_code ~= ErrorCode.None then
+            moon.error(string.format("Auction.PBAuctionBuyReqCmd refund_locked_coins err=%s coin_id=%s amount=%s",
+                tostring(err_code), tostring(coin_id), tostring(refund_amount)))
+            return err_code
+        end
+
+        local coinsdata = scripts.UserModel.GetCoinsData and scripts.UserModel.GetCoinsData()
+        local now_coin = coinsdata and coinsdata.coins and coinsdata.coins[coin_id]
+        if old_count ~= nil and now_coin and now_coin.coin_count ~= old_count then
+            if scripts.Bag.SaveCoinsNow then
+                scripts.Bag.SaveCoinsNow()
+            end
+            context.S2C(context.net_id, CmdCode["PBBagUpdateSyncCmd"], {
+                change_reason = ItemDef.ChangeReason.AuctionBuy,
+                update_items = {},
+                update_coins = { [coin_id] = now_coin },
+            }, 0)
+        end
+        return ErrorCode.None
+    end
+
     local res, err = clusterd.call(3999, "auctionmgr", "Auctionmgr.BuyAuctionProduct", context.uid, req.msg.auction_id,
         req.msg.uniqid, req.msg.buy_price)
     if err or not res then
         moon.error(string.format("Auction.PBAuctionBuyReqCmd Auctionmgr.BuyAuctionProduct err:%s", err))
-        scripts.Bag.RollBackWithChange(bag_change_logs)
+        refund_locked_coins(auction_cfg.order_currency, req.msg.buy_price)
         return context.S2C(context.net_id, CmdCode.PBAuctionBuyRspCmd, {
             code = ErrorCode.TradeBuyError,
             error = "购买商品出错",
@@ -1032,7 +1124,7 @@ function Auction.PBAuctionBuyReqCmd(req)
         }, req.msg_context.stub_id)
     end
     if res.code ~= ErrorCode.None then
-        scripts.Bag.RollBackWithChange(bag_change_logs)
+        refund_locked_coins(auction_cfg.order_currency, req.msg.buy_price)
         return context.S2C(context.net_id, CmdCode.PBAuctionBuyRspCmd, {
             code = res.code,
             error = "购买商品出错",
@@ -1049,12 +1141,11 @@ function Auction.PBAuctionBuyReqCmd(req)
         }
         err_code_coins = scripts.Bag.DealCoins(refund_coins, bag_change_logs, false)
         if err_code_coins ~= ErrorCode.None then
-            scripts.Bag.RollBackWithChange(bag_change_logs)
-            return context.S2C(context.net_id, CmdCode.PBAuctionBuyRspCmd, {
-                code = err_code_coins,
-                error = "货币不足",
-                uid = context.uid,
-            }, req.msg_context.stub_id)
+            -- 竞拍已在 auctionmgr 落账，禁止 RollBackWithChange 全额回退或覆盖并发货币
+            moon.error(string.format(
+                "Auction.PBAuctionBuyReqCmd partial refund DealCoins err=%s uid=%s auction_id=%s buy_price=%s real_buy_price=%s",
+                tostring(err_code_coins), tostring(context.uid), tostring(req.msg.auction_id),
+                tostring(req.msg.buy_price), tostring(res.real_buy_price)))
         end
     end
 

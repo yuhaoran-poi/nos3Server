@@ -864,18 +864,67 @@ function Trade.PBTradeSaleReqCmd(req)
     if table.size(item_conf.market) >= 5 then
         sale_data.condition5 = item_conf.market[5]
     end
+    -- 按增量退还预扣货币，避免 RollBackWithChange 覆盖等待 RPC 期间到账的并发货币变更
+    -- 若等待期间有并发货币变更已触发落盘/同步，则同步刷新库与客户端（不重记流水/不重复触发获得任务）
+    local function refund_locked_coins_sale(coin_id, refund_amount, coin_logs)
+        if not coin_id or not refund_amount or refund_amount <= 0 then
+            return ErrorCode.None
+        end
+        local old_coin_snap = coin_logs and coin_logs[coin_id]
+        local old_count = old_coin_snap and old_coin_snap.coin_count or nil
+        local refund_coins = {
+            [coin_id] = {
+                coin_id = coin_id,
+                coin_count = refund_amount,
+            }
+        }
+        local refund_log = {}
+        local err_code = scripts.Bag.DealCoins(refund_coins, refund_log, false)
+        if err_code ~= ErrorCode.None then
+            moon.error(string.format("Trade.PBTradeSaleReqCmd refund_locked_coins err=%s coin_id=%s amount=%s",
+                tostring(err_code), tostring(coin_id), tostring(refund_amount)))
+            return err_code
+        end
+        local coinsdata = scripts.UserModel.GetCoinsData and scripts.UserModel.GetCoinsData()
+        local now_coin = coinsdata and coinsdata.coins and coinsdata.coins[coin_id]
+        if old_count ~= nil and now_coin and now_coin.coin_count ~= old_count then
+            if scripts.Bag.SaveCoinsNow then
+                scripts.Bag.SaveCoinsNow()
+            end
+            context.S2C(context.net_id, CmdCode["PBBagUpdateSyncCmd"], {
+                change_reason = ItemDef.ChangeReason.TradeSale,
+                update_items = {},
+                update_coins = { [coin_id] = now_coin },
+            }, 0)
+        end
+        return ErrorCode.None
+    end
+
+    local function rollback_trade_sale_after_yield()
+        local coin_logs = bag_change_log[BagDef.BagType.Coins]
+        bag_change_log[BagDef.BagType.Coins] = nil
+        scripts.Bag.RollBackWithChange(bag_change_log)
+        if coin_logs and trade_cost_coins then
+            for coin_id, coin in pairs(trade_cost_coins) do
+                if coin and coin.coin_count and coin.coin_count < 0 then
+                    refund_locked_coins_sale(coin_id, -coin.coin_count, coin_logs)
+                end
+            end
+        end
+    end
+
     local res, err = clusterd.call(3999, "trademgr", "Trademgr.AddTradeProduct", sale_data)
     if err then
         moon.error("Trade.PBTradeSaleReqCmd Trademgr.AddTradeProduct err:%s", err)
         if not is_gm then
-            scripts.Bag.RollBackWithChange(bag_change_log)
+            rollback_trade_sale_after_yield()
         end
         return context.S2C(context.net_id, CmdCode["PBTradeSaleRspCmd"],
             { code = ErrorCode.SaleProductErr, error = "寄售商品出错", uid = context.uid }, req.msg_context.stub_id)
     else
         if res <= 0 then
             if not is_gm then
-                scripts.Bag.RollBackWithChange(bag_change_log)
+                rollback_trade_sale_after_yield()
             end
             return context.S2C(context.net_id, CmdCode["PBTradeSaleRspCmd"],
                 { code = ErrorCode.SaleProductErr, error = "寄售商品出错", uid = context.uid }, req.msg_context.stub_id)
@@ -1107,11 +1156,57 @@ function Trade.PBTradeBuyReqCmd(req)
         }, req.msg_context.stub_id)
     end
 
+    -- 按增量退还预扣货币，避免 RollBackWithChange 覆盖等待 RPC 期间到账的并发货币变更
+    local function refund_locked_coins_buy(coin_id, refund_amount)
+        if not coin_id or not refund_amount or refund_amount <= 0 then
+            return ErrorCode.None
+        end
+        local old_coin_snap = bag_change_logs[BagDef.BagType.Coins]
+            and bag_change_logs[BagDef.BagType.Coins][coin_id]
+        local old_count = old_coin_snap and old_coin_snap.coin_count or nil
+        local refund_coins = {
+            [coin_id] = {
+                coin_id = coin_id,
+                coin_count = refund_amount,
+            }
+        }
+        local refund_log = {}
+        local err_code = scripts.Bag.DealCoins(refund_coins, refund_log, false)
+        if err_code ~= ErrorCode.None then
+            moon.error(string.format("Trade.PBTradeBuyReqCmd refund_locked_coins err=%s coin_id=%s amount=%s",
+                tostring(err_code), tostring(coin_id), tostring(refund_amount)))
+            return err_code
+        end
+        local coinsdata = scripts.UserModel.GetCoinsData and scripts.UserModel.GetCoinsData()
+        local now_coin = coinsdata and coinsdata.coins and coinsdata.coins[coin_id]
+        if old_count ~= nil and now_coin and now_coin.coin_count ~= old_count then
+            if scripts.Bag.SaveCoinsNow then
+                scripts.Bag.SaveCoinsNow()
+            end
+            context.S2C(context.net_id, CmdCode["PBBagUpdateSyncCmd"], {
+                change_reason = ItemDef.ChangeReason.TradeBuy,
+                update_items = {},
+                update_coins = { [coin_id] = now_coin },
+            }, 0)
+        end
+        return ErrorCode.None
+    end
+
+    local function rollback_buy_delivery_fail(spent_coin)
+        local coin_logs = bag_change_logs[BagDef.BagType.Coins]
+        bag_change_logs[BagDef.BagType.Coins] = nil
+        scripts.Bag.RollBackWithChange(bag_change_logs)
+        bag_change_logs[BagDef.BagType.Coins] = coin_logs
+        if spent_coin and spent_coin > 0 then
+            refund_locked_coins_buy(trade_cfg.order_currency, spent_coin)
+        end
+    end
+
     local res, err = clusterd.call(3999, "trademgr", "Trademgr.BuyTradeProduct", context.uid, req.msg.config_id,
         req.msg.buy_num, req.msg.buy_max_price, lock_coin_count)
     if err or not res then
         moon.error(string.format("Trade.PBTradeBuyReqCmd Trademgr.BuyTradeProduct err:%s", err))
-        scripts.Bag.RollBackWithChange(bag_change_logs)
+        refund_locked_coins_buy(trade_cfg.order_currency, lock_coin_count)
         return context.S2C(context.net_id, CmdCode.PBTradeBuyRspCmd, {
             code = ErrorCode.TradeBuyError,
             error = "购买商品出错",
@@ -1122,7 +1217,7 @@ function Trade.PBTradeBuyReqCmd(req)
         if moon.DEBUG and moon.DEBUG() then
             moon.debug("Trade.PBTradeBuyReqCmd failed", "config_id", req.msg.config_id, "code", res.code)
         end
-        scripts.Bag.RollBackWithChange(bag_change_logs)
+        refund_locked_coins_buy(trade_cfg.order_currency, lock_coin_count)
         return context.S2C(context.net_id, CmdCode.PBTradeBuyRspCmd, {
             code = res.code,
             error = "购买商品出错",
@@ -1130,6 +1225,7 @@ function Trade.PBTradeBuyReqCmd(req)
         }, req.msg_context.stub_id)
     end
 
+    local remain_refunded = 0
     if res.data.remain_coin and res.data.remain_coin > 0 then
         -- 按差额退款，避免 RollBackWithChange 覆盖等待期间到账的并发货币变更
         local refund_coins = {}
@@ -1139,15 +1235,16 @@ function Trade.PBTradeBuyReqCmd(req)
         }
         err_code_coins = scripts.Bag.DealCoins(refund_coins, bag_change_logs, false)
         if err_code_coins ~= ErrorCode.None then
-            moon.error("Trade.PBTradeBuyReqCmd refund DealCoins err", err_code_coins)
-            scripts.Bag.RollBackWithChange(bag_change_logs)
-            return context.S2C(context.net_id, CmdCode.PBTradeBuyRspCmd, {
-                code = err_code_coins,
-                error = "货币不足",
-                uid = context.uid,
-            }, req.msg_context.stub_id)
+            -- 订单已在 trademgr 扣库存落账，禁止 RollBackWithChange 覆盖并发货币
+            moon.error(string.format(
+                "Trade.PBTradeBuyReqCmd refund DealCoins err=%s uid=%s config_id=%s remain_coin=%s",
+                tostring(err_code_coins), tostring(context.uid), tostring(req.msg.config_id),
+                tostring(res.data.remain_coin)))
+        else
+            remain_refunded = res.data.remain_coin
         end
     end
+    local actual_spent_coin = math.max(0, lock_coin_count - remain_refunded)
 
     local is_gm = false
     if TradeDef.GM_UID[context.uid] then
@@ -1174,8 +1271,8 @@ function Trade.PBTradeBuyReqCmd(req)
             local stack_items, unstack_items = {}, {}
             local ok = ItemDefine.GetItemDataFromIdCount(add_list, {}, stack_items, unstack_items, cost_coins)
             if not ok then
-                scripts.Bag.RollBackWithChange(bag_change_logs)
-                moon.error(string.format("PBTradeBuyReqCmd GetItemDataFromIdCount err:\n%s", json.pretty_encode(add_list)))
+                rollback_buy_delivery_fail(actual_spent_coin)
+                moon.error(string.format("PBTradeBuyReqCmd GetItemDataFromIdCount err (trademgr committed, manual reconcile may be needed):\n%s", json.pretty_encode(add_list)))
                 return context.S2C(context.net_id, CmdCode.PBTradeBuyRspCmd, {
                     code = ErrorCode.ConfigError,
                     error = "配置错误",
@@ -1195,8 +1292,8 @@ function Trade.PBTradeBuyReqCmd(req)
             if table.size(stack_items) + table.size(unstack_items) > 0 then
                 bag_code = scripts.Bag.AddItems(BagDef.BagType.Cangku, stack_items, unstack_items, bag_change_logs)
                 if bag_code ~= ErrorCode.None then
-                    scripts.Bag.RollBackWithChange(bag_change_logs)
-                    moon.error(string.format("PBTradeBuyReqCmd AddItems stack_items err:\n%s",
+                    rollback_buy_delivery_fail(actual_spent_coin)
+                    moon.error(string.format("PBTradeBuyReqCmd AddItems stack_items err (trademgr committed):\n%s",
                         json.pretty_encode(stack_items)))
                     moon.error(string.format("PBTradeBuyReqCmd AddItems unstack_items err:\n%s",
                         json.pretty_encode(unstack_items)))
@@ -1219,8 +1316,8 @@ function Trade.PBTradeBuyReqCmd(req)
 
             local mail_ret = scripts.Mail.RecvImmediateMail(trade_cfg.shipments_email, attach_items_simple, {}, {})
             if not mail_ret then
-                moon.error("Trade.PBTradeBuyReqCmd RecvImmediateMail err")
-                scripts.Bag.RollBackWithChange(bag_change_logs)
+                moon.error("Trade.PBTradeBuyReqCmd RecvImmediateMail err (trademgr committed)")
+                rollback_buy_delivery_fail(actual_spent_coin)
                 return context.S2C(context.net_id, CmdCode.PBTradeBuyRspCmd, {
                     code = ErrorCode.MailConfigError,
                     error = "购买商品邮件出错",
@@ -1504,6 +1601,53 @@ function Trade.PBTradeBuyComplexReqCmd(req)
     end
 
     -- 开始购买
+    local init_lock_coin_count = lock_coin_count
+    -- 按增量退还预扣货币，避免 RollBackWithChange 覆盖等待 RPC 期间到账的并发货币变更
+    local function refund_locked_coins_complex(coin_id, refund_amount)
+        if not coin_id or not refund_amount or refund_amount <= 0 then
+            return ErrorCode.None
+        end
+        local old_coin_snap = bag_change_logs[BagDef.BagType.Coins]
+            and bag_change_logs[BagDef.BagType.Coins][coin_id]
+        local old_count = old_coin_snap and old_coin_snap.coin_count or nil
+        local refund_coins = {
+            [coin_id] = {
+                coin_id = coin_id,
+                coin_count = refund_amount,
+            }
+        }
+        local refund_log = {}
+        local err_code = scripts.Bag.DealCoins(refund_coins, refund_log, false)
+        if err_code ~= ErrorCode.None then
+            moon.error(string.format("Trade.PBTradeBuyComplexReqCmd refund_locked_coins err=%s coin_id=%s amount=%s",
+                tostring(err_code), tostring(coin_id), tostring(refund_amount)))
+            return err_code
+        end
+        local coinsdata = scripts.UserModel.GetCoinsData and scripts.UserModel.GetCoinsData()
+        local now_coin = coinsdata and coinsdata.coins and coinsdata.coins[coin_id]
+        if old_count ~= nil and now_coin and now_coin.coin_count ~= old_count then
+            if scripts.Bag.SaveCoinsNow then
+                scripts.Bag.SaveCoinsNow()
+            end
+            context.S2C(context.net_id, CmdCode["PBBagUpdateSyncCmd"], {
+                change_reason = ItemDef.ChangeReason.TradeBuy,
+                update_items = {},
+                update_coins = { [coin_id] = now_coin },
+            }, 0)
+        end
+        return ErrorCode.None
+    end
+
+    local function rollback_complex_delivery_fail(spent_coin)
+        local coin_logs = bag_change_logs[BagDef.BagType.Coins]
+        bag_change_logs[BagDef.BagType.Coins] = nil
+        scripts.Bag.RollBackWithChange(bag_change_logs)
+        bag_change_logs[BagDef.BagType.Coins] = coin_logs
+        if spent_coin and spent_coin > 0 then
+            refund_locked_coins_complex(trade_cfg.order_currency, spent_coin)
+        end
+    end
+
     local is_gm = false
     if TradeDef.GM_UID[context.uid] then
         is_gm = true
@@ -1518,7 +1662,7 @@ function Trade.PBTradeBuyComplexReqCmd(req)
         if err or not res then
             if table.size(add_list) == 0 then
                 moon.error(string.format("Trade.PBTradeBuyComplexReqCmd Trademgr.BuyTradeProduct err:%s", err))
-                scripts.Bag.RollBackWithChange(bag_change_logs)
+                refund_locked_coins_complex(trade_cfg.order_currency, init_lock_coin_count)
                 return context.S2C(context.net_id, CmdCode.PBTradeBuyComplexRspCmd, {
                     code = ErrorCode.TradeBuyError,
                     error = "购买商品出错",
@@ -1566,7 +1710,7 @@ function Trade.PBTradeBuyComplexReqCmd(req)
 
     if table.size(add_list) == 0 then
         moon.error(string.format("Trade.PBTradeBuyComplexReqCmd add_list is empty"))
-        scripts.Bag.RollBackWithChange(bag_change_logs)
+        refund_locked_coins_complex(trade_cfg.order_currency, init_lock_coin_count)
         return context.S2C(context.net_id, CmdCode.PBTradeBuyComplexRspCmd, {
             code = mgr_err_code,
             error = "购买商品出错",
@@ -1574,6 +1718,7 @@ function Trade.PBTradeBuyComplexReqCmd(req)
         }, req.msg_context.stub_id)
     end
 
+    local remain_refunded = 0
     if lock_coin_count > 0 then
         cost_coins[trade_cfg.order_currency].coin_count = cost_coins[trade_cfg.order_currency].coin_count +
             lock_coin_count
@@ -1586,15 +1731,15 @@ function Trade.PBTradeBuyComplexReqCmd(req)
         }
         err_code_coins = scripts.Bag.DealCoins(refund_coins, bag_change_logs, false)
         if err_code_coins ~= ErrorCode.None then
-            moon.error("Trade.PBTradeBuyComplexReqCmd refund DealCoins err", err_code_coins)
-            scripts.Bag.RollBackWithChange(bag_change_logs)
-            return context.S2C(context.net_id, CmdCode.PBTradeBuyComplexRspCmd, {
-                code = err_code_coins,
-                error = "货币不足",
-                uid = context.uid,
-            }, req.msg_context.stub_id)
+            -- 订单已在 trademgr 扣库存落账，禁止 RollBackWithChange 覆盖并发货币
+            moon.error(string.format(
+                "Trade.PBTradeBuyComplexReqCmd refund DealCoins err=%s uid=%s remain_coin=%s",
+                tostring(err_code_coins), tostring(context.uid), tostring(lock_coin_count)))
+        else
+            remain_refunded = lock_coin_count
         end
     end
+    local actual_spent_coin = math.max(0, init_lock_coin_count - remain_refunded)
 
     local use_mail = false
     local bag_code = scripts.Bag.CheckEmptyEnough(BagDef.BagType.Cangku, add_list, 0)
@@ -1602,8 +1747,8 @@ function Trade.PBTradeBuyComplexReqCmd(req)
         local stack_items, unstack_items = {}, {}
         local ok = ItemDefine.GetItemDataFromIdCount(add_list, {}, stack_items, unstack_items, cost_coins)
         if not ok then
-            scripts.Bag.RollBackWithChange(bag_change_logs)
-            moon.error(string.format("PBTradeBuyComplexReqCmd GetItemDataFromIdCount err:%s",
+            rollback_complex_delivery_fail(actual_spent_coin)
+            moon.error(string.format("PBTradeBuyComplexReqCmd GetItemDataFromIdCount err (trademgr committed):%s",
                 json.pretty_encode(add_list)))
             return context.S2C(context.net_id, CmdCode.PBTradeBuyComplexRspCmd, {
                 code = ErrorCode.ConfigError,
@@ -1616,8 +1761,8 @@ function Trade.PBTradeBuyComplexReqCmd(req)
         if table.size(stack_items) + table.size(unstack_items) > 0 then
             bag_code = scripts.Bag.AddItems(BagDef.BagType.Cangku, stack_items, unstack_items, bag_change_logs)
             if bag_code ~= ErrorCode.None then
-                scripts.Bag.RollBackWithChange(bag_change_logs)
-                moon.error(string.format("PBTradeBuyReqCmd AddItems stack_items err:\n%s",
+                rollback_complex_delivery_fail(actual_spent_coin)
+                moon.error(string.format("PBTradeBuyReqCmd AddItems stack_items err (trademgr committed):\n%s",
                     json.pretty_encode(stack_items)))
                 moon.error(string.format("PBTradeBuyReqCmd AddItems unstack_items err:\n%s",
                     json.pretty_encode(unstack_items)))
@@ -1641,8 +1786,8 @@ function Trade.PBTradeBuyComplexReqCmd(req)
         end
         local mail_ret = scripts.Mail.RecvImmediateMail(trade_cfg.shipments_email, attach_items_simple, {}, {})
         if not mail_ret then
-            moon.error("Trade.PBTradeBuyComplexReqCmd RecvImmediateMail err")
-            scripts.Bag.RollBackWithChange(bag_change_logs)
+            moon.error("Trade.PBTradeBuyComplexReqCmd RecvImmediateMail err (trademgr committed)")
+            rollback_complex_delivery_fail(actual_spent_coin)
             return context.S2C(context.net_id, CmdCode.PBTradeBuyComplexRspCmd, {
                 code = ErrorCode.MailConfigError,
                 error = "购买商品邮件出错",
