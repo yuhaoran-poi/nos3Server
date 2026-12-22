@@ -950,15 +950,21 @@ function Trademgr.BuyTradeProduct(buyer_uid, config_id, buy_num, buy_max_price, 
     if record_info.min_price > buy_max_price then
         return { code = ErrorCode.TradePriceTooHigh }
     end
-    if table.size(record_info.price_to_num) <= 0 then
+    if next(record_info.price_to_num) == nil then
         return {code = ErrorCode.TradeProductNumZero}
     end
-    -- 将当前价格price_to_num进行从低到高排序
+    -- 仅收集不高于 buy_max_price 的价格档位再升序排序（保留原空表/全超限早退语义）
     local price_list = {}
+    local price_n = 0
     for price, _ in pairs(record_info.price_to_num) do
-        table.insert(price_list, price)
+        if price <= buy_max_price then
+            price_n = price_n + 1
+            price_list[price_n] = price
+        end
     end
-    table.sort(price_list)
+    if price_n > 1 then
+        table.sort(price_list)
+    end
 
     -- 从低到高遍历价格, 凑足buy_num数量, 单价不高于buy_max_price, 总价不高于lock_coin_num
     local now_ts = moon.time()
