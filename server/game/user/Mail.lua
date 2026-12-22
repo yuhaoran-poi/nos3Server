@@ -175,16 +175,27 @@ local function collect_unique_ids(dst, seen, list)
     end
 end
 
+-- 邮箱列表展示层级（数值越小越靠前）：
+-- 1: 系统邮件 · 有未领附件（官方补偿/福利置顶）
+-- 2: 系统邮件 · 未读无附件（官方重要公告置顶）
+-- 3: 普通邮件 · 有未领附件（交易/制作补发/任务奖励等）
+-- 4: 普通邮件 · 未读无附件
+-- 5: 系统邮件 · 已读且无未领附件（方便回查系统公告）
+-- 6: 普通邮件 · 已读且无未领附件
 local function get_mail_display_rank(sd)
     if not sd then
-        return 3
+        return 6
     end
-    if sd.is_have_items == 1 and sd.is_get == 0 then
-        return 1
-    elseif sd.is_read == 0 then
-        return 2
+    local is_system = (sd.mail_type == MailDef.MailType.System)
+    local has_unclaimed = (sd.is_have_items == 1 and sd.is_get == 0)
+    local is_unread = (sd.is_read == 0)
+
+    if has_unclaimed then
+        return is_system and 1 or 3
+    elseif is_unread then
+        return is_system and 2 or 4
     else
-        return 3
+        return is_system and 5 or 6
     end
 end
 
@@ -606,7 +617,7 @@ function Mail.PBGetAllMailReqCmd(req)
         for _mail_id, _mail_info in pairs(mails.mails_info) do
             table.insert(rsp.mail_simple_list, _mail_info.simple_data)
         end
-        -- 展示优先级置顶：有未领附件 > 未读 > 已读空邮件；同级按开始时间倒序、mail_id 倒序
+        -- 展示优先级置顶：系统待领 > 系统未读 > 普通待领 > 普通未读 > 系统已读空邮件 > 普通已读空邮件；同级按发送时间倒序（新邮件在上）、mail_id 倒序
         table.sort(rsp.mail_simple_list, function(a, b)
             local ra = get_mail_display_rank(a)
             local rb = get_mail_display_rank(b)
