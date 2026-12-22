@@ -3087,8 +3087,53 @@ function _M.gettraderecordaveragepriceseq(addr, start_config_id, num)
         end
         return ret
     end
-    moon.error("gettraderecordaveragepriceseq failed", start_config_id, num, err)
-    return nil
+    return {}
+end
+
+local TRADE_YES_AVG_PRICE_CACHE_KEY = "trade_yes_avg_price_cache"
+local TRADE_YES_AVG_PRICE_CACHE_TTL = 60
+
+-- 读取昨日均价全量缓存(fail-open, 将 JSON 字符串 key 还原为 int32 key)
+function _M.RedisGetTradeYesAvgPriceCache(addr_db_redis)
+    if not addr_db_redis then
+        return false, nil
+    end
+    local raw = redis_call(addr_db_redis, "GET", TRADE_YES_AVG_PRICE_CACHE_KEY)
+    if raw == false or type(raw) ~= "string" or #raw == 0 then
+        return false, nil
+    end
+    local ok, decoded = pcall(jdecode, raw)
+    if not ok or type(decoded) ~= "table" then
+        return false, nil
+    end
+    local id_price_list = {}
+    for k, v in pairs(decoded) do
+        local id = math.tointeger(tonumber(k))
+        local price = tonumber(v)
+        if id and id > 0 and price then
+            id_price_list[id] = price
+        end
+    end
+    return true, id_price_list
+end
+
+-- 写入昨日均价全量缓存(非阻塞 SETEX, TTL 默认 60s)
+function _M.RedisSetTradeYesAvgPriceCache(addr_db_redis, id_price_list, ttl_sec)
+    if not addr_db_redis or type(id_price_list) ~= "table" then
+        return
+    end
+    local str_map = {}
+    for k, v in pairs(id_price_list) do
+        local id = math.tointeger(tonumber(k))
+        local price = tonumber(v)
+        if id and id > 0 and price then
+            str_map[tostring(id)] = price
+        end
+    end
+    local encoded = jencode(str_map)
+    if type(encoded) == "string" then
+        redis_send(addr_db_redis, "SETEX", TRADE_YES_AVG_PRICE_CACHE_KEY, ttl_sec or TRADE_YES_AVG_PRICE_CACHE_TTL, encoded)
+    end
 end
 
 -- function _M.RedisAddCompletelogid(addr_db_redis, uid, log_id)

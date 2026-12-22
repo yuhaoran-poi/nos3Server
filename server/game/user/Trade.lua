@@ -22,6 +22,30 @@ local MAX_SEARCH_CONFIG_IDS_COUNT = 500
 local TRADE_LOG_MAX_COUNT = 100
 local MAX_TRADE_PRICE = 1000000000
 local MAX_TRADE_NUM = 1000000
+local AVG_PRICE_BURST_WINDOW_MS = 2000
+local AVG_PRICE_BURST_MAX_REQ = 5
+local avg_price_req_ts_window = {}
+
+local function check_avg_price_rate_limit()
+    local now = moon.now()
+    local cutoff = now - AVG_PRICE_BURST_WINDOW_MS
+    local write_idx = 1
+    for read_idx = 1, #avg_price_req_ts_window do
+        local ts = avg_price_req_ts_window[read_idx]
+        if ts > cutoff then
+            avg_price_req_ts_window[write_idx] = ts
+            write_idx = write_idx + 1
+        end
+    end
+    for i = write_idx, #avg_price_req_ts_window do
+        avg_price_req_ts_window[i] = nil
+    end
+    if #avg_price_req_ts_window >= AVG_PRICE_BURST_MAX_REQ then
+        return false
+    end
+    table.insert(avg_price_req_ts_window, now)
+    return true
+end
 
 ---@class Trade
 local Trade = {}
@@ -1483,23 +1507,47 @@ function Trade.PBTradeGetAllYesAveragePriceReqCmd(req)
         }, req.msg_context.stub_id)
     end
 
-    local start_config_id = 0
-    local id_price_list = {}
-    while true do
-        local records = Database.gettraderecordaveragepriceseq(context.addr_db_user, start_config_id, 1000)
-        if not records or table.size(records) <= 0 then
-            moon.error("Trademgr.Start gettraderecordaveragepriceseq failed", start_config_id, 1000)
-            break
-        end
-        for id, price in pairs(records) do
-            if id > start_config_id then
-                start_config_id = id
-            end
-            id_price_list[id] = price
-        end
+    if not check_avg_price_rate_limit() then
+        return context.S2C(context.net_id, CmdCode.PBTradeGetAllYesAveragePriceRspCmd, {
+            code = ErrorCode.ServerInternalError,
+            error = "请求过于频繁，请稍后再试",
+            uid = context.uid,
+        }, req.msg_context.stub_id)
+    end
 
-        if table.size(records) < 1000 then
-            break
+    local hit, cached_prices = Database.RedisGetTradeYesAvgPriceCache(context.addr_db_redis)
+    local id_price_list
+    if hit then
+        id_price_list = cached_prices
+    else
+        local start_config_id = 0
+        id_price_list = {}
+        local db_ok = true
+        while true do
+            local records = Database.gettraderecordaveragepriceseq(context.addr_db_user, start_config_id, 1000)
+            if not records then
+                moon.error("Trade.PBTradeGetAllYesAveragePriceReqCmd gettraderecordaveragepriceseq failed",
+                    start_config_id, 1000)
+                db_ok = false
+                break
+            end
+            local count = table.size(records)
+            if count <= 0 then
+                break
+            end
+            for id, price in pairs(records) do
+                if id > start_config_id then
+                    start_config_id = id
+                end
+                id_price_list[id] = price
+            end
+
+            if count < 1000 then
+                break
+            end
+        end
+        if db_ok then
+            Database.RedisSetTradeYesAvgPriceCache(context.addr_db_redis, id_price_list)
         end
     end
 
