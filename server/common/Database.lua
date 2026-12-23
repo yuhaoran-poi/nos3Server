@@ -5300,26 +5300,73 @@ function _M.RedisDelSkinProductData(addr_db_redis, product_ids)
     redis_send(addr_db_redis, "HDEL", SKIN_PRODUCT_DATA, table.unpack(product_ids))
 end
 
-function _M.checksteamdlc(addr, uid)
-    local cmd = string.format([[
-        SELECT steamid, add_ts FROM mgame.steamdlc WHERE uid = %d;
-    ]], uid)
+function _M.checksteamdlc(addr, uid, dlc_appid)
+    local cmd
+    if dlc_appid then
+        cmd = string.format([[
+            SELECT steamid, add_ts FROM mgame.steamdlc WHERE uid = %d AND dlc_appid = %d;
+        ]], uid, dlc_appid)
+    else
+        cmd = string.format([[
+            SELECT steamid, add_ts FROM mgame.steamdlc WHERE uid = %d;
+        ]], uid)
+    end
     local res, err = moon.call("lua", addr, cmd)
-    if err then
-        moon.error("checksteamdlc failed", uid, err)
+    if err or not res or res.badresult then
+        moon.error("checksteamdlc failed", uid, dlc_appid, err or (res and res.message))
         return true
     end
-    if res and #res > 0 then
+    if #res > 0 then
         return true
     end
     return false
 end
 
-function _M.addsteamdlc(addr, uid, steamid)
+-- 查询玩家已领取过的全部 DLC appid 集合: 成功返回 { [dlc_appid] = true }, nil; 失败返回 nil, err
+function _M.getsteamdlcs(addr, uid)
     local cmd = string.format([[
-        INSERT INTO mgame.steamdlc (uid, steamid, add_ts) VALUES (%d, %s, %d);
-    ]], uid, steamid, moon.time())
-    return moon.send("lua", addr, cmd)
+        SELECT dlc_appid FROM mgame.steamdlc WHERE uid = %d;
+    ]], uid)
+    local res, err = moon.call("lua", addr, cmd)
+    if err or not res or res.badresult then
+        moon.error("getsteamdlcs failed", uid, err or (res and res.message))
+        return nil, err or (res and res.message) or "db_error"
+    end
+    local owned = {}
+    for _, row in ipairs(res) do
+        local appid = tonumber(row.dlc_appid)
+        if appid then
+            owned[appid] = true
+        end
+    end
+    return owned, nil
+end
+
+-- 同步写入 DLC 领取记录(依赖主键 (uid, dlc_appid) + INSERT IGNORE 防重):
+-- 返回 1=本次首次占坑成功, 0=已存在(防重跳过), -1=数据库失败
+function _M.addsteamdlc(addr, uid, dlc_appid, steamid)
+    local cmd = string.format([[
+        INSERT IGNORE INTO mgame.steamdlc (uid, dlc_appid, steamid, add_ts) VALUES (%d, %d, %d, %d);
+    ]], uid, dlc_appid, steamid, moon.time())
+    local res, err = moon.call("lua", addr, cmd)
+    if err or not res or res.badresult then
+        moon.error("addsteamdlc failed", uid, dlc_appid, err or (res and res.message))
+        return -1
+    end
+    return res.affected_rows or 0
+end
+
+-- 仅用于 RecvTriggerMail 失败时回滚刚写入的占坑记录，避免玩家吞奖
+function _M.delsteamdlc(addr, uid, dlc_appid)
+    local cmd = string.format([[
+        DELETE FROM mgame.steamdlc WHERE uid = %d AND dlc_appid = %d;
+    ]], uid, dlc_appid)
+    local res, err = moon.call("lua", addr, cmd)
+    if err or not res or res.badresult then
+        moon.error("delsteamdlc failed", uid, dlc_appid, err or (res and res.message))
+        return false
+    end
+    return true
 end
 
 return _M
