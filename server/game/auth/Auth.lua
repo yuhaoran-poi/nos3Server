@@ -106,6 +106,13 @@ local login_loading = 0             -- 当前正在执行的登录重载段数
 local login_waitings = {}           -- FIFO: {req, authkey, pid, run, enqueue_ts}
 local login_queuing_map = {}        -- map<plateform_id, true>: 去重标记(该玩家是否在队列), 队列项本体只在login_waitings
 
+-- 软维护状态(内存态, 可通过 Console.set_maintenance 动态开关; 亦兼容 serverconf.MAINTENANCE_MODE)
+local maintenance_state = {
+    enabled = false,
+    message = "",
+    whitelist = {}, -- map<plateform_id, true>
+}
+
 -- 登录响应(直接执行/排队异步执行/超时清理共用)
 -- 排队响应(LoginQueuing)不踢线, 客户端还要靠这条连接轮询; 其余失败照旧Kick
 local function login_respond(target_net_id, target_fd, target_stub_id, res)
@@ -703,6 +710,13 @@ Auth.PBClientLoginReqCmd = function(req)
             plateform_id = tostring(steam_id)
         end
 
+        -- 软维护拦截(支持白名单 SteamID/robot ID 放行验收)
+        if (maintenance_state.enabled or serverconf.MAINTENANCE_MODE == true)
+            and not maintenance_state.whitelist[plateform_id] then
+            context.openid_map[req.msg.login_data.authkey] = nil
+            return { code = ErrorCode.ServerMaintenance, error = maintenance_state.message or "" }
+        end
+
         -- 排队查询(重发登录/断线重连): plateform_id是稳定标识(robot原串/
         -- steam校验后的steam_id), 同一玩家换新ticket也能命中;
         -- 命中即返回位置, 不再做checkuser等前置查询, 并清当前请求占位
@@ -797,7 +811,7 @@ Auth.PBClientLoginReqCmd = function(req)
 
         ---服务器关闭时,中断所有客户端的登录请求
         if context.server_exit and not req.pull then
-            return { code = ErrorCode.ServerInternalError, error = "SERVER_CLOSED" }
+            return { code = ErrorCode.ServerMaintenance, error = maintenance_state.message or "" }
         end
 
         req.net_id = Auth.AllocGateNetId(0)
@@ -806,12 +820,12 @@ Auth.PBClientLoginReqCmd = function(req)
         if type(serverconf.CLIENT_VERSION) == "string" and serverconf.CLIENT_VERSION ~= "" and req.msg.login_data.version ~= serverconf.CLIENT_VERSION then
             moon.error("client version mismatch: client=", req.msg.login_data.version, " server=",
                 serverconf.CLIENT_VERSION)
-            return { code = ErrorCode.ProtoError, error = "CLIENT_VERSION_MISMATCH" }
+            return { code = ErrorCode.ClientVersionMismatch, error = "CLIENT_VERSION_MISMATCH" }
         end
         
         if SERVER_PB_VERSION ~= "" and req.msg.login_data.pb_version ~= SERVER_PB_VERSION then
             moon.error("PB version mismatch: client=", req.msg.login_data.pb_version, " server=", SERVER_PB_VERSION)
-            return { code = ErrorCode.ProtoError, error = "PB_VERSION_MISMATCH" }
+            return { code = ErrorCode.ProtoVersionMismatch, error = "PB_VERSION_MISMATCH" }
         end
 
         local fd = context.openid_map[req.msg.login_data.authkey]
@@ -999,6 +1013,38 @@ function Auth.DsDisconnect(net_id)
     if ds then
         QuitOneDs(ds)
     end
+end
+
+function Auth.SetMaintenance(enabled, message, whitelist_list)
+    maintenance_state.enabled = (enabled == true)
+    maintenance_state.message = type(message) == "string" and message or ""
+    if whitelist_list ~= nil then
+        local wl = {}
+        if type(whitelist_list) == "table" then
+            for _, id in ipairs(whitelist_list) do
+                if id ~= nil and tostring(id) ~= "" then
+                    wl[tostring(id)] = true
+                end
+            end
+        end
+        maintenance_state.whitelist = wl
+    end
+    moon.warn(string.format("[Auth] maintenance updated: enabled=%s msg=%s whitelist=%d",
+        tostring(maintenance_state.enabled), maintenance_state.message, table.size(maintenance_state.whitelist)))
+    return Auth.GetMaintenance()
+end
+
+function Auth.GetMaintenance()
+    local wl = {}
+    for id, _ in pairs(maintenance_state.whitelist) do
+        table.insert(wl, id)
+    end
+    table.sort(wl)
+    return {
+        enabled = maintenance_state.enabled or (serverconf.MAINTENANCE_MODE == true),
+        message = maintenance_state.message,
+        whitelist = wl,
+    }
 end
 
 return Auth

@@ -635,6 +635,38 @@ function Console.open_start_game(open_reason)
 	end
 end
 
+function Console.set_maintenance(enabled, msg, whitelist_csv)
+	local addr_auth = moon.queryservice("auth")
+	if not addr_auth or addr_auth == 0 then
+		return Response(444, "auth service not found")
+	end
+	local is_enabled = (enabled == true or enabled == 1 or enabled == "1" or tostring(enabled):lower() == "true")
+	local message = msg ~= nil and tostring(msg) or ""
+	local whitelist = {}
+	if type(whitelist_csv) == "string" and whitelist_csv ~= "" then
+		for id in string.gmatch(whitelist_csv, "[^,%s]+") do
+			table.insert(whitelist, id)
+		end
+	end
+	local res, err = moon.call("lua", addr_auth, "Auth.SetMaintenance", is_enabled, message, whitelist)
+	if err then
+		return Response(444, tostring(err))
+	end
+	return Response(0, "OK", res)
+end
+
+function Console.get_maintenance()
+	local addr_auth = moon.queryservice("auth")
+	if not addr_auth or addr_auth == 0 then
+		return Response(444, "auth service not found")
+	end
+	local res, err = moon.call("lua", addr_auth, "Auth.GetMaintenance")
+	if err then
+		return Response(444, tostring(err))
+	end
+	return Response(0, "OK", res)
+end
+
 function Console.add_grade_score(uid, add_score)
     add_score = math.tointeger(add_score)
     local res, err = context.call_user(uid, "Grade.GMChangeScore", add_score)

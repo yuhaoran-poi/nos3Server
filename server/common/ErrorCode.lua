@@ -686,6 +686,12 @@ local ErrorCode = {
     LoginQueuing = 2451,
     --- 服务器繁忙(排队已满或排队超时): 客户端应提示稍后重试
     ServerBusy = 2452,
+    --- 客户端版本过旧(需重启Steam更新或验证游戏完整性)
+    ClientVersionMismatch = 2453,
+    --- 协议版本不匹配(需重启Steam更新或验证游戏完整性)
+    ProtoVersionMismatch = 2454,
+    --- 游戏更新维护中/正在停服
+    ServerMaintenance = 2455,
 
     --天选宝箱相关错误码
     --- 宝匣不存在
