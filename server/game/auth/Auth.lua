@@ -106,12 +106,21 @@ local login_loading = 0             -- 当前正在执行的登录重载段数
 local login_waitings = {}           -- FIFO: {req, authkey, pid, run, enqueue_ts}
 local login_queuing_map = {}        -- map<plateform_id, true>: 去重标记(该玩家是否在队列), 队列项本体只在login_waitings
 
--- 软维护状态(内存态, 可通过 Console.set_maintenance 动态开关; 亦兼容 serverconf.MAINTENANCE_MODE)
+-- 软维护状态(内存态, 可通过 Console.set_maintenance 动态开关; 亦兼容 serverconf.MAINTENANCE_MODE):
+-- enabled == nil 时跟随 serverconf.MAINTENANCE_MODE == true;
+-- 一旦通过 Auth.SetMaintenance 显式开关后，以运维动态设置为准(支持启动默认维护后热关闭开服)
 local maintenance_state = {
-    enabled = false,
+    enabled = nil, -- nil=跟随 serverconf.MAINTENANCE_MODE; true/false=运维动态覆盖
     message = "",
     whitelist = {}, -- map<plateform_id, true>
 }
+
+local function is_in_maintenance()
+    if maintenance_state.enabled ~= nil then
+        return maintenance_state.enabled
+    end
+    return serverconf.MAINTENANCE_MODE == true
+end
 
 -- 登录响应(直接执行/排队异步执行/超时清理共用)
 -- 排队响应(LoginQueuing)不踢线, 客户端还要靠这条连接轮询; 其余失败照旧Kick
@@ -688,6 +697,8 @@ Auth.PBClientLoginReqCmd = function(req)
         end
     end
     
+    local version_checked = false
+
     local function check_version()
         if type(serverconf.CLIENT_VERSION) == "string" and serverconf.CLIENT_VERSION ~= "" and req.msg.login_data.version ~= serverconf.CLIENT_VERSION then
             moon.error("client version mismatch: client=", req.msg.login_data.version, " server=",
@@ -726,13 +737,15 @@ Auth.PBClientLoginReqCmd = function(req)
         end
 
         -- 软维护拦截(支持白名单 SteamID/robot ID 放行验收);
-        -- 非白名单先返回维护提示(2455)，白名单通过后再校验客户端/协议版本
-        local in_maintenance = maintenance_state.enabled or (serverconf.MAINTENANCE_MODE == true)
+        -- 非白名单先返回维护提示(2455)，白名单通过(或让出期间维护已关闭)后再补做版本校验，
+        -- 避免 Gate.CheckFdAlive 让出期间维护关闭导致老客户端跳过 check_version()
+        local in_maintenance = is_in_maintenance()
         if in_maintenance and not maintenance_state.whitelist[plateform_id] then
             context.openid_map[req.msg.login_data.authkey] = nil
             return { code = ErrorCode.ServerMaintenance, error = maintenance_state.message or "" }
         end
-        if in_maintenance then
+        if not version_checked then
+            version_checked = true
             local ver_err = check_version()
             if ver_err then
                 context.openid_map[req.msg.login_data.authkey] = nil
@@ -840,11 +853,12 @@ Auth.PBClientLoginReqCmd = function(req)
             return { code = ErrorCode.ServerMaintenance, error = maintenance_state.message or "" }
         end
 
-        local in_maintenance = maintenance_state.enabled or (serverconf.MAINTENANCE_MODE == true)
+        local in_maintenance = is_in_maintenance()
         if in_maintenance and next(maintenance_state.whitelist) == nil then
             return { code = ErrorCode.ServerMaintenance, error = maintenance_state.message or "" }
         end
         if not in_maintenance then
+            version_checked = true
             local ver_err = check_version()
             if ver_err then
                 return ver_err
@@ -1076,7 +1090,7 @@ function Auth.GetMaintenance()
     end
     table.sort(wl)
     return {
-        enabled = maintenance_state.enabled or (serverconf.MAINTENANCE_MODE == true),
+        enabled = is_in_maintenance(),
         message = maintenance_state.message,
         whitelist = wl,
     }

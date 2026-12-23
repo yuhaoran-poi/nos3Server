@@ -16,6 +16,40 @@ local function split_cmdline(cmdline)
     return split
 end
 
+-- 支持双引号 "..." 包裹含空格或空串 "" 的参数，同时兼容普通空白分隔 token
+local function split_quoted_args(body)
+    local args = {}
+    local i, len = 1, #body
+    while i <= len do
+        while i <= len and body:sub(i, i):match("%s") do
+            i = i + 1
+        end
+        if i > len then
+            break
+        end
+        if body:sub(i, i) == '"' then
+            local close_pos = body:find('"', i + 1, true)
+            if close_pos then
+                args[#args + 1] = body:sub(i + 1, close_pos - 1)
+                i = close_pos + 1
+            else
+                args[#args + 1] = body:sub(i + 1)
+                break
+            end
+        else
+            local ws_pos = body:find("%s", i)
+            if ws_pos then
+                args[#args + 1] = body:sub(i, ws_pos - 1)
+                i = ws_pos + 1
+            else
+                args[#args + 1] = body:sub(i)
+                break
+            end
+        end
+    end
+    return args
+end
+
 local function format_table(t)
     local index = {}
     for k in pairs(t) do
@@ -135,6 +169,16 @@ local function command_handler(cmdline, echo)
                 split = { split[1], split[2] }
                 for _, b in ipairs(blocks) do
                     split[#split + 1] = b
+                end
+            end
+        elseif split[2] == "set_maintenance" then
+            -- set_maintenance专用: 支持 "..." 包裹含空格维护文案或空串 "" (如 S1 set_maintenance true "维护中 预计12点" 76561198001,76561198002)
+            local body = cmdline:match("set_maintenance%s+(.+)$")
+            if body then
+                local args = split_quoted_args(body)
+                split = { split[1], split[2] }
+                for _, a in ipairs(args) do
+                    split[#split + 1] = a
                 end
             end
         end
