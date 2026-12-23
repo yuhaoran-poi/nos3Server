@@ -540,6 +540,17 @@ function User.Init()
             moon.error("User.Init err: return-mail config not active, id=", mail_id_cfg.value)
         end
     end
+
+    -- 合成溢出补发邮件配置自检
+    local composite_mail_cfg = CommonCfgDef.getConf("CompositeOverflowMail")
+    if not composite_mail_cfg then
+        moon.error("User.Init err: CompositeOverflowMail cfg missing, composite overflow mail will fail")
+    else
+        local mail_cfg = GameCfg.ImmediatelyEmailTemplateConfig[composite_mail_cfg.value]
+        if not mail_cfg or mail_cfg.is_active == 0 then
+            moon.error("User.Init err: composite overflow mail config not active, id=", composite_mail_cfg.value)
+        end
+    end
 end
 
 function User.Start()
@@ -904,6 +915,14 @@ function User.Exit()
     end
     exit_started = true
     moon.warn("User.Exit uid = ", context.uid)
+    -- 排空在途经济协程（如交易/拍卖/开局门票 RPC 等待中），防止在预扣后尚未发货/退款时
+    -- 直接 UserModel.Save() 固化预扣余额并 moon.quit() 导致资损
+    if context.drain_econ_lock then
+        local drained = context.drain_econ_lock(5000)
+        if not drained then
+            moon.error(string.format("User.Exit drain_econ_lock timeout uid=%d", context.uid or 0))
+        end
+    end
     local ok, err = xpcall(scripts.UserModel.Save, debug.traceback)
     if not ok then
         moon.error("user exit save db error", err)
@@ -927,7 +946,7 @@ function User.Exit()
     if err_umg then
         moon.error(string.format("User.Exit err_umg = %s", json.pretty_encode(err_umg)))
     end
-    if res.error ~= "success" then
+    if res and res.error ~= "success" then
         moon.error(string.format("User.Exit res = %s", json.pretty_encode(res)))
     end
 
@@ -2802,6 +2821,55 @@ function User.Composite(composite_cfg, add_roles, add_items, com_item_list)
     return { code = ErrorCode.None, error = "合成成功" }
 end
 
+local function can_send_composite_overflow_mail()
+    local mail_id_cfg = CommonCfgDef.getConf("CompositeOverflowMail")
+    if not mail_id_cfg or not mail_id_cfg.value then
+        moon.error("can_send_composite_overflow_mail CompositeOverflowMail cfg missing")
+        return false
+    end
+    local mail_cfg = GameCfg.ImmediatelyEmailTemplateConfig[mail_id_cfg.value]
+    if not mail_cfg or mail_cfg.is_active == 0 then
+        moon.error("can_send_composite_overflow_mail config not active id=", mail_id_cfg.value)
+        return false
+    end
+    if not scripts.UserModel.GetMails() then
+        moon.error("can_send_composite_overflow_mail GetMails failed")
+        return false
+    end
+    if not scripts.Mail.HasSafeSlot() then
+        return false
+    end
+    return true
+end
+
+local function send_composite_overflow_mail(stack_items, unstack_items)
+    local mail_id_cfg = CommonCfgDef.getConf("CompositeOverflowMail")
+    if not mail_id_cfg or not mail_id_cfg.value then
+        moon.error("send_composite_overflow_mail CompositeOverflowMail cfg missing")
+        return false
+    end
+
+    local items_simple = {}
+    for item_id, item in pairs(stack_items) do
+        local new_simple_item = ItemDef.newItemSimple()
+        new_simple_item.config_id = item_id
+        new_simple_item.item_count = item.common_info.item_count
+        items_simple[item_id] = new_simple_item
+    end
+    local item_datas = {}
+    for _, item_data in pairs(unstack_items) do
+        table.insert(item_datas, item_data)
+    end
+
+    local mail_ret = scripts.Mail.RecvImmediateMail(mail_id_cfg.value, items_simple, item_datas, {}, nil, false)
+    if not mail_ret then
+        moon.error(string.format("send_composite_overflow_mail failed uid=%d mail_cfg_id=%s",
+            context.uid, tostring(mail_id_cfg.value)))
+        return false
+    end
+    return true
+end
+
 function User.PBSureCompositeReqCmd(req)
     -- 参数验证
     if not req.msg.uid
@@ -2870,6 +2938,11 @@ function User.PBSureCompositeReqCmd(req)
     end
 
     -- 检测是否可以添加
+    if table.size(add_roles) > 0 and not scripts.UserModel.GetRoles() then
+        rsp_msg.code = ErrorCode.ServerInternalError
+        rsp_msg.error = "角色数据异常"
+        return context.S2C(context.net_id, CmdCode.PBSureCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
+    end
     for roleid, _ in pairs(add_roles) do
         local role_info = scripts.Role.GetRoleInfo(roleid)
         if role_info then
@@ -2881,14 +2954,6 @@ function User.PBSureCompositeReqCmd(req)
         if not role_cfg then
             rsp_msg.code = ErrorCode.ConfigError
             rsp_msg.error = "配置不存在"
-            return context.S2C(context.net_id, CmdCode.PBSureCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
-        end
-    end
-    if table.size(add_items) > 0 then
-        local err_code = scripts.Bag.CheckEmptyEnough(BagDef.BagType.Cangku, add_items, 0)
-        if err_code ~= ErrorCode.None then
-            rsp_msg.code = err_code
-            rsp_msg.error = "背包空间不足"
             return context.S2C(context.net_id, CmdCode.PBSureCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
         end
     end
@@ -2921,11 +2986,54 @@ function User.PBSureCompositeReqCmd(req)
         end
     end
 
-    if table.size(stack_items) + table.size(unstack_items) > 0 then
-        rsp_msg.code = scripts.Bag.AddItems(BagDef.BagType.Cangku, stack_items, unstack_items, bag_change_log)
-        if rsp_msg.code ~= ErrorCode.None then
+    local space_code = ErrorCode.None
+    local has_out_items = (table.size(stack_items) + table.size(unstack_items) > 0)
+    if has_out_items then
+        -- 扣材料后按实时 baginfo.items 检测空位：计入本次消耗腾出的格子；仍满仓则转邮件补发
+        space_code = scripts.Bag.CheckEmptyFromItems(BagDef.BagType.Cangku, add_items, 0)
+        if space_code == ErrorCode.BagFull then
+            if not can_send_composite_overflow_mail() then
+                scripts.Bag.RollBackWithChange(bag_change_log)
+                if not scripts.Mail.HasSafeSlot() then
+                    rsp_msg.code = ErrorCode.BagAndMailFull
+                    rsp_msg.error = "仓库和邮箱均已满，请先清理后再操作"
+                else
+                    rsp_msg.code = ErrorCode.BagFull
+                    rsp_msg.error = "背包空间不足"
+                end
+                return context.S2C(context.net_id, CmdCode.PBSureCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
+            end
+        elseif space_code ~= ErrorCode.None then
             scripts.Bag.RollBackWithChange(bag_change_log)
+            rsp_msg.code = space_code
+            rsp_msg.error = "背包校验失败"
             return context.S2C(context.net_id, CmdCode.PBSureCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
+        end
+    end
+
+    -- 先执行物品入仓/溢出邮件补发，确保失败时不会留下已添加的角色半程状态
+    if has_out_items then
+        if space_code == ErrorCode.None then
+            rsp_msg.code = scripts.Bag.AddItems(BagDef.BagType.Cangku, stack_items, unstack_items, bag_change_log)
+            if rsp_msg.code ~= ErrorCode.None then
+                scripts.Bag.RollBackWithChange(bag_change_log)
+                return context.S2C(context.net_id, CmdCode.PBSureCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
+            end
+        elseif space_code == ErrorCode.BagFull then
+            if not send_composite_overflow_mail(stack_items, unstack_items) then
+                scripts.Bag.RollBackWithChange(bag_change_log)
+                if not scripts.Mail.HasSafeSlot() then
+                    rsp_msg.code = ErrorCode.BagAndMailFull
+                    rsp_msg.error = "仓库和邮箱均已满，请先清理后再操作"
+                else
+                    rsp_msg.code = ErrorCode.BagFull
+                    rsp_msg.error = "背包空间不足"
+                end
+                return context.S2C(context.net_id, CmdCode.PBSureCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
+            end
+            rsp_msg.error = "COMPOSITE_OVERFLOW_MAIL"
+            moon.info(string.format("PBSureCompositeReqCmd warehouse full, sent overflow mail: uid=%d composite_id=%d cnt=%d",
+                context.uid, req.msg.composite_id, req.msg.composite_cnt))
         end
     end
 
@@ -2939,10 +3047,10 @@ function User.PBSureCompositeReqCmd(req)
             return context.S2C(context.net_id, CmdCode.PBSureCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
         end
 
-        change_roles[req.msg.roleid] = "AddRole"
+        change_roles[roleid] = "AddRole"
     end
 
-    if table.size(add_items) > 0 and table.size(stack_items) + table.size(unstack_items) == 0 then
+    if table.size(add_items) > 0 and not has_out_items then
         rsp_msg.code = User.SpecialComposite(add_items)
         if rsp_msg.code ~= ErrorCode.None then
             scripts.Bag.RollBackWithChange(bag_change_log)
@@ -3060,6 +3168,11 @@ function User.PBRandomCompositeReqCmd(req)
     end
 
     -- 检测是否可以添加
+    if table.size(add_roles) > 0 and not scripts.UserModel.GetRoles() then
+        rsp_msg.code = ErrorCode.ServerInternalError
+        rsp_msg.error = "角色数据异常"
+        return context.S2C(context.net_id, CmdCode.PBRandomCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
+    end
     for roleid, _ in pairs(add_roles) do
         local role_info = scripts.Role.GetRoleInfo(roleid)
         if role_info then
@@ -3071,14 +3184,6 @@ function User.PBRandomCompositeReqCmd(req)
         if not role_cfg then
             rsp_msg.code = ErrorCode.ConfigError
             rsp_msg.error = "配置不存在"
-            return context.S2C(context.net_id, CmdCode.PBRandomCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
-        end
-    end
-    if table.size(add_items) > 0 then
-        local err_code = scripts.Bag.CheckEmptyEnough(BagDef.BagType.Cangku, add_items, 0)
-        if err_code ~= ErrorCode.None then
-            rsp_msg.code = err_code
-            rsp_msg.error = "背包空间不足"
             return context.S2C(context.net_id, CmdCode.PBRandomCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
         end
     end
@@ -3111,11 +3216,54 @@ function User.PBRandomCompositeReqCmd(req)
         end
     end
 
-    if table.size(stack_items) + table.size(unstack_items) > 0 then
-        rsp_msg.code = scripts.Bag.AddItems(BagDef.BagType.Cangku, stack_items, unstack_items, bag_change_log)
-        if rsp_msg.code ~= ErrorCode.None then
+    local space_code = ErrorCode.None
+    local has_out_items = (table.size(stack_items) + table.size(unstack_items) > 0)
+    if has_out_items then
+        -- 扣材料后按实时 baginfo.items 检测空位：计入本次消耗腾出的格子；仍满仓则转邮件补发
+        space_code = scripts.Bag.CheckEmptyFromItems(BagDef.BagType.Cangku, add_items, 0)
+        if space_code == ErrorCode.BagFull then
+            if not can_send_composite_overflow_mail() then
+                scripts.Bag.RollBackWithChange(bag_change_log)
+                if not scripts.Mail.HasSafeSlot() then
+                    rsp_msg.code = ErrorCode.BagAndMailFull
+                    rsp_msg.error = "仓库和邮箱均已满，请先清理后再操作"
+                else
+                    rsp_msg.code = ErrorCode.BagFull
+                    rsp_msg.error = "背包空间不足"
+                end
+                return context.S2C(context.net_id, CmdCode.PBRandomCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
+            end
+        elseif space_code ~= ErrorCode.None then
             scripts.Bag.RollBackWithChange(bag_change_log)
+            rsp_msg.code = space_code
+            rsp_msg.error = "背包校验失败"
             return context.S2C(context.net_id, CmdCode.PBRandomCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
+        end
+    end
+
+    -- 先执行物品入仓/溢出邮件补发，确保失败时不会留下已添加的角色半程状态
+    if has_out_items then
+        if space_code == ErrorCode.None then
+            rsp_msg.code = scripts.Bag.AddItems(BagDef.BagType.Cangku, stack_items, unstack_items, bag_change_log)
+            if rsp_msg.code ~= ErrorCode.None then
+                scripts.Bag.RollBackWithChange(bag_change_log)
+                return context.S2C(context.net_id, CmdCode.PBRandomCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
+            end
+        elseif space_code == ErrorCode.BagFull then
+            if not send_composite_overflow_mail(stack_items, unstack_items) then
+                scripts.Bag.RollBackWithChange(bag_change_log)
+                if not scripts.Mail.HasSafeSlot() then
+                    rsp_msg.code = ErrorCode.BagAndMailFull
+                    rsp_msg.error = "仓库和邮箱均已满，请先清理后再操作"
+                else
+                    rsp_msg.code = ErrorCode.BagFull
+                    rsp_msg.error = "背包空间不足"
+                end
+                return context.S2C(context.net_id, CmdCode.PBRandomCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
+            end
+            rsp_msg.error = "COMPOSITE_OVERFLOW_MAIL"
+            moon.info(string.format("PBRandomCompositeReqCmd warehouse full, sent overflow mail: uid=%d composite_id=%d cnt=%d",
+                context.uid, req.msg.composite_id, req.msg.composite_cnt))
         end
     end
 
@@ -3129,7 +3277,7 @@ function User.PBRandomCompositeReqCmd(req)
             return context.S2C(context.net_id, CmdCode.PBRandomCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
         end
 
-        change_roles[req.msg.roleid] = "AddRole"
+        change_roles[roleid] = "AddRole"
     end
 
     if table.size(stack_items) > 0 then
@@ -4262,9 +4410,11 @@ function User.PBOpenTreasureReqCmd(req)
     local err_code, re_list = scripts.Shop.OpenTreasure(req.msg.open_treasure_id, req.msg.open_count)
     local treasure_data = scripts.Shop.GetTreasureData(req.msg.open_treasure_id)
     if err_code ~= ErrorCode.None then
+        local err_msg = (err_code == ErrorCode.TreasureBagFull or err_code == ErrorCode.BagFull)
+            and "仓库空间不足，无法开启宝箱" or "打开宝箱失败"
         return context.S2C(context.net_id, CmdCode.PBOpenTreasureRspCmd, {
             code = err_code,
-            error = "打开宝箱失败",
+            error = err_msg,
             uid = context.uid,
             treasure_data = treasure_data,
         }, req.msg_context.stub_id)

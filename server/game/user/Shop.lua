@@ -180,7 +180,7 @@ function Shop.PBShopAddBuyCarReqCmd(req)
 
     local shops = scripts.UserModel.GetShopData()
     if not shops then
-        return context.S2C(context.net_id, CmdCode["PBShopAddBuyCarReqCmd"],
+        return context.S2C(context.net_id, CmdCode["PBShopAddBuyCarRspCmd"],
             { code = ErrorCode.ServerInternalError, error = "数据加载出错", uid = context.uid }, req.msg_context.stub_id)
     end
 
@@ -194,10 +194,12 @@ function Shop.PBShopAddBuyCarReqCmd(req)
     }
 
     local kind_max_cfg = GameCfg.StoreConfig[ShopDef.ShopConfigId.BuyCarKindMax]
-    if not kind_max_cfg or table.size(shops.buy_car_data) + 1 > kind_max_cfg.value then
-        rsp_msg.code = ErrorCode.ShopBuyCarKindOverflow
-        rsp_msg.error = "购物车种类超出限制"
-        return context.S2C(context.net_id, CmdCode.PBShopAddBuyCarRspCmd, rsp_msg, req.msg_context.stub_id)
+    if not shops.buy_car_data[req.msg.product_id] then
+        if not kind_max_cfg or table.size(shops.buy_car_data) + 1 > kind_max_cfg.value then
+            rsp_msg.code = ErrorCode.ShopBuyCarKindOverflow
+            rsp_msg.error = "购物车种类超出限制"
+            return context.S2C(context.net_id, CmdCode.PBShopAddBuyCarRspCmd, rsp_msg, req.msg_context.stub_id)
+        end
     end
 
     local now_buy_car_cnt = shops.buy_car_data[req.msg.product_id] or 0
@@ -222,6 +224,21 @@ function Shop.PBShopAddBuyCarReqCmd(req)
         rsp_msg.code = ErrorCode.ShopBuyInvalid
         rsp_msg.error = "不允许购买"
         return context.S2C(context.net_id, CmdCode.PBShopAddBuyCarRspCmd, rsp_msg, req.msg_context.stub_id)
+    end
+    local has_price1 = product_cfg.price1 and table.size(product_cfg.price1) > 0
+    local has_price2 = product_cfg.price2 and table.size(product_cfg.price2) > 0
+    if not has_price1 and not has_price2 then
+        rsp_msg.code = ErrorCode.ShopBuyInvalid
+        rsp_msg.error = "不允许购买"
+        return context.S2C(context.net_id, CmdCode.PBShopAddBuyCarRspCmd, rsp_msg, req.msg_context.stub_id)
+    end
+    for config_id, _ in pairs(product_cfg.prop or {}) do
+        if RoleDef.RoleDefine.RoleID.Start <= config_id
+            and config_id <= RoleDef.RoleDefine.RoleID.End then
+            rsp_msg.code = ErrorCode.ShopBuyInvalid
+            rsp_msg.error = "商城不允许解锁角色"
+            return context.S2C(context.net_id, CmdCode.PBShopAddBuyCarRspCmd, rsp_msg, req.msg_context.stub_id)
+        end
     end
 
     shops.buy_car_data[req.msg.product_id] = now_buy_car_cnt + req.msg.product_num
@@ -350,13 +367,16 @@ function Shop.PBShopBuyReqCmd(req)
             table.insert(product_id_num, selecbuy)
         end
     else
+        local car_need_cnt = {}
         for _, selecbuy in pairs(req.msg.buy_id_num) do
+            local need = (car_need_cnt[selecbuy.product_id] or 0) + selecbuy.product_num
             if not shops.buy_car_data[selecbuy.product_id]
-                or selecbuy.product_num > shops.buy_car_data[selecbuy.product_id] then
+                or need > shops.buy_car_data[selecbuy.product_id] then
                 rsp_msg.code = ErrorCode.ShopBuyCarNotExist
                 rsp_msg.error = "购物车不存在"
                 return context.S2C(context.net_id, CmdCode.PBShopBuyRspCmd, rsp_msg, req.msg_context.stub_id)
             end
+            car_need_cnt[selecbuy.product_id] = need
             table.insert(product_id_num, selecbuy)
         end
     end
@@ -367,6 +387,7 @@ function Shop.PBShopBuyReqCmd(req)
     local add_roles = {}
     local server_product_list = {}
     local person_product_list = {}
+    local req_product_cnt = {}
     local buy_data = {}
     local add_treasure_list = {}
     for _, selecbuy in pairs(product_id_num) do
@@ -384,30 +405,28 @@ function Shop.PBShopBuyReqCmd(req)
             or now_ts > product_cfg.validity_time_stamp[2] then
             rsp_msg.code = ErrorCode.ShopBuyInvalid
             rsp_msg.error = "不允许购买"
-            return context.S2C(context.net_id, CmdCode.PBShopAddBuyCarRspCmd, rsp_msg, req.msg_context.stub_id)
+            return context.S2C(context.net_id, CmdCode.PBShopBuyRspCmd, rsp_msg, req.msg_context.stub_id)
         end
+        req_product_cnt[selecbuy.product_id] = (req_product_cnt[selecbuy.product_id] or 0) + selecbuy.product_num
         local now_buy_cnt = shops.buy_product_list[selecbuy.product_id] or 0
         if product_cfg.quota_type ~= ShopDef.ShopQuotaType.NoQuota
-            and now_buy_cnt + selecbuy.product_num > product_cfg.quota_num then
+            and now_buy_cnt + req_product_cnt[selecbuy.product_id] > product_cfg.quota_num then
             rsp_msg.code = ErrorCode.ShopBuyQuotaExceed
             rsp_msg.error = "购买次数超过限购"
             return context.S2C(context.net_id, CmdCode.PBShopBuyRspCmd, rsp_msg, req.msg_context.stub_id)
         end
         if product_cfg.limited_type == ShopDef.ShopLimitType.ServerLimit then
-            server_product_list[selecbuy.product_id] = selecbuy.product_num
+            server_product_list[selecbuy.product_id] = (server_product_list[selecbuy.product_id] or 0) + selecbuy.product_num
         else
-            person_product_list[selecbuy.product_id] = selecbuy.product_num
+            person_product_list[selecbuy.product_id] = (person_product_list[selecbuy.product_id] or 0) + selecbuy.product_num
         end
 
         for config_id, prop_num in pairs(product_cfg.prop) do
             if RoleDef.RoleDefine.RoleID.Start <= config_id
                 and config_id <= RoleDef.RoleDefine.RoleID.End then
-                if prop_num * selecbuy.product_num > 1 or add_roles[config_id] then
-                    rsp_msg.code = ErrorCode.ShopBuyNumError
-                    rsp_msg.error = "购买数量错误"
-                    return context.S2C(context.net_id, CmdCode.PBShopBuyRspCmd, rsp_msg, req.msg_context.stub_id)
-                end
-                add_roles[config_id] = 1
+                rsp_msg.code = ErrorCode.ShopBuyInvalid
+                rsp_msg.error = "商城不允许解锁角色"
+                return context.S2C(context.net_id, CmdCode.PBShopBuyRspCmd, rsp_msg, req.msg_context.stub_id)
             else
                 if not add_list[config_id] then
                     add_list[config_id] = 0
@@ -499,6 +518,11 @@ function Shop.PBShopBuyReqCmd(req)
             end
         end
     end
+    if use_mail and not scripts.Mail.HasSafeSlot() then
+        rsp_msg.code = ErrorCode.BagAndMailFull
+        rsp_msg.error = "仓库和邮箱均已满，请先清理后再操作"
+        return context.S2C(context.net_id, CmdCode.PBShopBuyRspCmd, rsp_msg, req.msg_context.stub_id)
+    end
     -- 根据道具表生成item_data
     local stack_items, unstack_items, deal_coins = {}, {}, {}
     if table.size(add_items) + table.size(add_coins) > 0 then
@@ -529,6 +553,17 @@ function Shop.PBShopBuyReqCmd(req)
         end
     end
 
+    -- clusterd.call 期间可能发生协程让出，进入纯同步扣费/加角色段前再次复核邮箱安全空位，
+    -- 彻底消除极端竞态下 Role.AddRole 完成后发信失败导致角色无法回滚的隐患
+    if use_mail and not scripts.Mail.HasSafeSlot() then
+        if table.size(server_product_list) > 0 then
+            clusterd.send(3999, "shopmgr", "Shopmgr.DelShopServerBuy", server_product_list)
+        end
+        rsp_msg.code = ErrorCode.BagAndMailFull
+        rsp_msg.error = "仓库和邮箱均已满，请先清理后再操作"
+        return context.S2C(context.net_id, CmdCode.PBShopBuyRspCmd, rsp_msg, req.msg_context.stub_id)
+    end
+
     local bag_change_log = {}
     -- 扣除道具消耗
     if table.size(cost_items) > 0 then
@@ -537,7 +572,9 @@ function Shop.PBShopBuyReqCmd(req)
             rsp_msg.error = "消耗物品不足"
 
             scripts.Bag.RollBackWithChange(bag_change_log)
-            clusterd.send(3999, "shopmgr", "Shopmgr.DelShopServerBuy", server_product_list)
+            if table.size(server_product_list) > 0 then
+                clusterd.send(3999, "shopmgr", "Shopmgr.DelShopServerBuy", server_product_list)
+            end
             return context.S2C(context.net_id, CmdCode.PBShopBuyRspCmd, rsp_msg, req.msg_context.stub_id)
         end
     end
@@ -547,7 +584,9 @@ function Shop.PBShopBuyReqCmd(req)
             rsp_msg.error = "消耗金币不足"
 
             scripts.Bag.RollBackWithChange(bag_change_log)
-            clusterd.send(3999, "shopmgr", "Shopmgr.DelShopServerBuy", server_product_list)
+            if table.size(server_product_list) > 0 then
+                clusterd.send(3999, "shopmgr", "Shopmgr.DelShopServerBuy", server_product_list)
+            end
             return context.S2C(context.net_id, CmdCode.PBShopBuyRspCmd, rsp_msg, req.msg_context.stub_id)
         end
     end
@@ -560,34 +599,11 @@ function Shop.PBShopBuyReqCmd(req)
                 rsp_msg.error = "添加道具失败"
 
                 scripts.Bag.RollBackWithChange(bag_change_log)
-                clusterd.send(3999, "shopmgr", "Shopmgr.DelShopServerBuy", server_product_list)
+                if table.size(server_product_list) > 0 then
+                    clusterd.send(3999, "shopmgr", "Shopmgr.DelShopServerBuy", server_product_list)
+                end
                 return context.S2C(context.net_id, CmdCode.PBShopBuyRspCmd, rsp_msg, req.msg_context.stub_id)
             end
-        end
-    else
-        -- 发送邮件
-        local items_simple = {}
-        for item_id, item in pairs(stack_items) do
-            local new_simple_item = ItemDef.newItemSimple()
-            new_simple_item.config_id = item_id
-            new_simple_item.item_count = item.common_info.item_count
-            items_simple[item_id] = new_simple_item
-        end
-        -- for _, item_data in pairs(stack_items) do
-        --     table.insert(item_datas, item_data)
-        -- end
-        local item_datas = {}
-        for _, item_data in pairs(unstack_items) do
-            table.insert(item_datas, item_data)
-        end
-        local mail_ret = scripts.Mail.RecvImmediateMail(mail_id_cfg.value, items_simple, item_datas, {})
-        if not mail_ret then
-            rsp_msg.code = ErrorCode.ShopMailSendFailed
-            rsp_msg.error = "发送邮件失败"
-
-            scripts.Bag.RollBackWithChange(bag_change_log)
-            clusterd.send(3999, "shopmgr", "Shopmgr.DelShopServerBuy", server_product_list)
-            return context.S2C(context.net_id, CmdCode.PBShopBuyRspCmd, rsp_msg, req.msg_context.stub_id)
         end
     end
     -- 添加货币
@@ -597,7 +613,9 @@ function Shop.PBShopBuyReqCmd(req)
             rsp_msg.error = "添加货币失败"
 
             scripts.Bag.RollBackWithChange(bag_change_log)
-            clusterd.send(3999, "shopmgr", "Shopmgr.DelShopServerBuy", server_product_list)
+            if table.size(server_product_list) > 0 then
+                clusterd.send(3999, "shopmgr", "Shopmgr.DelShopServerBuy", server_product_list)
+            end
             return context.S2C(context.net_id, CmdCode.PBShopBuyRspCmd, rsp_msg, req.msg_context.stub_id)
         end
     end
@@ -611,11 +629,40 @@ function Shop.PBShopBuyReqCmd(req)
             rsp_msg.error = "角色添加失败"
 
             scripts.Bag.RollBackWithChange(bag_change_log)
-            clusterd.send(3999, "shopmgr", "Shopmgr.DelShopServerBuy", server_product_list)
+            if table.size(server_product_list) > 0 then
+                clusterd.send(3999, "shopmgr", "Shopmgr.DelShopServerBuy", server_product_list)
+            end
             return context.S2C(context.net_id, CmdCode.PBShopBuyRspCmd, rsp_msg, req.msg_context.stub_id)
         end
 
         change_roles[roleid] = "AddRole"
+    end
+
+    -- 满包走邮件发货放在所有可回滚步骤（扣费/加币/加角色）全部成功之后，
+    -- 避免发完不可撤回邮件后因后续加币/加角色失败回滚花费导致免费刷道具
+    if use_mail then
+        local items_simple = {}
+        for item_id, item in pairs(stack_items) do
+            local new_simple_item = ItemDef.newItemSimple()
+            new_simple_item.config_id = item_id
+            new_simple_item.item_count = item.common_info.item_count
+            items_simple[item_id] = new_simple_item
+        end
+        local item_datas = {}
+        for _, item_data in pairs(unstack_items) do
+            table.insert(item_datas, item_data)
+        end
+        local mail_ret = scripts.Mail.RecvImmediateMail(mail_id_cfg.value, items_simple, item_datas, {}, nil, false)
+        if not mail_ret then
+            rsp_msg.code = ErrorCode.ShopMailSendFailed
+            rsp_msg.error = "发送邮件失败"
+
+            scripts.Bag.RollBackWithChange(bag_change_log)
+            if table.size(server_product_list) > 0 then
+                clusterd.send(3999, "shopmgr", "Shopmgr.DelShopServerBuy", server_product_list)
+            end
+            return context.S2C(context.net_id, CmdCode.PBShopBuyRspCmd, rsp_msg, req.msg_context.stub_id)
+        end
     end
 
     -- 发送非全服限购商品到全服管理器记录
@@ -765,11 +812,6 @@ function Shop.OpenTreasure(config_id, num)
         moon.error(string.format("GameCfg.TreasureChest config error config_id=%d", config_id))
         return ErrorCode.ConfigError
     end
-    local mail_id_cfg = CommonCfgDef.getConf("TreasureBoxEmail")
-    if not mail_id_cfg then
-        moon.error("CommonCfgDef.getConf TreasureBoxEmail err")
-        return ErrorCode.ConfigError
-    end
 
     local now_ts = moon.time()
     if (treasure_cfg.start_time > 0 and now_ts < treasure_cfg.start_time)
@@ -802,6 +844,36 @@ function Shop.OpenTreasure(config_id, num)
     local err_code_coins = scripts.Bag.CheckCoinsEnough(cost_coins)
     if err_code_coins ~= ErrorCode.None then
         return err_code_coins
+    end
+
+    local bag_change_log = {}
+    -- 先扣除消耗，确保后续容量校验计入本次消耗腾出的格子且不触发无效 RNG
+    if table.size(cost_items) > 0 then
+        err_code_items = scripts.Bag.DelItems(BagDef.BagType.Cangku, cost_items, {}, bag_change_log)
+        if err_code_items ~= ErrorCode.None then
+            scripts.Bag.RollBackWithChange(bag_change_log)
+            return err_code_items
+        end
+    end
+    if table.size(cost_coins) > 0 then
+        err_code_coins = scripts.Bag.DealCoins(cost_coins, bag_change_log)
+        if err_code_coins ~= ErrorCode.None then
+            scripts.Bag.RollBackWithChange(bag_change_log)
+            return err_code_coins
+        end
+    end
+
+    -- 扣消耗后、随机抽取前校验实时空位：仓库不足 num 格直接拒绝开启（防 RNG 重随与满仓发信挤丢邮件）
+    local bagdata = scripts.UserModel.GetBagData()
+    local cangku = bagdata and bagdata[BagDef.BagType.Cangku]
+    if not cangku then
+        scripts.Bag.RollBackWithChange(bag_change_log)
+        return ErrorCode.BagNotExist
+    end
+    local empty_slots = cangku.capacity - table.size(cangku.items)
+    if empty_slots < num then
+        scripts.Bag.RollBackWithChange(bag_change_log)
+        return ErrorCode.TreasureBagFull
     end
 
     local trigger_cnt = 0
@@ -838,6 +910,7 @@ function Shop.OpenTreasure(config_id, num)
         local reward_cfg = GameCfg.TreasureChestRewards[pool_id]
         if not reward_cfg then
             moon.error(string.format("GameCfg.TreasureChestRewards config error pool_id=%d", pool_id))
+            scripts.Bag.RollBackWithChange(bag_change_log)
             return ErrorCode.ConfigError
         end
         -- 随机奖品id
@@ -849,6 +922,7 @@ function Shop.OpenTreasure(config_id, num)
         end
         if rand_num == 0 then
             moon.error(string.format("GameCfg.TreasureChestRewards reward_cfg.item_num error rand_id=%d", rand_id))
+            scripts.Bag.RollBackWithChange(bag_change_log)
             return ErrorCode.ConfigError
         end
         if not add_list[rand_id] then
@@ -867,17 +941,17 @@ function Shop.OpenTreasure(config_id, num)
     ItemDefine.GetItemsFromCfg(add_list, 1, false, add_items, add_coins)
     if table.size(add_items) + table.size(add_coins) <= 0 then
         moon.error(string.format("ItemDefine.GetItemsFromCfg config error add_list=%s", json.pretty_encode(add_list)))
+        scripts.Bag.RollBackWithChange(bag_change_log)
         return ErrorCode.ConfigError
     end
-    local use_mail = false
     if table.size(add_items) > 0 then
-        local ret_code = scripts.Bag.TryEmptyEnough(BagDef.BagType.Cangku, add_items, 0)
+        local ret_code = scripts.Bag.CheckEmptyFromItems(BagDef.BagType.Cangku, add_items, 0)
         if ret_code ~= ErrorCode.None then
+            scripts.Bag.RollBackWithChange(bag_change_log)
             if ret_code == ErrorCode.BagFull then
-                use_mail = true
-            else
-                return ret_code
+                return ErrorCode.TreasureBagFull
             end
+            return ret_code
         end
     end
 
@@ -886,54 +960,16 @@ function Shop.OpenTreasure(config_id, num)
     if not ok then
         moon.error(string.format("ItemDefine.GetItemDataFromIdCount config error add_items=%s", json.pretty_encode(add_items)))
         moon.error(string.format("ItemDefine.GetItemDataFromIdCount config error add_coins=%s", json.pretty_encode(add_coins)))
+        scripts.Bag.RollBackWithChange(bag_change_log)
         return ErrorCode.ConfigError
     end
 
-    local bag_change_log = {}
-    -- 扣除道具消耗
-    if table.size(cost_items) > 0 then
-        err_code_items = scripts.Bag.DelItems(BagDef.BagType.Cangku, cost_items, {}, bag_change_log)
+    -- 直接入仓库（仓库不足时已拒绝开启，不走邮件兜底）
+    if table.size(stack_items) + table.size(unstack_items) > 0 then
+        err_code_items = scripts.Bag.AddItems(BagDef.BagType.Cangku, stack_items, unstack_items, bag_change_log)
         if err_code_items ~= ErrorCode.None then
             scripts.Bag.RollBackWithChange(bag_change_log)
             return err_code_items
-        end
-    end
-    if table.size(cost_coins) > 0 then
-        err_code_coins = scripts.Bag.DealCoins(cost_coins, bag_change_log)
-        if err_code_coins ~= ErrorCode.None then
-            scripts.Bag.RollBackWithChange(bag_change_log)
-            return err_code_coins
-        end
-    end
-    
-    if not use_mail then
-        if table.size(stack_items) + table.size(unstack_items) > 0 then
-            err_code_items = scripts.Bag.AddItems(BagDef.BagType.Cangku, stack_items, unstack_items, bag_change_log)
-            if err_code_items ~= ErrorCode.None then
-                scripts.Bag.RollBackWithChange(bag_change_log)
-                return err_code_items
-            end
-        end
-    else
-        -- 发送邮件
-        local items_simple = {}
-        for item_id, item in pairs(stack_items) do
-            local new_simple_item = ItemDef.newItemSimple()
-            new_simple_item.config_id = item_id
-            new_simple_item.item_count = item.common_info.item_count
-            items_simple[item_id] = new_simple_item
-        end
-        -- for _, item_data in pairs(stack_items) do
-        --     table.insert(item_datas, item_data)
-        -- end
-        local item_datas = {}
-        for _, item_data in pairs(unstack_items) do
-            table.insert(item_datas, item_data)
-        end
-        local mail_ret = scripts.Mail.RecvImmediateMail(mail_id_cfg.value, items_simple, item_datas, {})
-        if not mail_ret then
-            scripts.Bag.RollBackWithChange(bag_change_log)
-            return ErrorCode.TreasureMailSendFailed
         end
     end
     -- 添加货币
@@ -961,8 +997,9 @@ function Shop.OpenTreasure(config_id, num)
         { cond_id = MissionDef.EConditionIds.OPEN_TREASURE_CNT, params = { 0 }, change_cnt = treasures.total_open_count },
     }, nil, true)
 
-    Shop.SaveShopsNow()
+    -- 先同步刷新 Bag.dataMap 并落盘背包，再落盘宝箱数据
     scripts.Bag.SaveAndLog(bag_change_log, ItemDef.ChangeReason.TreasureOpen)
+    Shop.SaveShopsNow()
 
     return ErrorCode.None, re_list
 end

@@ -12,6 +12,19 @@ local scripts = context.scripts
 ---@class GuildProxy
 local GuildProxy = {}
 
+local function notifyRankGuildInfo(guild_id, guild_name)
+    local uid = context.uid
+    moon.async(function()
+        pcall(cluster.call, 3004, "rank", "RankMgr.UpdatePlayerInfo", {
+            uid = uid,
+            info = {
+                guild_id = guild_id or 0,
+                guild_name = guild_name or "",
+            },
+        })
+    end)
+end
+
 function GuildProxy.Init()
 
 end
@@ -92,6 +105,7 @@ function GuildProxy.PBGuildCreateGuildReqCmd(req)
     DB.guild.guild_id = res.guild_id
     DB.guild.guild_node = res.guild_node
     DB.guild.addr_guild = res.addr_guild
+    notifyRankGuildInfo(res.guild_id, res.guild_name)
     -- 返回创建公会信息
     context.R2C(CmdCode.PBGuildCreateGuildRspCmd, {
         code = ErrorCode.None,
@@ -149,6 +163,7 @@ function GuildProxy.PBGuildApplyJoinGuildReqCmd(req)
     DB.guild.guild_id = res.guild_id
     DB.guild.guild_node = res.guild_node
     DB.guild.addr_guild = res.addr_guild
+    notifyRankGuildInfo(res.guild_id, res.guild_name)
     -- 返回申请加入公会成功
     context.R2C(CmdCode.PBGuildApplyJoinGuildRspCmd, {
         code = ErrorCode.None,
@@ -286,6 +301,7 @@ function GuildProxy.PBGuildQuitReqCmd(req)
     DB.guild.guild_id = 0
     DB.guild.guild_node = 0
     DB.guild.addr_guild = 0
+    notifyRankGuildInfo(0, "")
     -- 返回退出公会成功
     context.R2C(CmdCode.PBGuildQuitRspCmd, {
         code = ErrorCode.None,
@@ -364,6 +380,7 @@ local DB = scripts.UserModel.GetUserAttr()
     DB.guild.guild_id = 0
     DB.guild.guild_node = 0
     DB.guild.addr_guild = 0
+    notifyRankGuildInfo(0, "")
     -- 返回处理结果
     context.R2C(CmdCode.PBGuildDismissRspCmd, {
         code = ErrorCode.None,

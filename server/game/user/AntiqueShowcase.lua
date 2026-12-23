@@ -241,13 +241,17 @@ end
 -- 鉴定古董
 function AntiqueShowcase.IdentifyAntique(config_id, uniqid, bag_pos)
     -- 参数检查
-    if not config_id or config_id <= 0 or bag_pos <= 0 then
+    if not config_id or config_id <= 0 or not bag_pos or bag_pos <= 0 then
         return ErrorCode.ParamInvalid, "无效请求参数"
     end
 
     local err_code, item_data = scripts.Bag.MutOneItemData(BagDef.BagType.Cangku, bag_pos)
-    if err_code ~= ErrorCode.None or not item_data then
-        return err_code, "未拥有古董"
+    if err_code ~= ErrorCode.None or not item_data or not item_data.common_info then
+        return err_code ~= ErrorCode.None and err_code or ErrorCode.ItemNotExist, "未拥有古董"
+    end
+
+    if item_data.common_info.config_id ~= config_id then
+        return ErrorCode.ParamInvalid, "道具信息不匹配"
     end
 
     local change_logs = {}
@@ -255,7 +259,7 @@ function AntiqueShowcase.IdentifyAntique(config_id, uniqid, bag_pos)
 
     -- 非堆叠古董的前置检查
     if not is_stack_antique then
-        if not uniqid or uniqid <= 0 then
+        if not uniqid or uniqid <= 0 or item_data.common_info.uniqid ~= uniqid then
             return ErrorCode.ParamInvalid, "无效请求参数"
         end
 
@@ -356,6 +360,7 @@ function AntiqueShowcase.IdentifyAntique(config_id, uniqid, bag_pos)
 
     local r_s_code, is_succ = scripts.Bag.RandomSucc(a_cfg.trueprobability)
     if r_s_code ~= ErrorCode.None then
+        scripts.Bag.RollBackWithChange(change_logs)
         return r_s_code, "鉴定失败"
     end
 
@@ -369,6 +374,7 @@ function AntiqueShowcase.IdentifyAntique(config_id, uniqid, bag_pos)
         -- [需求] 赝品价值不清零: 在原价基础上随机降低 70%~90%
         local fake_code, fake_rate = scripts.Bag.RandomValue(70, 90)
         if fake_code ~= ErrorCode.None then
+            scripts.Bag.RollBackWithChange(change_logs)
             return fake_code, "鉴定失败"
         end
         rsp_price = math.floor(item_data.special_info.antique_item.price.coin_count * (100 - fake_rate) / 100)
@@ -382,6 +388,7 @@ function AntiqueShowcase.IdentifyAntique(config_id, uniqid, bag_pos)
         -- 通过随机一次升降平拿到价格变化率
         local g_r_e_code, random_probability_id = scripts.Bag.RandomWeightedIndex(random_pool)
         if g_r_e_code ~= ErrorCode.None then
+            scripts.Bag.RollBackWithChange(change_logs)
             return g_r_e_code, "鉴定失败"
         end
 

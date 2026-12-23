@@ -8,6 +8,9 @@ local AuctionDef = {
         CLOSE = 3, -- 已关闭
         TAKE_DOWNED = 4, -- 已下架
     },
+    SortType = {
+        SUMMARY = 100, -- 摘要汇总查询(按 config_id 聚合, 不返回 item_data)
+    },
     SortDescribe = {
         [1] = "config_id ASC",
         [2] = "config_id DESC",

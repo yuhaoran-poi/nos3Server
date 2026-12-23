@@ -657,7 +657,7 @@ function Ghost.PBGhostWearEquipReqCmd(req)
 
     local item_small_type, takeoff_item_data = Ghost.GetGhostEquipment(ghost_info, item_data.common_info.config_id,
         req.msg.equip_idx)
-    if item_small_type ~= item_small_type == ItemDefine.EItemSmallType.GhostDiagrams then
+    if item_small_type ~= ItemDefine.EItemSmallType.GhostDiagrams then
         return context.S2C(context.net_id, CmdCode["PBGhostWearEquipRspCmd"],
             { code = ErrorCode.ItemNotExist, error = "装备不存在", uid = context.uid }, req.msg_context.stub_id)
     end
@@ -836,6 +836,13 @@ function Ghost.PBGhostWearSkinReqCmd(req)
     end
 
     if find_skin then
+        local change_ghosts = {
+            ghost = {},
+            image = {},
+        }
+        change_ghosts.image[req.msg.ghost_config_id] = "WearSkin"
+        Ghost.SaveAndLog(change_ghosts)
+
         context.S2C(context.net_id, CmdCode["PBGhostWearSkinRspCmd"],
             {
                 code = ErrorCode.None,
@@ -854,13 +861,6 @@ function Ghost.PBGhostWearSkinReqCmd(req)
                 skin = req.msg.skin
             }, req.msg_context.stub_id)
     end
-
-    local change_ghosts = {
-        ghost = {},
-        image = {},
-    }
-    change_ghosts.image[req.msg.ghost_config_id] = "WearSkin"
-    Ghost.SaveAndLog(change_ghosts)
 end
 
 function Ghost.GetNowModeTags()

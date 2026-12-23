@@ -120,17 +120,17 @@ end
 
 -- 新三榜: 按一级标签聚合领奖(两段式第一段, 取该标签下全部子榜最优名次档位)
 function RankMgr.GetBoardReward(msg)
-    return RankLogic.GetBoardReward(msg.category, msg.uid)
+    return RankLogic.GetBoardReward(msg.category, msg.uid, msg.window)
 end
 
 -- 新三榜: 确认领取(从该标签下全部子榜快照移除玩家)
 function RankMgr.ConfirmBoardReward(msg)
-    return RankLogic.ConfirmBoardReward(msg.category, msg.uid)
+    return RankLogic.ConfirmBoardReward(msg.category, msg.uid, msg.window)
 end
 
 -- 新三榜: 取消领取(两段式回滚)
 function RankMgr.CancelBoardRewardClaim(msg)
-    return RankLogic.CancelBoardRewardClaim(msg.category, msg.uid)
+    return RankLogic.CancelBoardRewardClaim(msg.category, msg.uid, msg.window)
 end
 
 -- 新三榜: 查询上期锁榜排名(领奖弹窗展示)

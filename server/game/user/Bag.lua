@@ -2642,7 +2642,7 @@ function Bag.CheckItemsEnoughPos(bagType, del_items)
             return ErrorCode.ItemNotExist
         end
 
-        if not del_items.uniqid or del_items.uniqid == 0 then
+        if not item.uniqid or item.uniqid == 0 then
             if not baginfo.items[pos]
                 or baginfo.items[pos].common_info.config_id ~= item.config_id
                 or baginfo.items[pos].common_info.item_count + item.item_count < 0 then
@@ -2650,6 +2650,7 @@ function Bag.CheckItemsEnoughPos(bagType, del_items)
             end
         else
             if not baginfo.items[pos]
+                or baginfo.items[pos].common_info.config_id ~= item.config_id
                 or baginfo.items[pos].common_info.uniqid ~= item.uniqid
                 or baginfo.items[pos].common_info.item_count + item.item_count < 0 then
                 return ErrorCode.ItemNotEnough
@@ -2845,6 +2846,74 @@ function Bag.TryEmptyEnough(bagType, add_items, use_pos_num)
     end
 
     return ret_code
+end
+
+-- 基于实时 baginfo.items 检测是否有足够空位添加道具（纯同步，不依赖延迟同步的 Bag.dataMap）
+-- 适用于已在同一事务内执行过 DelItems 但尚未 SaveAndLog 的场景（如合成消耗腾出空格）
+function Bag.CheckEmptyFromItems(bagType, add_items, use_pos_num)
+    if bagType ~= BagDef.BagType.Cangku
+        and bagType ~= BagDef.BagType.Consume
+        and bagType ~= BagDef.BagType.Booty
+        and bagType ~= BagDef.BagType.Tool then
+        return ErrorCode.BagNotExist
+    end
+
+    local bagdata = scripts.UserModel.GetBagData()
+    if not bagdata or not bagdata[bagType] then
+        return ErrorCode.BagNotExist
+    end
+
+    local baginfo = bagdata[bagType]
+    local empty_pos_num = baginfo.capacity - table.size(baginfo.items) - (use_pos_num or 0)
+    if empty_pos_num < 0 then
+        return ErrorCode.BagFull
+    end
+
+    for itemid, item in pairs(add_items) do
+        if not (itemid >= ItemDefine.AweItem.start and itemid <= ItemDefine.AweItem.End) then
+            if item.count < 0 then
+                return ErrorCode.ParamInvalid
+            end
+            local item_cfg = GameCfg.Item[itemid]
+            local uniqitem_cfg = GameCfg.UniqueItem[itemid]
+            if not item_cfg and not uniqitem_cfg then
+                return ErrorCode.ConfigError
+            end
+
+            local item_big_type = ItemDefine.GetItemPosType(itemid)
+            if item_big_type == ItemDefine.EItemBigType.StackItem and item_cfg then
+                if not item_cfg.stack_count or item_cfg.stack_count <= 0 then
+                    return ErrorCode.ConfigError
+                end
+                local stack_space = 0
+                for _, cur_item in pairs(baginfo.items) do
+                    if cur_item and cur_item.common_info
+                        and cur_item.common_info.config_id == itemid
+                        and cur_item.common_info.uniqid == 0
+                        and cur_item.common_info.item_count < item_cfg.stack_count then
+                        stack_space = stack_space + (item_cfg.stack_count - cur_item.common_info.item_count)
+                    end
+                end
+                local remain = item.count - stack_space
+                if remain > 0 then
+                    empty_pos_num = empty_pos_num - math.ceil(remain / item_cfg.stack_count)
+                    if empty_pos_num < 0 then
+                        return ErrorCode.BagFull
+                    end
+                end
+            elseif (item_big_type == ItemDefine.EItemBigType.UnStackItem and uniqitem_cfg)
+                or (item_big_type == ItemDefine.EItemBigType.UniqueItem and uniqitem_cfg) then
+                empty_pos_num = empty_pos_num - item.count
+                if empty_pos_num < 0 then
+                    return ErrorCode.BagFull
+                end
+            else
+                return ErrorCode.ItemNotExist
+            end
+        end
+    end
+
+    return ErrorCode.None
 end
 
 -- 扣除道具
@@ -3526,16 +3595,18 @@ function Bag.InlayTabooWord(taboo_word_id, inlay_type, uniqid)
             or not item_data.special_info.magic_item then
             return ErrorCode.ItemNotExist
         end
-    else--[[if inlay_type == 2 then]]
+    elseif inlay_type == 2 then
         if not item_data.special_info
             or not item_data.special_info.diagrams_item then
             return ErrorCode.ItemNotExist
         end
-    -- elseif inlay_type == 3 then
-    --     if not item_data.special_info
-    --         or not item_data.special_info.space_ring then
-    --         return ErrorCode.ItemNotExist
-    --     end
+    elseif inlay_type == 3 then
+        if not item_data.special_info
+            or not item_data.special_info.space_ring then
+            return ErrorCode.ItemNotExist
+        end
+    else
+        return ErrorCode.InlayTypeInvalid
     end
 
     local uniqitem_cfg = GameCfg.UniqueItem[item_data.common_info.config_id]
@@ -3556,7 +3627,7 @@ function Bag.InlayTabooWord(taboo_word_id, inlay_type, uniqid)
     --     end
     -- end
     local is_match = false
-    for _, inlay in pairs(uniqitem_cfg.text_type) do
+    for _, inlay in pairs(uniqitem_cfg.text_type or {}) do
         if inlay == item_cfg.type4 then
             is_match = true
             break
@@ -3594,10 +3665,10 @@ function Bag.InlayTabooWord(taboo_word_id, inlay_type, uniqid)
     -- 镶嵌讳字
     if inlay_type == 1 then
         item_data.special_info.magic_item.tabooword_id = taboo_word_id
-    else--[[if inlay_type == 2 then]]
+    elseif inlay_type == 2 then
         item_data.special_info.diagrams_item.tabooword_id = taboo_word_id
-    -- elseif inlay_type == 3 then
-    --     item_data.special_info.space_ring.tabooword_id = taboo_word_id
+    elseif inlay_type == 3 then
+        item_data.special_info.space_ring.tabooword_id = taboo_word_id
     end
 
     return ErrorCode.None, bag_change_log
@@ -4213,7 +4284,12 @@ function Bag.PBDecomposeReqCmd(req)
     end
 
     for _, decompose_item in pairs(req.msg.decompose_items) do
-        if decompose_item.item_count <= 0 then
+        if not decompose_item.item_count
+            or decompose_item.item_count <= 0
+            or math.floor(decompose_item.item_count) ~= decompose_item.item_count
+            or not decompose_item.pos
+            or decompose_item.pos <= 0
+            or (decompose_item.uniqid and decompose_item.uniqid > 0 and decompose_item.item_count ~= 1) then
             return context.S2C(context.net_id, CmdCode.PBDecomposeRspCmd, {
                 code = ErrorCode.ParamInvalid,
                 error = "参数错误",
@@ -4231,9 +4307,15 @@ function Bag.PBDecomposeReqCmd(req)
     local function decompose_func()
         -- local retxx = LuaPanda and LuaPanda.BP and LuaPanda.BP()
         local cost_items = {}
+        local seen_pos = {}
         local add_items, add_coins = {}, {}
         local allow_empty_output = false -- 0价老赝品纯销毁时允许无产出
         for _, value in pairs(req.msg.decompose_items) do
+            if seen_pos[value.pos] then
+                return ErrorCode.ParamInvalid
+            end
+            seen_pos[value.pos] = true
+
             -- 获取分解配置
             local decompose_cfg = {}
 

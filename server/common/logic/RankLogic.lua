@@ -320,6 +320,16 @@ function RankLogic.RefreshRankData(rank_type)
         return ErrorCode.ConfigError
     end
 
+    -- 先落盘本榜待处理队列，避免跨周前10秒内结算的成绩在清榜后被误写入新周期
+    for key, update_req in pairs(rank_update_queue) do
+        if update_req.rank_type == rank_type then
+            local ret = RankLogic.UpdatePlayerRankInternal(update_req.rank_type, update_req.uid, update_req.player_data, update_req.force)
+            if ret == ErrorCode.None then
+                rank_update_queue[key] = nil
+            end
+        end
+    end
+
     -- 获取当前期数（根据排行榜类型选择周期）
     local current_period = getCurrentPeriod(rank_type)
 
@@ -355,11 +365,14 @@ function RankLogic.RefreshRankData(rank_type)
     -- 清理过期的期数数据
     RankLogic.CleanExpiredPeriods(rank_type)
 
-    -- 清空排行榜数据
-    for _, rank in ipairs(rank_data[rank_type]) do
-        rank.ps = {}
-        rank.lrt = moon.time()
-    end
+    -- 清空排行榜数据并回收多余空子卷
+    local fresh = RankDef.newRankData()
+    fresh.rid = 1
+    fresh.rt = rank_type
+    fresh.flow = true
+    fresh.ct = moon.time()
+    fresh.lrt = moon.time()
+    rank_data[rank_type] = { fresh }
 
     RankLogic.SaveRankDataToRedis(rank_type)
     RankLogic.SaveRankRewardToRedis(rank_type)
@@ -474,10 +487,17 @@ local function convertPlayersToArray(rank, rank_type, rank_start, rank_end)
     end
 
     table.sort(new_rank.rank_items, function(a, b)
-        if a.rank and b.rank then
-            return a.rank < b.rank
+        local ra = a.rank or 0
+        local rb = b.rank or 0
+        if ra ~= rb then
+            return ra < rb
         end
-        return false
+        local uta = a.update_time or 0
+        local utb = b.update_time or 0
+        if uta ~= utb then
+            return uta < utb
+        end
+        return (a.id or 0) < (b.id or 0)
     end)
 
     return new_rank
@@ -858,6 +878,11 @@ function RankLogic.UpdatePlayerRankInternal(rank_type, uid, player_data, force)
                 player_data.value = (existing_data.value or 0) + (player_data.value or 0)
             end
         elseif existing_data and (player_data.value or 0) <= (existing_data.value or 0) then
+            if player_data.name ~= nil then existing_data.name = player_data.name end
+            if player_data.avatar ~= nil then existing_data.avatar = player_data.avatar end
+            if player_data.af ~= nil then existing_data.af = player_data.af end
+            if player_data.gn ~= nil then existing_data.gn = player_data.gn end
+            if player_data.gid ~= nil then existing_data.gid = player_data.gid end
             if player_data.chr then existing_data.chr = player_data.chr end
             if player_data.chs then existing_data.chs = player_data.chs end
             if player_data.gho then existing_data.gho = player_data.gho end
@@ -919,6 +944,8 @@ function RankLogic.EnqueuePlayerInfoUpdate(uid, info)
     if info.name ~= nil then entry.info.name = info.name end
     if info.avatar ~= nil then entry.info.avatar = info.avatar end
     if info.avatar_frame ~= nil then entry.info.avatar_frame = info.avatar_frame end
+    if info.guild_id ~= nil then entry.info.guild_id = info.guild_id end
+    if info.guild_name ~= nil then entry.info.guild_name = info.guild_name end
 
     -- 更新下次处理时间
     entry.update_time = moon.time()
@@ -996,6 +1023,14 @@ function RankLogic.UpdatePlayerInfoInternal(uid, info)
                     player_data.af = info.avatar_frame
                     updated = true
                 end
+                if info.guild_id ~= nil then
+                    player_data.gid = info.guild_id
+                    updated = true
+                end
+                if info.guild_name ~= nil then
+                    player_data.gn = info.guild_name
+                    updated = true
+                end
 
                 if updated then
                     moon.info(string.format("[RankLogic] Updated player info: uid=%d, rank_type=%d, info=%s",
@@ -1037,19 +1072,50 @@ end
 
 --=============================== 新三榜: 聚合领奖与历史查询 ===============================
 
+local function make_board_claim_key(category, uid, window)
+    return "cat_" .. category .. "_" .. tostring(window or 0) .. "_" .. uid
+end
+
+-- 检查同 category+uid 是否存在未超时的冲突领奖锁:
+-- 旧客户端(window=nil)覆盖全窗口, 与所有子窗口锁互斥;
+-- 新客户端(具体窗口)仅与自身窗口锁及旧客户端全窗口锁(window=0)互斥, 不同子窗口(WEEKLY/SEASON)间仍可并行
+local function has_conflicting_board_claim(category, uid, window, now)
+    local function is_pending(key)
+        local pending_time = claiming_rewards[key]
+        return pending_time ~= nil and (now - pending_time) < CLAIM_PENDING_TIMEOUT
+    end
+
+    if is_pending(make_board_claim_key(category, uid, window)) then
+        return true
+    end
+
+    if not window then
+        for _, w in pairs(RankDef.WindowType) do
+            if is_pending(make_board_claim_key(category, uid, w)) then
+                return true
+            end
+        end
+    else
+        if is_pending(make_board_claim_key(category, uid, nil)) then
+            return true
+        end
+    end
+    return false
+end
+
 -- 按一级标签聚合领奖(两段式第一段: 预取)
 -- 遍历该标签下全部子榜的全部期快照, 取该玩家最优名次(名次值最小), 按该名次匹配奖励档位;
 -- 同标签下多子榜都上榜只发最高档一次, 三个标签各领一次互不占用
 -- 返回: code, reward({[item_id]=count}), best_info{rank, rank_type, period}
-function RankLogic.GetBoardReward(category, uid)
+function RankLogic.GetBoardReward(category, uid, window)
     if not category or category <= 0 then
         return ErrorCode.ParamInvalid
     end
 
-    -- 上一次领取请求仍在进行中(且未超时), 拒绝重复领取
-    local claim_key = "cat_" .. category .. "_" .. uid
-    local pending_time = claiming_rewards[claim_key]
-    if pending_time and (moon.time() - pending_time) < CLAIM_PENDING_TIMEOUT then
+    -- 上一次领取请求仍在进行中(且未超时), 拒绝重复领取(兼容旧客户端 window=nil 与新客户端 window=1/2 互斥)
+    local now = moon.time()
+    local claim_key = make_board_claim_key(category, uid, window)
+    if has_conflicting_board_claim(category, uid, window, now) then
         return ErrorCode.RankRewardClaiming
     end
 
@@ -1058,7 +1124,7 @@ function RankLogic.GetBoardReward(category, uid)
     local boards = GameCfg.RankBoard
     if boards then
         for rank_type, cfg in pairs(boards) do
-            if cfg.category == category then
+            if cfg.category == category and (not window or cfg.window == window) then
                 for period, rd in pairs(rank_reward_data[rank_type] or {}) do
                     if rd and rd.sr then
                         for _, sub_rank in pairs(rd.sr) do
@@ -1096,7 +1162,7 @@ function RankLogic.GetBoardReward(category, uid)
     end
 
     -- 只打领取标记, 不移除快照; 待游戏侧入包成功后由 ConfirmBoardReward 确认移除
-    claiming_rewards[claim_key] = moon.time()
+    claiming_rewards[claim_key] = now
 
     local best_info = {
         rank = best.player_data.rank,
@@ -1108,13 +1174,13 @@ function RankLogic.GetBoardReward(category, uid)
 end
 
 -- 确认领取(两段式第二段): 从该标签下全部子榜全部期快照移除玩家并落库
-function RankLogic.ConfirmBoardReward(category, uid)
-    claiming_rewards["cat_" .. category .. "_" .. uid] = nil
+function RankLogic.ConfirmBoardReward(category, uid, window)
+    claiming_rewards[make_board_claim_key(category, uid, window)] = nil
 
     local boards = GameCfg.RankBoard
     if boards then
         for rank_type, cfg in pairs(boards) do
-            if cfg.category == category and rank_reward_data[rank_type] then
+            if cfg.category == category and (not window or cfg.window == window) and rank_reward_data[rank_type] then
                 local changed = false
                 for _, rd in pairs(rank_reward_data[rank_type]) do
                     if rd and rd.sr then
@@ -1145,8 +1211,8 @@ function RankLogic.ConfirmBoardReward(category, uid)
 end
 
 -- 取消领取(两段式回滚): 清除领取标记允许重试
-function RankLogic.CancelBoardRewardClaim(category, uid)
-    claiming_rewards["cat_" .. category .. "_" .. uid] = nil
+function RankLogic.CancelBoardRewardClaim(category, uid, window)
+    claiming_rewards[make_board_claim_key(category, uid, window)] = nil
     return ErrorCode.None
 end
 

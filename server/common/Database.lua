@@ -1948,6 +1948,7 @@ function _M.addtradeproduct(addr, product_data, condition1, condition2, conditio
             return res.affected_rows or 0
         end
     end
+    return 0
 end
 
 function _M.gettradeproductwithnum(addr, start_trade_id, state, num)
@@ -2029,8 +2030,7 @@ function _M.gettradeproductwithids(addr, trade_ids)
         end
         return ret
     end
-    moon.error("gettradeproductwithids failed", where_str, err)
-    return nil
+    return {}
 end
 
 function _M.gettradeproduct(addr, where_data, num)
@@ -2260,7 +2260,10 @@ function _M.addauctionproduct(addr, product_data, condition1, condition2, condit
         product_data.auction_data.start_price, product_data.auction_data.buyout_price,
         product_data.auction_data.cur_price, product_data.auction_data.buyer_uid, condition1, condition2, condition3,
         condition4, condition5, custome_condition_str, custom_condition2, product_data.state)
-    moon.warn("addauctionproduct cmd", cmd)
+    moon.info("Database.addauctionproduct pending",
+        "auction_id", product_data.auction_id,
+        "seller_uid", product_data.seller_uid,
+        "config_id", product_data.item_data.common_info.config_id)
 
     local res, err = moon.call("lua", addr, cmd)
     if err then
@@ -2268,26 +2271,18 @@ function _M.addauctionproduct(addr, product_data, condition1, condition2, condit
         return 0
     else
         if res then
-            moon.debug(string.format("addauctionproduct res = %s", json.pretty_encode(res)))
-            return res.affected_rows
+            return res.affected_rows or 0
         end
     end
+    return 0
 end
 
 function _M.getauctionwithids(addr, state_type, ids, sort_describe, start_idx, num)
-    local where_str = "config_id IN ("
-    for i = 1, #ids do
-        where_str = where_str .. ids[i]
-        if i < #ids then
-            where_str = where_str .. ","
-        end
-    end
-    where_str = "state = " .. state_type .. " AND " .. where_str .. ")"
+    local where_str = "state = " .. state_type .. " AND config_id IN (" .. table.concat(ids, ",") .. ")"
 
     local cmd = string.format([[
         SELECT auction_id, config_id, uniqid, seller_uid, beg_ts, end_ts, delay_cnt, item_data, start_price, buyout_price, cur_price, buyer_uid FROM mgame.auction_product WHERE %s ORDER BY %s LIMIT %d OFFSET %d;
     ]], where_str, sort_describe, num, start_idx)
-    moon.debug(cmd)
     local res, err = moon.call("lua", addr, cmd)
     if err then
         moon.error(string.format("getauctionwithids err = %s", json.pretty_encode(err)))
@@ -2302,6 +2297,7 @@ function _M.getauctionwithids(addr, state_type, ids, sort_describe, start_idx, n
             product.config_id = res[i].config_id
             product.uniqid = res[i].uniqid
 
+            local decode_ok = true
             local item_data_str = res[i].item_data
             if item_data_str and #item_data_str > 0 then
                 local ok, item_data = protocol.decodewithname("PBItemData", crypt.base64decode(item_data_str))
@@ -2310,23 +2306,25 @@ function _M.getauctionwithids(addr, state_type, ids, sort_describe, start_idx, n
                 else
                     moon.error(string.format("getauctionwithids decode item_data failed: %s, auction_id=%s",
                         tostring(item_data), tostring(product.auction_id)))
-                    return nil
+                    decode_ok = false
                 end
             end
 
-            product.beg_ts = res[i].beg_ts
-            product.end_ts = res[i].end_ts
-            product.delay_cnt = res[i].delay_cnt
-            product.auction_data.start_price = res[i].start_price
-            product.auction_data.buyout_price = res[i].buyout_price
-            product.auction_data.cur_price = res[i].cur_price
-            product.auction_data.buyer_uid = res[i].buyer_uid
-            table.insert(auction_products, product)
+            if decode_ok then
+                product.beg_ts = res[i].beg_ts
+                product.end_ts = res[i].end_ts
+                product.delay_cnt = res[i].delay_cnt
+                product.state = state_type
+                product.auction_data.start_price = res[i].start_price
+                product.auction_data.buyout_price = res[i].buyout_price
+                product.auction_data.cur_price = res[i].cur_price
+                product.auction_data.buyer_uid = res[i].buyer_uid
+                table.insert(auction_products, product)
+            end
         end
         return auction_products
     end
-    moon.error("getauctionwithids failed", where_str, err)
-    return nil
+    return {}
 end
 
 -- 按卖家取指定状态的在售商品(登录对账CheckData重建玩家在售列表用, MySQL是权威数据源)。
@@ -2351,6 +2349,7 @@ function _M.getauctionproductbyseller(addr, state_type, seller_uid)
             product.config_id = res[i].config_id
             product.uniqid = res[i].uniqid
 
+            local decode_ok = true
             local item_data_str = res[i].item_data
             if item_data_str and #item_data_str > 0 then
                 local ok, item_data = protocol.decodewithname("PBItemData", crypt.base64decode(item_data_str))
@@ -2360,19 +2359,22 @@ function _M.getauctionproductbyseller(addr, state_type, seller_uid)
                     -- 单条解码失败跳过并记错, 不中断整批(对账场景一条坏数据不应让全部重建作废)
                     moon.error(string.format("getauctionproductbyseller decode item_data failed: %s, auction_id=%s",
                         tostring(item_data), tostring(res[i].auction_id)))
+                    decode_ok = false
                 end
             end
 
-            product.beg_ts = res[i].beg_ts
-            product.end_ts = res[i].end_ts
-            product.delay_cnt = res[i].delay_cnt
-            product.auction_data.start_price = res[i].start_price
-            product.auction_data.buyout_price = res[i].buyout_price
-            product.auction_data.cur_price = res[i].cur_price
-            product.auction_data.buyer_uid = res[i].buyer_uid
-            -- state必须回填: 模板默认UNKNOWN(0)会被后续出价/下架写回DB造成污染(同getauctionproductwithnum的修复)
-            product.state = res[i].state
-            table.insert(products, product)
+            if decode_ok then
+                product.beg_ts = res[i].beg_ts
+                product.end_ts = res[i].end_ts
+                product.delay_cnt = res[i].delay_cnt
+                product.auction_data.start_price = res[i].start_price
+                product.auction_data.buyout_price = res[i].buyout_price
+                product.auction_data.cur_price = res[i].cur_price
+                product.auction_data.buyer_uid = res[i].buyer_uid
+                -- state必须回填: 模板默认UNKNOWN(0)会被后续出价/下架写回DB造成污染(同getauctionproductwithnum的修复)
+                product.state = res[i].state
+                table.insert(products, product)
+            end
         end
     end
     return products
@@ -2381,40 +2383,43 @@ end
 function _M.getauctionwithconditions(addr, state_type, condition1, condition2, condition3, condition4, condition5,
                                      custome_conditions1, custome_condition2, sort_describe, start_idx, num)
     local where_str = "state = " .. state_type
-    if condition1 > 0 then
+    if condition1 and condition1 > 0 then
         where_str = where_str .. " AND " .. string.format("condition1=%d", condition1)
     end
-    if condition2 > 0 then
+    if condition2 and condition2 > 0 then
         where_str = where_str .. " AND " .. string.format("condition2=%d", condition2)
     end
-    if condition3 > 0 then
+    if condition3 and condition3 > 0 then
         where_str = where_str .. " AND " .. string.format("condition3 = %d", condition3)
     end
-    if condition4 > 0 then
+    if condition4 and condition4 > 0 then
         where_str = where_str .. " AND " .. string.format("condition4 = %d", condition4)
     end
-    if condition5 > 0 then
+    if condition5 and condition5 > 0 then
         where_str = where_str .. " AND " .. string.format("condition5 = %d", condition5)
     end
-    if table.size(custome_conditions1) > 0 then
-        local custom_conditions1_str = string.format("JSON_CONTAINS(json_field, '%s') > 0",
+    if custome_conditions1 and table.size(custome_conditions1) > 0 then
+        local custom_conditions1_str = string.format("JSON_CONTAINS(custom_conditions1, '[%s]') > 0",
             table.concat(custome_conditions1, ","))
         where_str = where_str .. " AND " .. custom_conditions1_str
     end
-    if custome_condition2 > 0 then
-        where_str = where_str .. " AND " .. string.format("custome_condition2 = %d", custome_condition2)
+    if custome_condition2 and custome_condition2 > 0 then
+        where_str = where_str .. " AND " .. string.format("custom_conditions2 = %d", custome_condition2)
     end
 
     local cmd = string.format([[
         SELECT auction_id, config_id, uniqid, seller_uid, delay_cnt, beg_ts, end_ts, item_data, start_price, buyout_price, cur_price, buyer_uid FROM mgame.auction_product WHERE %s ORDER BY %s LIMIT %d OFFSET %d;
     ]], where_str, sort_describe, num, start_idx)
-    moon.debug(cmd)
     local res, err = moon.call("lua", addr, cmd)
     if err then
         moon.error(string.format("getauctionwithconditions err = %s", json.pretty_encode(err)))
         return nil
     end
-    moon.debug(string.format("getauctionwithconditions res = %s", json.pretty_encode(res)))
+    if moon.DEBUG and moon.DEBUG() then
+        moon.debug("Database.getauctionwithconditions", "state", state_type,
+            "start_idx", start_idx, "num", num,
+            "rows", type(res) == "table" and #res or 0)
+    end
     if res and #res > 0 then
         local auction_products = {}
         for i = 1, #res do
@@ -2424,6 +2429,7 @@ function _M.getauctionwithconditions(addr, state_type, condition1, condition2, c
             product.config_id = res[i].config_id
             product.uniqid = res[i].uniqid
 
+            local decode_ok = true
             local item_data_str = res[i].item_data
             if item_data_str and #item_data_str > 0 then
                 local ok, item_data = protocol.decodewithname("PBItemData", crypt.base64decode(item_data_str))
@@ -2432,23 +2438,123 @@ function _M.getauctionwithconditions(addr, state_type, condition1, condition2, c
                 else
                     moon.error(string.format("getauctionwithconditions decode item_data failed: %s, auction_id=%s",
                         tostring(item_data), tostring(product.auction_id)))
-                    return nil
+                    decode_ok = false
                 end
             end
 
-            product.beg_ts = res[i].beg_ts
-            product.end_ts = res[i].end_ts
-            product.delay_cnt = res[i].delay_cnt
-            product.auction_data.start_price = res[i].start_price
-            product.auction_data.buyout_price = res[i].buyout_price
-            product.auction_data.cur_price = res[i].cur_price
-            product.auction_data.buyer_uid = res[i].buyer_uid
-            table.insert(auction_products, product)
+            if decode_ok then
+                product.beg_ts = res[i].beg_ts
+                product.end_ts = res[i].end_ts
+                product.delay_cnt = res[i].delay_cnt
+                product.state = state_type
+                product.auction_data.start_price = res[i].start_price
+                product.auction_data.buyout_price = res[i].buyout_price
+                product.auction_data.cur_price = res[i].cur_price
+                product.auction_data.buyer_uid = res[i].buyer_uid
+                table.insert(auction_products, product)
+            end
         end
         return auction_products
     end
-    moon.error("getauctionwithconditions failed", where_str, err)
-    return nil
+    return {}
+end
+
+local function sanitize_positive_ints(values)
+    local result = {}
+    if type(values) ~= "table" then
+        return result
+    end
+    for _, v in ipairs(values) do
+        local n = math.tointeger(tonumber(v))
+        if n and n > 0 then
+            table.insert(result, n)
+        end
+    end
+    return result
+end
+
+local function parse_auction_summary_rows(res)
+    local compact_rows = {}
+    if res and #res > 0 then
+        for i = 1, #res do
+            local cfg_id = math.tointeger(tonumber(res[i].config_id)) or 0
+            if cfg_id > 0 then
+                table.insert(compact_rows, {
+                    c = cfg_id,
+                    p = math.tointeger(tonumber(res[i].min_price)) or 0,
+                    n = math.tointeger(tonumber(res[i].cnt)) or 0,
+                })
+            end
+        end
+    end
+    return compact_rows
+end
+
+-- 按 config_id 列表聚合摘要(不读取/不解码 item_data)
+function _M.getauctionsummarywithids(addr, state_type, ids)
+    local clean_ids = sanitize_positive_ints(ids)
+    if #clean_ids == 0 then
+        return {}
+    end
+    local where_str = string.format("state = %d AND config_id IN (%s)", state_type, table.concat(clean_ids, ","))
+    local cmd = string.format([[
+        SELECT config_id, MIN(cur_price) AS min_price, COUNT(*) AS cnt
+        FROM mgame.auction_product
+        WHERE %s
+        GROUP BY config_id
+        ORDER BY config_id ASC
+        LIMIT 1000;
+    ]], where_str)
+    local res, err = moon.call("lua", addr, cmd)
+    if err then
+        moon.error(string.format("getauctionsummarywithids err = %s", json.pretty_encode(err)))
+        return nil
+    end
+    return parse_auction_summary_rows(res)
+end
+
+-- 按筛选条件聚合摘要(不读取/不解码 item_data)
+function _M.getauctionsummarywithconditions(addr, state_type, condition1, condition2, condition3, condition4,
+                                            condition5, custome_conditions1, custome_condition2)
+    local where_str = string.format("state = %d", state_type)
+    if condition1 and condition1 > 0 then
+        where_str = where_str .. " AND " .. string.format("condition1=%d", condition1)
+    end
+    if condition2 and condition2 > 0 then
+        where_str = where_str .. " AND " .. string.format("condition2=%d", condition2)
+    end
+    if condition3 and condition3 > 0 then
+        where_str = where_str .. " AND " .. string.format("condition3 = %d", condition3)
+    end
+    if condition4 and condition4 > 0 then
+        where_str = where_str .. " AND " .. string.format("condition4 = %d", condition4)
+    end
+    if condition5 and condition5 > 0 then
+        where_str = where_str .. " AND " .. string.format("condition5 = %d", condition5)
+    end
+    local clean_custom1 = sanitize_positive_ints(custome_conditions1)
+    if #clean_custom1 > 0 then
+        where_str = where_str .. " AND " .. string.format("JSON_CONTAINS(custom_conditions1, '[%s]') > 0",
+            table.concat(clean_custom1, ","))
+    end
+    if custome_condition2 and custome_condition2 > 0 then
+        where_str = where_str .. " AND " .. string.format("custom_conditions2 = %d", custome_condition2)
+    end
+
+    local cmd = string.format([[
+        SELECT config_id, MIN(cur_price) AS min_price, COUNT(*) AS cnt
+        FROM mgame.auction_product
+        WHERE %s
+        GROUP BY config_id
+        ORDER BY config_id ASC
+        LIMIT 1000;
+    ]], where_str)
+    local res, err = moon.call("lua", addr, cmd)
+    if err then
+        moon.error(string.format("getauctionsummarywithconditions err = %s", json.pretty_encode(err)))
+        return nil
+    end
+    return parse_auction_summary_rows(res)
 end
 
 function _M.getauctionproduct(addr, where_data, num)
@@ -2472,13 +2578,15 @@ function _M.getauctionproduct(addr, where_data, num)
     local cmd = string.format([[
         SELECT auction_id, config_id, uniqid, seller_uid, delay_cnt, beg_ts, end_ts, item_data, start_price, buyout_price, cur_price, buyer_uid FROM mgame.auction_product WHERE %s LIMIT %d;
     ]], where_str, num)
-    moon.debug(cmd)
     local res, err = moon.call("lua", addr, cmd)
     if err then
         moon.error(string.format("getauctionproduct err = %s", json.pretty_encode(err)))
         return nil
     end
-    moon.debug(string.format("getauctionproduct res = %s", json.pretty_encode(res)))
+    if moon.DEBUG and moon.DEBUG() then
+        moon.debug("Database.getauctionproduct", "num", num,
+            "rows", type(res) == "table" and #res or 0)
+    end
     if res and #res > 0 then
         local auction_products = {}
         for i = 1, #res do
@@ -2488,6 +2596,7 @@ function _M.getauctionproduct(addr, where_data, num)
             product.config_id = res[i].config_id
             product.uniqid = res[i].uniqid
 
+            local decode_ok = true
             local item_data_str = res[i].item_data
             if item_data_str and #item_data_str > 0 then
                 local ok, item_data = protocol.decodewithname("PBItemData", crypt.base64decode(item_data_str))
@@ -2496,18 +2605,21 @@ function _M.getauctionproduct(addr, where_data, num)
                 else
                     moon.error(string.format("getauctionproduct decode item_data failed: %s, auction_id=%s",
                         tostring(item_data), tostring(product.auction_id)))
-                    return nil
+                    decode_ok = false
                 end
             end
 
-            product.beg_ts = res[i].beg_ts
-            product.end_ts = res[i].end_ts
-            product.delay_cnt = res[i].delay_cnt
-            product.auction_data.start_price = res[i].start_price
-            product.auction_data.buyout_price = res[i].buyout_price
-            product.auction_data.cur_price = res[i].cur_price
-            product.auction_data.buyer_uid = res[i].buyer_uid
-            table.insert(auction_products, product)
+            if decode_ok then
+                product.beg_ts = res[i].beg_ts
+                product.end_ts = res[i].end_ts
+                product.delay_cnt = res[i].delay_cnt
+                product.state = res[i].state or where_data.state or 0
+                product.auction_data.start_price = res[i].start_price
+                product.auction_data.buyout_price = res[i].buyout_price
+                product.auction_data.cur_price = res[i].cur_price
+                product.auction_data.buyer_uid = res[i].buyer_uid
+                table.insert(auction_products, product)
+            end
         end
         return auction_products
     end
@@ -2516,23 +2628,33 @@ end
 
 function _M.getauctionproductwithnum(addr, start_auction_id, state, num)
     local cmd = string.format([[
-        SELECT auction_id, config_id, uniqid, seller_uid, delay_cnt, beg_ts, end_ts, item_data, start_price, buyout_price, cur_price, buyer_uid, state FROM mgame.auction_product WHERE auction_id >= %d AND state = %d ORDER BY auction_id LIMIT %d;
+        SELECT auction_id, config_id, uniqid, seller_uid, delay_cnt, beg_ts, end_ts, item_data, start_price, buyout_price, cur_price, buyer_uid, state FROM mgame.auction_product WHERE auction_id > %d AND state = %d ORDER BY auction_id LIMIT %d;
     ]], start_auction_id, state, num)
     local res, err = moon.call("lua", addr, cmd)
     if err then
         moon.error(string.format("getauctionproductwithnum err = %s", json.pretty_encode(err)))
         return nil
     end
-    moon.debug(string.format("getauctionproductwithnum res = %s", json.pretty_encode(res)))
+    if moon.DEBUG and moon.DEBUG() then
+        moon.debug("Database.getauctionproductwithnum", "start_auction_id", start_auction_id,
+            "state", state, "num", num,
+            "rows", type(res) == "table" and #res or 0)
+    end
     if res and #res > 0 then
         local auction_products = {}
+        local max_auction_id = start_auction_id
         for i = 1, #res do
+            local row_aid = res[i].auction_id or 0
+            if row_aid > max_auction_id then
+                max_auction_id = row_aid
+            end
             local product = AuctionDef.newAuctionProductBaseData()
             product.auction_id = res[i].auction_id
             product.seller_uid = res[i].seller_uid
             product.config_id = res[i].config_id
             product.uniqid = res[i].uniqid
 
+            local decode_ok = true
             local item_data_str = res[i].item_data
             if item_data_str and #item_data_str > 0 then
                 local ok, item_data = protocol.decodewithname("PBItemData", crypt.base64decode(item_data_str))
@@ -2541,27 +2663,28 @@ function _M.getauctionproductwithnum(addr, start_auction_id, state, num)
                 else
                     moon.error(string.format("getauctionproductwithnum decode item_data failed: %s, auction_id=%s",
                         tostring(item_data), tostring(product.auction_id)))
-                    return nil
+                    decode_ok = false
                 end
             end
 
-            product.beg_ts = res[i].beg_ts
-            product.end_ts = res[i].end_ts
-            product.delay_cnt = res[i].delay_cnt
-            -- state必须从行回填: 此函数是Auctionmgr重启重载内存商品表的唯一来源,
-            -- 缺失时商品state会是模板默认UNKNOWN(0), 之后BuyAuctionProduct的
-            -- 无条件update会把0写回DB, 导致到期下架CAS(WHERE state=1)永久失配
-            product.state = res[i].state
-            product.auction_data.start_price = res[i].start_price
-            product.auction_data.buyout_price = res[i].buyout_price
-            product.auction_data.cur_price = res[i].cur_price
-            product.auction_data.buyer_uid = res[i].buyer_uid
-            table.insert(auction_products, product)
+            if decode_ok then
+                product.beg_ts = res[i].beg_ts
+                product.end_ts = res[i].end_ts
+                product.delay_cnt = res[i].delay_cnt
+                -- state必须从行回填: 此函数是Auctionmgr重启重载内存商品表的唯一来源,
+                -- 缺失时商品state会是模板默认UNKNOWN(0), 之后BuyAuctionProduct的
+                -- 无条件update会把0写回DB, 导致到期下架CAS(WHERE state=1)永久失配
+                product.state = res[i].state
+                product.auction_data.start_price = res[i].start_price
+                product.auction_data.buyout_price = res[i].buyout_price
+                product.auction_data.cur_price = res[i].cur_price
+                product.auction_data.buyer_uid = res[i].buyer_uid
+                table.insert(auction_products, product)
+            end
         end
-        return auction_products
+        return auction_products, #res, max_auction_id
     end
-    moon.error("getauctionproductwithnum failed", start_auction_id, state, err)
-    return nil
+    return {}, 0, start_auction_id
 end
 
 function _M.updateauctionproduct(addr, auction_id, where_data, update_data, need_ret)
@@ -2616,8 +2739,7 @@ function _M.updateauctionproduct(addr, auction_id, where_data, update_data, need
             return 0
         else
             if res then
-                moon.debug(string.format("updateauctionproduct res = %s", json.pretty_encode(res)))
-                return res.affected_rows
+                return res.affected_rows or 0
             end
         end
         return 0
@@ -2776,35 +2898,37 @@ function _M.gettraderecordwithids(addr, ids, sort_describe)
         end
         return trade_records
     end
-    moon.error("gettraderecordwithids failed", where_str, err)
-    return nil
+    if moon.DEBUG and moon.DEBUG() then
+        moon.debug("Database.gettraderecordwithids", "req_count", #ids, "rows", 0)
+    end
+    return {}
 end
 
 function _M.gettraderecordswithconditions(addr, condition1, condition2, condition3, condition4, condition5
     , sort_describe, start_idx, num)
     local where_str = "WHERE "
-    if condition1 > 0 then
+    if condition1 and condition1 > 0 then
         where_str = where_str .. string.format("condition1=%d", condition1)
     end
-    if condition2 > 0 then
+    if condition2 and condition2 > 0 then
         if where_str ~= "WHERE " then
             where_str = where_str .. " AND "
         end
         where_str = where_str .. string.format("condition2=%d", condition2)
     end
-    if condition3 > 0 then
+    if condition3 and condition3 > 0 then
         if where_str ~= "WHERE " then
             where_str = where_str .. " AND "
         end
         where_str = where_str .. string.format("condition3 = %d", condition3)
     end
-    if condition4 > 0 then
+    if condition4 and condition4 > 0 then
         if where_str ~= "WHERE " then
             where_str = where_str .. " AND "
         end
         where_str = where_str .. string.format("condition4 = %d", condition4)
     end
-    if condition5 > 0 then
+    if condition5 and condition5 > 0 then
         if where_str ~= "WHERE " then
             where_str = where_str .. " AND "
         end
@@ -2841,35 +2965,34 @@ function _M.gettraderecordswithconditions(addr, condition1, condition2, conditio
         end
         return trade_records
     end
-    moon.error("gettraderecordswithconditions failed", where_str, err)
-    return nil
+    return {}
 end
 
 function _M.gettraderecordsonsale(addr, condition1, condition2, condition3, condition4, condition5
     , sort_describe, start_idx, num)
     local where_str = "WHERE "
-    if condition1 > 0 then
+    if condition1 and condition1 > 0 then
         where_str = where_str .. string.format("condition1=%d", condition1)
     end
-    if condition2 > 0 then
+    if condition2 and condition2 > 0 then
         if where_str ~= "WHERE " then
             where_str = where_str .. " AND "
         end
         where_str = where_str .. string.format("condition2=%d", condition2)
     end
-    if condition3 > 0 then
+    if condition3 and condition3 > 0 then
         if where_str ~= "WHERE " then
             where_str = where_str .. " AND "
         end
         where_str = where_str .. string.format("condition3 = %d", condition3)
     end
-    if condition4 > 0 then
+    if condition4 and condition4 > 0 then
         if where_str ~= "WHERE " then
             where_str = where_str .. " AND "
         end
         where_str = where_str .. string.format("condition4 = %d", condition4)
     end
-    if condition5 > 0 then
+    if condition5 and condition5 > 0 then
         if where_str ~= "WHERE " then
             where_str = where_str .. " AND "
         end
@@ -2908,8 +3031,7 @@ function _M.gettraderecordsonsale(addr, condition1, condition2, condition3, cond
         end
         return trade_records
     end
-    moon.error("gettraderecordswithconditions failed", where_str, err)
-    return nil
+    return {}
 end
 
 function _M.gettraderecordseq(addr, start_config_id, num)
@@ -2965,8 +3087,53 @@ function _M.gettraderecordaveragepriceseq(addr, start_config_id, num)
         end
         return ret
     end
-    moon.error("gettraderecordaveragepriceseq failed", start_config_id, num, err)
-    return nil
+    return {}
+end
+
+local TRADE_YES_AVG_PRICE_CACHE_KEY = "trade_yes_avg_price_cache"
+local TRADE_YES_AVG_PRICE_CACHE_TTL = 60
+
+-- 读取昨日均价全量缓存(fail-open, 将 JSON 字符串 key 还原为 int32 key)
+function _M.RedisGetTradeYesAvgPriceCache(addr_db_redis)
+    if not addr_db_redis then
+        return false, nil
+    end
+    local raw = redis_call(addr_db_redis, "GET", TRADE_YES_AVG_PRICE_CACHE_KEY)
+    if raw == false or type(raw) ~= "string" or #raw == 0 then
+        return false, nil
+    end
+    local ok, decoded = pcall(jdecode, raw)
+    if not ok or type(decoded) ~= "table" then
+        return false, nil
+    end
+    local id_price_list = {}
+    for k, v in pairs(decoded) do
+        local id = math.tointeger(tonumber(k))
+        local price = tonumber(v)
+        if id and id > 0 and price then
+            id_price_list[id] = price
+        end
+    end
+    return true, id_price_list
+end
+
+-- 写入昨日均价全量缓存(非阻塞 SETEX, TTL 默认 60s)
+function _M.RedisSetTradeYesAvgPriceCache(addr_db_redis, id_price_list, ttl_sec)
+    if not addr_db_redis or type(id_price_list) ~= "table" then
+        return
+    end
+    local str_map = {}
+    for k, v in pairs(id_price_list) do
+        local id = math.tointeger(tonumber(k))
+        local price = tonumber(v)
+        if id and id > 0 and price then
+            str_map[tostring(id)] = price
+        end
+    end
+    local encoded = jencode(str_map)
+    if type(encoded) == "string" then
+        redis_send(addr_db_redis, "SETEX", TRADE_YES_AVG_PRICE_CACHE_KEY, ttl_sec or TRADE_YES_AVG_PRICE_CACHE_TTL, encoded)
+    end
 end
 
 -- function _M.RedisAddCompletelogid(addr_db_redis, uid, log_id)
@@ -3052,8 +3219,6 @@ function _M.gettradelog(addr, log_id)
     ]], log_id)
     local res, err = moon.call("lua", addr, cmd)
     if res and #res > 0 then
-        local pbdata = crypt.base64decode(res[1].item_data)
-        local _, item_data = protocol.decodewithname("PBItemData", pbdata)
         local trade_log = TradeDef.newTradeLogData()
         trade_log.log_id = res[1].log_id
         trade_log.trade_id = res[1].trade_id
@@ -3182,27 +3347,37 @@ function _M.loadplayerauctionlog(addr, uid)
         local auction_logs = {}
         for i = 1, #res do
             local pbdata = crypt.base64decode(res[i].item_data)
-            local _, item_data = protocol.decodewithname("PBItemData", pbdata)
-
-            local auction_log = AuctionDef.newAuctionLogData()
-            auction_log.log_id = res[i].log_id
-            auction_log.auction_id = res[i].auction_id
-            auction_log.config_id = res[i].config_id
-            auction_log.uniqid = res[i].uniqid
-            auction_log.item_data = item_data
-            auction_log.deal_price = res[i].deal_price
-            auction_log.seller_uid = res[i].seller_uid
-            auction_log.buyer_uid = res[i].buyer_uid
-            auction_log.auction_ts = res[i].auction_ts
-            auction_log.auction_tax = res[i].auction_tax
-            auction_log.send_seller_mail = res[i].send_seller_mail
-            auction_log.send_buyer_mail = res[i].send_buyer_mail
-            auction_logs[auction_log.auction_id] = auction_log
+            local ok, item_data = protocol.decodewithname("PBItemData", pbdata)
+            if not ok then
+                moon.error(string.format("loadplayerauctionlog decode item_data failed: %s, log_id=%s",
+                    tostring(item_data), tostring(res[i].log_id)))
+            else
+                local auction_log = AuctionDef.newAuctionLogData()
+                auction_log.log_id = res[i].log_id
+                auction_log.auction_id = res[i].auction_id
+                auction_log.config_id = res[i].config_id
+                auction_log.uniqid = res[i].uniqid
+                auction_log.item_data = item_data
+                auction_log.deal_price = res[i].deal_price
+                auction_log.seller_uid = res[i].seller_uid
+                auction_log.buyer_uid = res[i].buyer_uid
+                auction_log.auction_ts = res[i].auction_ts
+                auction_log.auction_tax = res[i].auction_tax
+                auction_log.send_seller_mail = res[i].send_seller_mail
+                auction_log.send_buyer_mail = res[i].send_buyer_mail
+                auction_logs[auction_log.auction_id] = auction_log
+            end
         end
         return auction_logs
     end
-    moon.error("loadplayerauctionlog failed", uid, err)
-    return nil
+    if err then
+        moon.error("loadplayerauctionlog failed", uid, err)
+        return nil
+    end
+    if moon.DEBUG and moon.DEBUG() then
+        moon.debug("Database.loadplayerauctionlog", "uid", uid, "rows", 0)
+    end
+    return {}
 end
 
 function _M.addauctionlog(addr, auction_log)
@@ -3262,27 +3437,37 @@ function _M.getgetauctionlognomail(addr, uid)
         local auction_logs = {}
         for i = 1, #res do
             local pbdata = crypt.base64decode(res[i].item_data)
-            local _, item_data = protocol.decodewithname("PBItemData", pbdata)
-
-            local auction_log = AuctionDef.newAuctionLogData()
-            auction_log.log_id = res[i].log_id
-            auction_log.auction_id = res[i].auction_id
-            auction_log.config_id = res[i].config_id
-            auction_log.uniqid = res[i].uniqid
-            auction_log.item_data = item_data
-            auction_log.deal_price = res[i].deal_price
-            auction_log.seller_uid = res[i].seller_uid
-            auction_log.buyer_uid = res[i].buyer_uid
-            auction_log.auction_ts = res[i].auction_ts
-            auction_log.auction_tax = res[i].auction_tax
-            auction_log.send_seller_mail = res[i].send_seller_mail
-            auction_log.send_buyer_mail = res[i].send_buyer_mail
-            auction_logs[auction_log.auction_id] = auction_log
+            local ok, item_data = protocol.decodewithname("PBItemData", pbdata)
+            if not ok then
+                moon.error(string.format("getgetauctionlognomail decode item_data failed: %s, log_id=%s",
+                    tostring(item_data), tostring(res[i].log_id)))
+            else
+                local auction_log = AuctionDef.newAuctionLogData()
+                auction_log.log_id = res[i].log_id
+                auction_log.auction_id = res[i].auction_id
+                auction_log.config_id = res[i].config_id
+                auction_log.uniqid = res[i].uniqid
+                auction_log.item_data = item_data
+                auction_log.deal_price = res[i].deal_price
+                auction_log.seller_uid = res[i].seller_uid
+                auction_log.buyer_uid = res[i].buyer_uid
+                auction_log.auction_ts = res[i].auction_ts
+                auction_log.auction_tax = res[i].auction_tax
+                auction_log.send_seller_mail = res[i].send_seller_mail
+                auction_log.send_buyer_mail = res[i].send_buyer_mail
+                auction_logs[auction_log.auction_id] = auction_log
+            end
         end
         return auction_logs
     end
-    moon.error("getauctionlognomail failed", uid, err)
-    return nil
+    if err then
+        moon.error("getauctionlognomail failed", uid, err)
+        return nil
+    end
+    if moon.DEBUG and moon.DEBUG() then
+        moon.debug("Database.getgetauctionlognomail", "uid", uid, "rows", 0)
+    end
+    return {}
 end
 
 function _M.updateauctionlog(addr, log_id, send_seller_mail, send_buyer_mail)
@@ -3300,24 +3485,44 @@ function _M.updateauctionlog(addr, log_id, send_seller_mail, send_buyer_mail)
     end
 end
 
+local REDIS_BATCH_SIZE = 200
+
+local function redis_hdel_batched(addr_db_redis, hash_key, ids)
+    if not ids or #ids == 0 then
+        return
+    end
+    for i = 1, #ids, REDIS_BATCH_SIZE do
+        local last = math.min(i + REDIS_BATCH_SIZE - 1, #ids)
+        redis_send(addr_db_redis, "HDEL", hash_key, table.unpack(ids, i, last))
+    end
+end
+
 -- 交易行数据前缀常量
 local PRODUCT_DATA = "trade_product_data"
 
 function _M.RedisGetProductData(addr_db_redis, product_ids)
-    local res, err = redis_call(addr_db_redis, "HMGET", PRODUCT_DATA, table.unpack(product_ids))
-    if err then
-        moon.error("RedisGetProductData failed:" .. tostring(err))
+    if not product_ids or #product_ids == 0 then
         return {}
     end
     local product_datas = {}
-    if res and next(res) then
-        moon.warn(string.format("RedisGetProductData res = %s", json.pretty_encode(res)))
-        for _, raw_data in pairs(res) do
-            if raw_data and type(raw_data) == "string" and #raw_data > 0 then
-                local ok, decoded = pcall(json.decode, raw_data)
-                if ok and type(decoded) == "table" and decoded.trade_id then
-                    product_datas[decoded.trade_id] = decoded
+    for i = 1, #product_ids, REDIS_BATCH_SIZE do
+        local last = math.min(i + REDIS_BATCH_SIZE - 1, #product_ids)
+        local res, err = redis_call(addr_db_redis, "HMGET", PRODUCT_DATA, table.unpack(product_ids, i, last))
+        if err then
+            moon.error("RedisGetProductData failed:" .. tostring(err))
+        elseif type(res) == "table" and next(res) then
+            local decoded_rows = 0
+            for _, raw_data in pairs(res) do
+                if raw_data and type(raw_data) == "string" and #raw_data > 0 then
+                    local ok, decoded = pcall(json.decode, raw_data)
+                    if ok and type(decoded) == "table" and decoded.trade_id then
+                        product_datas[decoded.trade_id] = decoded
+                        decoded_rows = decoded_rows + 1
+                    end
                 end
+            end
+            if moon.DEBUG and moon.DEBUG() then
+                moon.debug("Database.RedisGetProductData", "batch_count", last - i + 1, "rows", decoded_rows)
             end
         end
     end
@@ -3333,28 +3538,36 @@ function _M.RedisSetProductData(addr_db_redis, product_data)
 end
 
 function _M.RedisDelProductData(addr_db_redis, product_ids)
-    redis_send(addr_db_redis, "HDEL", PRODUCT_DATA, table.unpack(product_ids))
+    redis_hdel_batched(addr_db_redis, PRODUCT_DATA, product_ids)
 end
 
 -- 拍卖行数据前缀常量
 local AUCTION_PRODUCT_DATA = "auction_product_data"
 
 function _M.RedisGetAuctionProductData(addr_db_redis, product_ids)
-    local res, err = redis_call(addr_db_redis, "HMGET", AUCTION_PRODUCT_DATA, table.unpack(product_ids))
-    if err then
-        moon.error("RedisGetAuctionProductData failed:" .. tostring(err))
+    if not product_ids or #product_ids == 0 then
         return {}
     end
     local product_datas = {}
-    if res and #res > 0 then
-        moon.warn(string.format("RedisGetAuctionProductData res = %s", json.pretty_encode(res)))
-        for i = 1, #res do
-            -- HMGET 缺失槽位 json.decode("null") 返回 json.null 哨兵(userdata),
-            -- 落表会导致下游取字段崩溃(Auction "attempt to index a userdata value"),
-            -- 缺失槽位不落表, 交由调用方按"无该拍卖品"处理
-            local data = json.decode(res[i] or "null")
-            if data ~= json.null then
-                product_datas[product_ids[i]] = data
+    for i = 1, #product_ids, REDIS_BATCH_SIZE do
+        local last = math.min(i + REDIS_BATCH_SIZE - 1, #product_ids)
+        local res, err = redis_call(addr_db_redis, "HMGET", AUCTION_PRODUCT_DATA, table.unpack(product_ids, i, last))
+        if err then
+            moon.error("RedisGetAuctionProductData failed:" .. tostring(err))
+        elseif type(res) == "table" then
+            local batch_len = last - i + 1
+            if moon.DEBUG and moon.DEBUG() then
+                moon.debug("Database.RedisGetAuctionProductData", "batch_count", batch_len)
+            end
+            for j = 1, batch_len do
+                -- HMGET 缺失槽位为 nil 或 json.null, 逐槽按 batch_len 遍历避免 Lua 稀疏数组 #res 截断
+                local raw = res[j]
+                if type(raw) == "string" and #raw > 0 then
+                    local ok, data = pcall(json.decode, raw)
+                    if ok and data ~= json.null and type(data) == "table" then
+                        product_datas[product_ids[i + j - 1]] = data
+                    end
+                end
             end
         end
     end
@@ -3362,15 +3575,95 @@ function _M.RedisGetAuctionProductData(addr_db_redis, product_ids)
     return product_datas
 end
 
+local AUCTION_SUMMARY_VER_KEY = "auction_summary_ver"
+local AUCTION_SUMMARY_CACHE_PREFIX = "auction_summary_cache:"
+local AUCTION_SUMMARY_CACHE_TTL = 5
+
 function _M.RedisSetAuctionProductData(addr_db_redis, product_data)
     local tmp = {}
     table.insert(tmp, product_data.auction_id)
     table.insert(tmp, json.encode(product_data))
     redis_send(addr_db_redis, "HSET", AUCTION_PRODUCT_DATA, table.unpack(tmp))
+    redis_send(addr_db_redis, "INCR", AUCTION_SUMMARY_VER_KEY)
 end
 
 function _M.RedisDelAuctionProductData(addr_db_redis, product_ids)
-    redis_send(addr_db_redis, "HDEL", AUCTION_PRODUCT_DATA, table.unpack(product_ids))
+    if not product_ids or #product_ids == 0 then
+        return
+    end
+    redis_hdel_batched(addr_db_redis, AUCTION_PRODUCT_DATA, product_ids)
+    redis_send(addr_db_redis, "INCR", AUCTION_SUMMARY_VER_KEY)
+end
+
+-- 将紧凑摘要行 [{c=config_id, p=min_price, n=cnt}] 转为轻量 PBAuctionProductBaseData(不带 item_data)
+function _M.BuildAuctionSummaryProducts(compact_rows, state_type)
+    local products = {}
+    if type(compact_rows) ~= "table" then
+        return products
+    end
+    for i = 1, #compact_rows do
+        local row = compact_rows[i]
+        local cfg_id = math.tointeger(tonumber(row and row.c)) or 0
+        if cfg_id > 0 then
+            table.insert(products, {
+                auction_id = 0,
+                seller_uid = 0,
+                config_id = cfg_id,
+                uniqid = 0,
+                item_data = nil,
+                beg_ts = 0,
+                end_ts = 0,
+                delay_cnt = math.tointeger(tonumber(row.n)) or 0,
+                state = state_type,
+                auction_data = {
+                    start_price = 0,
+                    buyout_price = 0,
+                    cur_price = math.tointeger(tonumber(row.p)) or 0,
+                    buyer_uid = 0,
+                },
+            })
+        end
+    end
+    return products
+end
+
+-- 读取版本化拍卖行摘要缓存(fail-open: Redis 异常时返回 miss 走 DB)
+function _M.RedisGetAuctionSummaryCache(addr_db_redis, cache_suffix, state_type)
+    if not addr_db_redis or not cache_suffix then
+        return false, nil, nil
+    end
+    -- 超长 suffix(如 75~200 个 config_id 列表)改用 SHA-1 短哈希作为缓存键, 避免绕过 Redis 缓存穿透到 MySQL
+    local key_suffix = cache_suffix
+    if #key_suffix > 512 then
+        key_suffix = "h:" .. crypt.hexencode(crypt.sha1(cache_suffix))
+    end
+    local ver = redis_call(addr_db_redis, "GET", AUCTION_SUMMARY_VER_KEY)
+    if ver == false then
+        return false, nil, nil
+    end
+    local full_key = AUCTION_SUMMARY_CACHE_PREFIX .. tostring(ver or "0") .. ":" .. key_suffix
+    local raw = redis_call(addr_db_redis, "GET", full_key)
+    if raw == false then
+        return false, nil, nil
+    end
+    if type(raw) == "string" and #raw > 0 then
+        local ok, decoded = pcall(jdecode, raw)
+        if ok and type(decoded) == "table" then
+            return true, _M.BuildAuctionSummaryProducts(decoded, state_type), full_key
+        end
+    end
+    return false, nil, full_key
+end
+
+-- 写入版本化拍卖行摘要缓存(非阻塞 SETEX, 空数组也会缓存以防穿透)
+function _M.RedisSetAuctionSummaryCache(addr_db_redis, full_key, compact_rows, ttl_sec)
+    if not addr_db_redis or not full_key then
+        return
+    end
+    local encoded = jencode(compact_rows or {})
+    if type(encoded) == "string" then
+        redis_send(addr_db_redis, "SETEX", full_key, ttl_sec or AUCTION_SUMMARY_CACHE_TTL, encoded)
+    end
 end
 
 -- 商店数据
@@ -3841,11 +4134,15 @@ function _M.RedisGetAuctionWaitMail(addr_db_redis, uid, auction_id, price)
     local key_str = tostring(auction_id) .. "_" .. tostring(price)
     local res, err = redis_call(addr_db_redis, "HGET", AUCTION_WAIT_MAIL_KEY .. uid, key_str)
     if err then
-        error("RedisGetAuctionWaitMail failed:" .. tostring(err))
+        moon.error("RedisGetAuctionWaitMail failed:", uid, auction_id, price, tostring(err))
         return nil
     end
-    if res then
-        return json.decode(res)
+    if type(res) == "string" and #res > 0 then
+        local ok, mail_data = pcall(json.decode, res)
+        if ok and mail_data ~= json.null and type(mail_data) == "table" then
+            return mail_data
+        end
+        moon.error("RedisGetAuctionWaitMail decode failed:", uid, auction_id, price, tostring(mail_data))
     end
     return nil
 end
@@ -3855,19 +4152,35 @@ function _M.RedisDelAuctionWaitMail(addr_db_redis, uid, auction_id, price)
     redis_send(addr_db_redis, "HDEL", AUCTION_WAIT_MAIL_KEY .. uid, key_str)
 end
 
+function _M.RedisDelAuctionWaitMailSync(addr_db_redis, uid, auction_id, price)
+    local key_str = tostring(auction_id) .. "_" .. tostring(price)
+    local res, err = redis_call(addr_db_redis, "HDEL", AUCTION_WAIT_MAIL_KEY .. uid, key_str)
+    if err then
+        moon.error(string.format("RedisDelAuctionWaitMailSync failed uid=%s auction_id=%s price=%s err=%s",
+            tostring(uid), tostring(auction_id), tostring(price), tostring(err)))
+        return -1
+    end
+    return tonumber(res) or 0
+end
+
 function _M.RedisGetAllAuctionWaitMails(addr_db_redis, uid)
     local res, err = redis_call(addr_db_redis, "HGETALL", AUCTION_WAIT_MAIL_KEY .. uid)
     if err then
-        error("RedisGetAllAuctionWaitMails failed:" .. tostring(err))
+        moon.error("RedisGetAllAuctionWaitMails failed:", uid, tostring(err))
         return {}
     end
     local mails = {}
-    if res and #res > 0 then
+    if type(res) == "table" and #res > 0 then
         for i = 1, #res, 2 do
             local key_str = res[i]
-            local mail_data = json.decode(res[i + 1])
-            if key_str and mail_data then
-                mails[key_str] = mail_data
+            local raw_val = res[i + 1]
+            if key_str and type(raw_val) == "string" and #raw_val > 0 then
+                local ok, mail_data = pcall(json.decode, raw_val)
+                if ok and mail_data ~= json.null and type(mail_data) == "table" then
+                    mails[key_str] = mail_data
+                else
+                    moon.error("RedisGetAllAuctionWaitMails decode failed:", uid, key_str, tostring(mail_data))
+                end
             end
         end
     end

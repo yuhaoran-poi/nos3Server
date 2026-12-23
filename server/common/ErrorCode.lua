@@ -90,6 +90,8 @@ local ErrorCode = {
     TreasureMailSendFailed = 517,
     ---使用礼包数量错误
     UseGiftNumError = 518,
+    --- 仓库空间不足，无法开启宝箱
+    TreasureBagFull = 519,
 
     ---奖励已经领取过
     DailyTaskReceived = 701,
@@ -520,6 +522,8 @@ local ErrorCode = {
     MailHasGet = 1904,
     --- 邮件没有奖励
     MailNoReward = 1905,
+    --- 仓库和邮箱均已满，请先清理后再操作
+    BagAndMailFull = 1906,
 
     --神明系统相关错误码
     --- 神明已解锁

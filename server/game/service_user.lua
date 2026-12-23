@@ -6,6 +6,7 @@ local buffer = require("buffer")
 local common = require("common")
 local setup = require("common.setup")
 local json = require "json"
+local queue = require("moon.queue")
 local protocol = common.protocol
 local CmdCode = common.CmdCode
 local GameDef = common.GameDef
@@ -58,6 +59,136 @@ local function forward(subname, reqmsg)
     --redirect(msg, address, PTYPE_C2S)
 end
 
+local econ_lock = queue()
+local econ_active = 0
+
+--- 在 User.Exit 落盘销毁服务前调用：拒绝新的写资产 C2S 请求，并等待当前在途的
+--- econ_lock 协程执行完毕（最多等待 timeout_ms，避免外部超时请求永久挂死退服流程）
+---@param timeout_ms integer?
+---@return boolean drained
+function context.drain_econ_lock(timeout_ms)
+    context.exiting = true
+    if econ_active == 0 and econ_lock(true) == 0 then
+        return true
+    end
+
+    local max_wait = timeout_ms or 5000
+    local drained = false
+    local done = false
+    local exit_co = coroutine.running()
+    local timer_id = nil
+
+    moon.async(function()
+        local scope <close> = econ_lock()
+        drained = true
+        if not done then
+            done = true
+            if timer_id then
+                moon.remove_timer(timer_id)
+                timer_id = nil
+            end
+            moon.wakeup(exit_co)
+        end
+    end)
+
+    if not done then
+        timer_id = moon.timeout(max_wait, function()
+            if not done then
+                done = true
+                timer_id = nil
+                moon.wakeup(exit_co)
+            end
+        end)
+        coroutine.yield()
+    end
+    return drained
+end
+
+local STATE_MUTATE_ECON_CMDS = {
+    PBDecomposeReqCmd = true,
+    PBBagOperateItemReqCmd = true,
+    PBBagAddCapacityReqCmd = true,
+    PBBagSortOutReqCmd = true,
+    PBAntiqueIdentifyReqCmd = true,
+    PBAntiqueShowReqCmd = true,
+    PBAntiquePresetUnlockReqCmd = true,
+    PBAntiquePresetUseReqCmd = true,
+    PBAntiquePresetRemoveReqCmd = true,
+    PBItemSellNpcReqCmd = true,
+    PBBagSortOutRangeReqCmd = true,
+    PBBagItemLockReqCmd = true,
+    PBShopAddBuyCarReqCmd = true,
+    PBShopDelBuyCarReqCmd = true,
+    PBShopBuyReqCmd = true,
+    PBTradeSaleReqCmd = true,
+    PBTradeBuyReqCmd = true,
+    PBTradeBuyComplexReqCmd = true,
+    PBTradeTakeOffProductReqCmd = true,
+    PBAuctionSaleReqCmd = true,
+    PBAuctionBuyReqCmd = true,
+    PBAuctionTakeOffProductReqCmd = true,
+    PBHeavenlyRewardCoinClaimReqCmd = true,
+    PBApplyBillOrderReqCmd = true,
+    PBCheckBillOrderReqCmd = true,
+    PBGetRewardReqCmd = true,
+    PBDelMailReqCmd = true,
+    PBGetMissionRewardReqCmd = true,
+    PBGetVitalityAwardReqCmd = true,
+    PBRrefreshMissionReqCmd = true,
+    PBGetGradeRewardReqCmd = true,
+    PBRoleWearEquipReqCmd = true,
+    PBRoleTakeOffEquipReqCmd = true,
+    PBRoleUnlockEquipSchemeReqCmd = true,
+    PBRoleSwitchEquipSchemeReqCmd = true,
+    PBRoleWearSkinReqCmd = true,
+    PBRoleChangeEmojiReqCmd = true,
+    PBChangeBattleRoleReqCmd = true,
+    PBRoleSkillUpStarReqCmd = true,
+    PBRoleGetUpLvRewardReqCmd = true,
+    PBRoleStudyBookReqCmd = true,
+    PBRoleSkillCompositeReqCmd = true,
+    PBRoleSkillSwitchReqCmd = true,
+    PBRoleEquipmentRepairReqCmd = true,
+    PBRoleEquipmentStrongRepairReqCmd = true,
+    PBOpenChosenTreasureChestReqCmd = true,
+    PBBuyChosenTreasureChestTicketReqCmd = true,
+    PBGetChosenTreasureChestGiftReqCmd = true,
+    PBAweItemUpLvReqCmd = true,
+    PBGodsUnlockReqCmd = true,
+    PBGodsUpLvReqCmd = true,
+    PBGodsBlockUnlockReqCmd = true,
+    PBGodsWearOrTakeoffReqCmd = true,
+    PBGodsBurnIncenseReqCmd = true,
+    PBUnlockSeasonPassReqCmd = true,
+    PBGetSeasonPassRewardReqCmd = true,
+    -- 补全剩余写背包/货币/装备/奖励/房间门票类 C2S 协议（含跨服/Redis yield 的写操作）
+    PBRankGetRewardReqCmd = true,
+    PBSkinTradeSaleReqCmd = true,
+    PBSkinTradeBuyReqCmd = true,
+    PBSkinTradeTakeOffProductReqCmd = true,
+    PBStartGameRoomReqCmd = true,
+    PBModNickNameReqCmd = true,
+    PBOpenTreasureReqCmd = true,
+    PBSureCompositeReqCmd = true,
+    PBRandomCompositeReqCmd = true,
+    PBClientItemUpLvReqCmd = true,
+    PBUseItemUpLvReqCmd = true,
+    PBClientItemUpStarReqCmd = true,
+    PBClientItemRepairReqCmd = true,
+    PBClientStrongRepairReqCmd = true,
+    PBClientLightReqCmd = true,
+    PBInlayTabooWordReqCmd = true,
+    PBUseItemReqCmd = true,
+    PBUseUniqItemReqCmd = true,
+    PBImageUnLockReqCmd = true,
+    PBFormulaUnLockReqCmd = true,
+    PBGhostWearEquipReqCmd = true,
+    PBGhostTakeOffEquipReqCmd = true,
+    PBGhostWearSkinReqCmd = true,
+    PBRefreshMonsterTagsReqCmd = true,
+    PBClaimWeekRotationTierReqCmd = true,
+}
+
 moon.raw_dispatch("C2S", function(msg)
     local name, req = protocol.decode(moon.decode(msg, "B"))
     for key, MessagePack in ipairs(req.messages) do
@@ -80,8 +211,22 @@ moon.raw_dispatch("C2S", function(msg)
             reqmsg.msg = submsg
 
             local fn = command[subname]
+            local need_econ_lock = STATE_MUTATE_ECON_CMDS[subname]
+            if need_econ_lock and context.exiting then
+                return
+            end
             moon.async(function()
+                local scope <close> = need_econ_lock and econ_lock() or nil
+                if need_econ_lock then
+                    if context.exiting then
+                        return
+                    end
+                    econ_active = econ_active + 1
+                end
                 local ok, res = xpcall(fn, debug.traceback, reqmsg)
+                if need_econ_lock then
+                    econ_active = econ_active - 1
+                end
                 --
                 if not ok then
                     moon.error(string.format("err res:\n%s", json.pretty_encode(res)))

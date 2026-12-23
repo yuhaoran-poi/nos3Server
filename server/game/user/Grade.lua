@@ -291,12 +291,14 @@ function Grade.PBGetGradeRewardReqCmd(req)
     -- end
 
     local add_items = {}
+    local seen_level_ids = {}
     for _, level_id in pairs(req.msg.level_ids) do
-        if grade_data.already_get_reward_ids[level_id] then
+        if seen_level_ids[level_id] or grade_data.already_get_reward_ids[level_id] then
             return context.S2C(context.net_id, CmdCode["PBGetGradeRewardRspCmd"],
                 { code = ErrorCode.GradeRewardAlreadyGet, error = "段位奖励已领取", uid = context.uid, grade_data = grade_data },
                 req.msg_context.stub_id)
         end
+        seen_level_ids[level_id] = true
         -- if level_id > grade_cfg.maxlv then
         --     return context.S2C(context.net_id, CmdCode["PBGetGradeRewardRspCmd"],
         --         { code = ErrorCode.ParamInvalid, error = "段位等级超出范围", uid = context.uid }, req.msg_context.stub_id)

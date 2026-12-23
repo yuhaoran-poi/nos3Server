@@ -239,11 +239,20 @@ function Room.OnRoomInfoSync(sync_msg)
         end
         for _, player_info in pairs(sync_msg.sync_info.players) do
             if player_info.mem_info and player_info.mem_info.uid == context.uid then
+                local leave_roomid = context.roomid
                 context.roomid = nil
                 clear_room_sync_markers()
-                mark_room_left(sync_msg.roomid)
+                mark_room_left(leave_roomid)
                 moon.info("OnMemberExit roomid", context.roomid, sync_msg.roomid)
                 context.lock_item_role = 0
+                if leave_roomid and leave_roomid > 0 then
+                    local chat_ret = ChatLogic.LeaveRoomChannel(leave_roomid, context.uid)
+                    if not chat_ret or chat_ret.code ~= ErrorCode.None then
+                        moon.error(string.format("LeaveRoomChannel uid:%d, roomid:%s, code:%s, error:%s", context.uid,
+                            tostring(leave_roomid), tostring(chat_ret and chat_ret.code),
+                            tostring(chat_ret and chat_ret.error)))
+                    end
+                end
             end
         end
     elseif sync_msg.sync_type == RoomDef.SyncType.PlayerKick
@@ -918,6 +927,7 @@ function Room.PBStartGameRoomReqCmd(req)
     --     end
     -- end
     local err_code_coins = ErrorCode.None
+    local deducted_ticket_coins = nil
     if game_chapter_cfg.cost1 and table.size(game_chapter_cfg.cost1) > 0 then
         local mode_cost_items, mode_cost_coins = {}, {}
         ItemDefine.GetItemsFromCfg(game_chapter_cfg.cost1, 1, true, mode_cost_items, mode_cost_coins)
@@ -932,6 +942,7 @@ function Room.PBStartGameRoomReqCmd(req)
                         error = "消耗模式门票不足",
                     }, req.msg_context.stub_id)
                 end
+                deducted_ticket_coins = mode_cost_coins
             end
         end
     end
@@ -956,6 +967,56 @@ function Room.PBStartGameRoomReqCmd(req)
                     error = "消耗模式门票不足",
                 }, req.msg_context.stub_id)
             end
+            deducted_ticket_coins = mode_cost_coins
+        end
+    end
+
+    -- 跨 yield 开局失败时按增量退还门票货币，避免 RollBackWithChange 覆盖等待期间到账的并发货币
+    local function refund_ticket_coins()
+        local coin_logs = bag_change_log[BagDef.BagType.Coins]
+        bag_change_log[BagDef.BagType.Coins] = nil
+        if table.size(bag_change_log) > 0 then
+            scripts.Bag.RollBackWithChange(bag_change_log)
+        end
+        if not deducted_ticket_coins then
+            return
+        end
+        local changed_coins = {}
+        local need_sync = false
+        for coin_id, coin in pairs(deducted_ticket_coins) do
+            if coin and coin.coin_count and coin.coin_count < 0 then
+                local old_snap = coin_logs and coin_logs[coin_id]
+                local old_count = old_snap and old_snap.coin_count or nil
+                local refund_coins = {
+                    [coin_id] = {
+                        coin_id = coin_id,
+                        coin_count = -coin.coin_count,
+                    }
+                }
+                local refund_err = scripts.Bag.DealCoins(refund_coins, {}, false)
+                if refund_err ~= ErrorCode.None then
+                    moon.error(string.format("Room.PBStartGameRoomReqCmd refund_ticket_coins err=%s coin_id=%s amount=%s",
+                        tostring(refund_err), tostring(coin_id), tostring(-coin.coin_count)))
+                else
+                    local coinsdata = scripts.UserModel.GetCoinsData and scripts.UserModel.GetCoinsData()
+                    local now_coin = coinsdata and coinsdata.coins and coinsdata.coins[coin_id]
+                    if old_count ~= nil and now_coin and now_coin.coin_count ~= old_count then
+                        changed_coins[coin_id] = now_coin
+                        need_sync = true
+                    end
+                end
+            end
+        end
+        deducted_ticket_coins = nil
+        if need_sync then
+            if scripts.Bag.SaveCoinsNow then
+                scripts.Bag.SaveCoinsNow()
+            end
+            context.S2C(context.net_id, CmdCode["PBBagUpdateSyncCmd"], {
+                change_reason = ItemDef.ChangeReason.GameStartCost,
+                update_items = {},
+                update_coins = changed_coins,
+            }, 0)
         end
     end
 
@@ -1030,7 +1091,7 @@ function Room.PBStartGameRoomReqCmd(req)
 
     local res, err = clusterd.call(3999, "roommgr", "Roommgr.StartGame", req.msg)
     if err then
-        scripts.Bag.RollBackWithChange(bag_change_log)
+        refund_ticket_coins()
         refund_all_energy()
         moon.error(string.format("Roommgr.StartGame err:\n%s", json.pretty_encode(err)))
         if res and res.code == ErrorCode.RoomNotAllReady and res.error_uid then
@@ -1052,7 +1113,7 @@ function Room.PBStartGameRoomReqCmd(req)
     local start_ok = (not err) and (res.code == ErrorCode.None)
     if table.size(bag_change_log) > 0 then
         if not start_ok then
-            scripts.Bag.RollBackWithChange(bag_change_log)
+            refund_ticket_coins()
             refund_all_energy()
         else
             scripts.Bag.SaveAndLog(bag_change_log, ItemDef.ChangeReason.GameStartCost)
@@ -1109,6 +1170,7 @@ function Room.PBCheckReturnRoomReqCmd(req)
         }, req.msg_context.stub_id)
     end
 
+    local prev_roomid = context.roomid
     local res, err = clusterd.call(3999, "roommgr", "Roommgr.ReturnRoom", req.msg)
     if err then
         return context.S2C(context.net_id, CmdCode["PBCheckReturnRoomRspCmd"], {
@@ -1123,6 +1185,8 @@ function Room.PBCheckReturnRoomReqCmd(req)
         context.room_channel_synced_id = context.roomid
         if res.room_data.state and res.room_data.state == 1 then
             context.lock_item_role = 1
+        else
+            context.lock_item_role = 0
         end
 
         local records = scripts.Season.GetBattleRecord()
@@ -1151,6 +1215,13 @@ function Room.PBCheckReturnRoomReqCmd(req)
         if chat_ret.code ~= ErrorCode.None then
             moon.error(string.format("JoinRoomChannel uid:%d, roomid:%d, code:%d, error:%s", context.uid,
                 context.roomid, chat_ret.code, chat_ret.error))
+        end
+    elseif res.code == ErrorCode.RoomNotFound or res.code == ErrorCode.RoomMemberNotFound then
+        -- 房间已解散或玩家已被移出时兜底清理残留 roomid 与锁定态（若异步让出期间已加入新房则不覆盖）
+        if context.roomid == prev_roomid then
+            context.roomid = nil
+            clear_room_sync_markers()
+            context.lock_item_role = 0
         end
     end
     return context.S2C(context.net_id, CmdCode["PBCheckReturnRoomRspCmd"], res, req.msg_context.stub_id)

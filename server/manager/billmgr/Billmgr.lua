@@ -89,20 +89,25 @@ function Billmgr.CheckOrder()
             -- 轮询循环的生命线: 任何一次查询异常都不能打挂本协程,
             -- 否则 while true 轮询永久停摆, 全部在途单冻结
             local http_ok, response = pcall(httpc.get, get_url)
-            if not http_ok or not response then
-                moon.error("Billmgr.CheckOrder query http failed, orderid:", orderid, tostring(response))
+            if not http_ok or type(response) ~= "table" then
+                moon.error("Billmgr.CheckOrder query http failed, orderid:", orderid,
+                    http_ok and "invalid_response_type" or "http_exception")
             else
                 -- print_r(response)
                 moon.info("Billmgr.CheckOrder query_order response:", response)
-                local json_success, rsp_data = pcall(json.decode, response.body or "")
-                if json_success and rsp_data and rsp_data.response and rsp_data.response.result == 'OK' then
-                    if rsp_data.response.params.status == 'Init' then
-                        moon.info("Billmgr.CheckOrder orderid = %s, status = %s", orderid, rsp_data.response.params.status)
-                    elseif rsp_data.response.params.status == 'Approved' then
+                local body = type(response.body) == "string" and response.body or ""
+                local json_success, rsp_data = pcall(json.decode, body)
+                local resp = json_success and type(rsp_data) == "table" and rsp_data.response or nil
+                local params = type(resp) == "table" and resp.result == 'OK' and resp.params or nil
+                local status = type(params) == "table" and type(params.status) == "string" and params.status or nil
+                if status then
+                    if status == 'Init' then
+                        moon.info("Billmgr.CheckOrder orderid = %s, status = %s", orderid, status)
+                    elseif status == 'Approved' then
                         context.send_user(check_data.order_info.uid, "Bill.FinalizeOrder", check_data.order_info.orderid, check_data.order_info.bill_demo)
                         moon.info("Billmgr.CheckOrder Approved orderid = %s, status = %s", orderid,
-                            rsp_data.response.params.status)
-                    elseif rsp_data.response.params.status == 'Succeeded' then
+                            status)
+                    elseif status == 'Succeeded' then
                         if check_data.order_info.state == BillDef.orderStatus.WAIT then
                             local ret = Database.updatebillorderstate(context.addr_db_game, check_data.order_info.orderid,
                                 check_data.order_info.state, BillDef.orderStatus.PAID, true)
@@ -112,16 +117,16 @@ function Billmgr.CheckOrder()
                             end
                         end
                         table.insert(del_orderids, orderid)
-                    elseif rsp_data.response.params.status == 'Failed' then
+                    elseif status == 'Failed' then
                         Database.updatebillorderstate(context.addr_db_game, check_data.order_info.orderid,
                             check_data.order_info.state, BillDef.orderStatus.FAIL, false)
                         context.send_user(check_data.order_info.uid, "Bill.OnBillFailed", check_data.order_info)
                         table.insert(del_orderids, orderid)
-                    elseif rsp_data.response.params.status == 'Refunded'
-                        or rsp_data.response.params.status == 'PartialRefund'
-                        or rsp_data.response.params.status == 'Chargedback'
-                        or rsp_data.response.params.status == 'RefundedSuspectedFraud'
-                        or rsp_data.response.params.status == 'RefundedFriendlyFraud' then
+                    elseif status == 'Refunded'
+                        or status == 'PartialRefund'
+                        or status == 'Chargedback'
+                        or status == 'RefundedSuspectedFraud'
+                        or status == 'RefundedFriendlyFraud' then
                         Database.updatebillorderstate(context.addr_db_game, check_data.order_info.orderid,
                             check_data.order_info.state, BillDef.orderStatus.REFUND, true)
                         context.send_user(check_data.order_info.uid, "Bill.OnBillRefund", check_data.order_info)

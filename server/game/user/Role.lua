@@ -186,6 +186,7 @@ function Role.SaveAndLog(change_roles)
             update_info.role_list[roleid] = table.copy(roleinfo, true)
             if reason == "WearEquipment"
                 or reason == "TakeOffEquipment"
+                or reason == "WearSkin"
                 or reason == "UpLvReward"
                 or reason == "AddRole"
                 or reason == "LightMagicItem"
@@ -1294,8 +1295,15 @@ function Role.InlayTabooWord(roleid, taboo_word_id, inlay_type, uniqid)
             and role_info.space_ring.common_info.uniqid == uniqid then
             item_data = role_info.space_ring
         end
+    else
+        return ErrorCode.InlayTypeInvalid
     end
     if not item_data then
+        return ErrorCode.ItemNotExist
+    end
+    if (inlay_type == 1 and (not item_data.special_info or not item_data.special_info.magic_item))
+        or (inlay_type == 2 and (not item_data.special_info or not item_data.special_info.diagrams_item))
+        or (inlay_type == 3 and (not item_data.special_info or not item_data.special_info.space_ring)) then
         return ErrorCode.ItemNotExist
     end
 
@@ -1317,7 +1325,7 @@ function Role.InlayTabooWord(roleid, taboo_word_id, inlay_type, uniqid)
     --     end
     -- end
     local is_match = false
-    for _, inlay in pairs(uniqitem_cfg.text_type) do
+    for _, inlay in pairs(uniqitem_cfg.text_type or {}) do
         if inlay == item_cfg.type4 then
             is_match = true
             break
@@ -2395,13 +2403,13 @@ function Role.PBRoleWearSkinReqCmd(req)
     -- end
     role_info.skins = req.msg.skins
 
-    context.S2C(context.net_id, CmdCode["PBRoleWearSkinRspCmd"],
-        { code = ErrorCode.None, error = "", uid = context.uid, roleid = req.msg.roleid, skins = role_info.skins },
-        req.msg_context.stub_id)
-
     local change_roles = {}
     change_roles[req.msg.roleid] = "WearSkin"
     Role.SaveAndLog(change_roles)
+
+    context.S2C(context.net_id, CmdCode["PBRoleWearSkinRspCmd"],
+        { code = ErrorCode.None, error = "", uid = context.uid, roleid = req.msg.roleid, skins = role_info.skins },
+        req.msg_context.stub_id)
 
     if roles.battle_role_id == role_info.config_id then
         -- 同步给房间其他人
@@ -3456,6 +3464,29 @@ function Role.PBRoleEquipmentRepairReqCmd(req)
         moon.info(string.format("role_repair_func 2 change_cost_coins = %s", json.pretty_encode(change_cost_coins)))
 
         return ErrorCode.None, fix_durability, change_cost_items, change_cost_coins
+    end
+
+    local seen_repairs = {}
+    for _, need_repair in ipairs(req.msg.need_repairs) do
+        local smallType = ItemDefine.GetItemType(need_repair.config_id)
+        local dedup_key
+        if smallType == ItemDefine.EItemSmallType.HumanDiagrams then
+            dedup_key = string.format("%d_%s_%s", smallType, tostring(need_repair.pos), tostring(need_repair.uniqid))
+        else
+            dedup_key = string.format("%d_%s", smallType, tostring(need_repair.uniqid))
+        end
+        if seen_repairs[dedup_key] then
+            return context.S2C(context.net_id, CmdCode.PBRoleEquipmentRepairRspCmd,
+                {
+                    code = ErrorCode.ParamInvalid,
+                    error = "存在重复修理条目",
+                    uid = req.msg.uid,
+                    roleid = req.msg.roleid or 0,
+                    already_repairs = {},
+                },
+                req.msg_context.stub_id)
+        end
+        seen_repairs[dedup_key] = true
     end
 
     local cost_items = {}

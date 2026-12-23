@@ -176,18 +176,33 @@ end
 
 -- (旧单榜两段式领奖的确认/取消函数已删除, 新三榜见下方 confirmBoardRewardClaim/cancelBoardRewardClaim)
 
+-- 解析领奖请求category参数(兼容旧客户端直传1~3, 新客户端传 window*100+category 如101=竞速周榜/201=竞速总榜)
+local function parse_reward_category(raw_category)
+    raw_category = tonumber(raw_category) or 0
+    if raw_category >= 100 then
+        local window = math.floor(raw_category / 100)
+        local category = raw_category % 100
+        if (window == RankDef.WindowType.WEEKLY or window == RankDef.WindowType.SEASON) and category > 0 then
+            return category, window
+        end
+        return 0, nil
+    end
+    return raw_category, nil
+end
+
 -- 领取排行榜奖励(新三榜: 按一级标签聚合领奖, 取该标签下全部子榜最优名次档位)
 function Rank.PBRankGetRewardReqCmd(req)
-    local category = req.msg.category or 0
+    local raw_category = req.msg.category or 0
+    local category, window = parse_reward_category(raw_category)
     if category <= 0 then
         return context.S2C(context.net_id, CmdCode.PBRankGetRewardRspCmd, {
             code = ErrorCode.ParamInvalid,
             error = "无效的请求参数",
             uid = context.uid,
-            category = category,
+            category = raw_category,
         }, req.msg_context.stub_id)
     end
-    return Rank.BoardRewardClaim(req, category)
+    return Rank.BoardRewardClaim(req, category, window, raw_category)
 end
 
 -- 处理玩家上榜
@@ -465,34 +480,38 @@ end
 -- 新三榜: 聚合领奖(两段式)与上期锁榜排名查询
 --===========================================================================
 
-local function confirmBoardRewardClaim(category, uid)
+local function confirmBoardRewardClaim(category, uid, window)
     local ok, res, err = pcall(clusterd.call, 3004, "rank", "RankMgr.ConfirmBoardReward", {
         category = category,
         uid = uid,
+        window = window,
     })
     -- [2026-12 修复]双通道失败检查: ①pcall异常(ok=false) ②RPC返回错误(res=nil, err≠nil——
     -- moon cluster call远端抛错走此通道, 旧代码只查pcall异常, 这类失败被静默吞掉,
     -- claimed标记没打全导致同标签可重复领奖(线上多发事故)。两路都打日志观测
     if not ok or res == nil then
-        moon.error(string.format("[Rank] ConfirmBoardReward failed: uid=%d, category=%d, err=%s", uid, category, tostring(err)))
+        moon.error(string.format("[Rank] ConfirmBoardReward failed: uid=%d, category=%d, window=%s, err=%s", uid, category, tostring(window), tostring(err)))
     end
 end
 
-local function cancelBoardRewardClaim(category, uid)
+local function cancelBoardRewardClaim(category, uid, window)
     local ok, res, err = pcall(clusterd.call, 3004, "rank", "RankMgr.CancelBoardRewardClaim", {
         category = category,
         uid = uid,
+        window = window,
     })
     if not ok or res == nil then
-        moon.error(string.format("[Rank] CancelBoardRewardClaim failed: uid=%d, category=%d, err=%s", uid, category, tostring(err)))
+        moon.error(string.format("[Rank] CancelBoardRewardClaim failed: uid=%d, category=%d, window=%s, err=%s", uid, category, tostring(window), tostring(err)))
     end
 end
 
 -- 新三榜聚合领奖: 直接进背包不走邮件; 同标签多子榜取最高名次档位只发一次
-function Rank.BoardRewardClaim(req, category)
+function Rank.BoardRewardClaim(req, category, window, raw_category)
+    local rsp_category = raw_category or category
     local err, reward_pool_cfg, best_info = clusterd.call(3004, "rank", "RankMgr.GetBoardReward", {
         category = category,
         uid = context.uid,
+        window = window,
     })
     if err ~= ErrorCode.None then
         local err_msg = (err == ErrorCode.RankRewardNotExist) and "未上榜或已领取" or "领取奖励失败"
@@ -500,7 +519,7 @@ function Rank.BoardRewardClaim(req, category)
             code = err,
             error = err_msg,
             uid = context.uid,
-            category = category,
+            category = rsp_category,
         }, req.msg_context.stub_id)
     end
 
@@ -517,12 +536,12 @@ function Rank.BoardRewardClaim(req, category)
     if table.size(add_items) > 0 then
         local ok = ItemDefine.GetItemDataFromIdCount(add_items, {}, stack_items, unstack_items, deal_coins)
         if not ok then
-            cancelBoardRewardClaim(category, context.uid)
+            cancelBoardRewardClaim(category, context.uid, window)
             return context.S2C(context.net_id, CmdCode.PBRankGetRewardRspCmd, {
                 code = ErrorCode.ConfigError,
                 error = "排行榜奖励配置不存在",
                 uid = context.uid,
-                category = category,
+                category = rsp_category,
             }, req.msg_context.stub_id)
         end
     end
@@ -537,12 +556,12 @@ function Rank.BoardRewardClaim(req, category)
     end
     local bag_err_code = scripts.Bag.CheckEmptyEnough(BagDef.BagType.Cangku, bag_check_items, table.size(unstack_items))
     if bag_err_code ~= ErrorCode.None then
-        cancelBoardRewardClaim(category, context.uid)
+        cancelBoardRewardClaim(category, context.uid, window)
         return context.S2C(context.net_id, CmdCode.PBRankGetRewardRspCmd, {
             code = bag_err_code,
             error = "背包空间不足",
             uid = context.uid,
-            category = category,
+            category = rsp_category,
         }, req.msg_context.stub_id)
     end
     local bag_change_log = {}
@@ -550,12 +569,12 @@ function Rank.BoardRewardClaim(req, category)
         bag_err_code = scripts.Bag.AddItems(BagDef.BagType.Cangku, stack_items, unstack_items, bag_change_log)
         if bag_err_code ~= ErrorCode.None then
             scripts.Bag.RollBackWithChange(bag_change_log)
-            cancelBoardRewardClaim(category, context.uid)
+            cancelBoardRewardClaim(category, context.uid, window)
             return context.S2C(context.net_id, CmdCode.PBRankGetRewardRspCmd, {
                 code = bag_err_code,
                 error = "背包空间不足",
                 uid = context.uid,
-                category = category,
+                category = rsp_category,
             }, req.msg_context.stub_id)
         end
     end
@@ -563,31 +582,33 @@ function Rank.BoardRewardClaim(req, category)
         bag_err_code = scripts.Bag.DealCoins(deal_coins, bag_change_log)
         if bag_err_code ~= ErrorCode.None then
             scripts.Bag.RollBackWithChange(bag_change_log)
-            cancelBoardRewardClaim(category, context.uid)
+            cancelBoardRewardClaim(category, context.uid, window)
             return context.S2C(context.net_id, CmdCode.PBRankGetRewardRspCmd, {
                 code = bag_err_code,
                 error = "添加货币失败",
                 uid = context.uid,
-                category = category,
+                category = rsp_category,
             }, req.msg_context.stub_id)
         end
     end
 
-    confirmBoardRewardClaim(category, context.uid)
+    -- 先落盘并同步 Bag.dataMap，再跨服确认已领，避免 ConfirmBoardReward yield 期间
+    -- dataMap 失步或进程退出/崩溃导致榜服已标 claimed=true 但玩家奖励未落盘
+    scripts.Bag.SaveAndLog(bag_change_log, ItemDef.ChangeReason.RankReward)
+    confirmBoardRewardClaim(category, context.uid, window)
 
     local reward_data = {}
     for item_id, item_cnt in pairs(reward_pool_cfg or {}) do
         table.insert(reward_data, { item_id = item_id, count = item_cnt, type = "item" })
     end
 
-    scripts.Bag.SaveAndLog(bag_change_log, ItemDef.ChangeReason.RankReward)
     return context.S2C(context.net_id, CmdCode.PBRankGetRewardRspCmd, {
         code = ErrorCode.None,
         error = "",
         uid = context.uid,
         success = true,
         reward = reward_data,
-        category = category,
+        category = rsp_category,
         best_rank = (best_info and best_info.rank) or 0,
     }, req.msg_context.stub_id)
 end
