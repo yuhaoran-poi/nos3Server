@@ -524,11 +524,13 @@ function MissionLogic.CheckCondition(condition_id, params, change_cnt, cond_data
                 end
                 is_change = true
             elseif condition_id == MissionDef.EConditionIds.SINGLE_DAMAGE_REACH then
-                condition.now_value = change_cnt
-                if condition.now_value >= condition.target_value then
-                    condition.is_complete = 1
+                if change_cnt > (condition.now_value or 0) then
+                    condition.now_value = change_cnt
+                    if condition.now_value >= condition.target_value then
+                        condition.is_complete = 1
+                    end
+                    is_change = true
                 end
-                is_change = true
             elseif condition_id == MissionDef.EConditionIds.TOTAL_DAMAGE then
                 condition.now_value = condition.now_value + change_cnt
                 if condition.now_value >= condition.target_value then
@@ -536,11 +538,13 @@ function MissionLogic.CheckCondition(condition_id, params, change_cnt, cond_data
                 end
                 is_change = true
             elseif condition_id == MissionDef.EConditionIds.SINGLE_HEAL_REACH then
-                condition.now_value = change_cnt
-                if condition.now_value >= condition.target_value then
-                    condition.is_complete = 1
+                if change_cnt > (condition.now_value or 0) then
+                    condition.now_value = change_cnt
+                    if condition.now_value >= condition.target_value then
+                        condition.is_complete = 1
+                    end
+                    is_change = true
                 end
-                is_change = true
             elseif condition_id == MissionDef.EConditionIds.TOTAL_HEAL then
                 condition.now_value = condition.now_value + change_cnt
                 if condition.now_value >= condition.target_value then
@@ -550,14 +554,16 @@ function MissionLogic.CheckCondition(condition_id, params, change_cnt, cond_data
             elseif condition_id == MissionDef.EConditionIds.OPEN_CONTAINER_CNT then
                 -- 策划约定: param1=品质(0=不限,1白~5红), param2=类型(0=全部,1盒子~6宝藏)
                 -- 事件上报(Room.lua)与参数同序: params[1]=品质, params[2]=类型
-                if table.size(params) >= 2 and table.size(condition.params) >= 2 then
-                    if (condition.params[1] == 0 or params[1] == condition.params[1])
-                        and (condition.params[2] == 0 or params[2] == condition.params[2]) then
-                        condition.now_value = change_cnt
-                        if condition.now_value >= condition.target_value then
-                            condition.is_complete = 1
+                if table.size(params) >= 2 then
+                    if (IsUnlimitParam(condition.params[1]) or params[1] == condition.params[1])
+                        and (IsUnlimitParam(condition.params[2]) or params[2] == condition.params[2]) then
+                        if change_cnt > (condition.now_value or 0) then
+                            condition.now_value = change_cnt
+                            if condition.now_value >= condition.target_value then
+                                condition.is_complete = 1
+                            end
+                            is_change = true
                         end
-                        is_change = true
                     end
                 end
             elseif condition_id == MissionDef.EConditionIds.TOTAL_OPEN_CONTAINER_CNT then
@@ -699,24 +705,28 @@ function MissionLogic.CheckCondition(condition_id, params, change_cnt, cond_data
                 end
                 is_change = true
             elseif condition_id == MissionDef.EConditionIds.SINGLE_IN_TASK_CNT then
-                if table.size(params) >= 1 and table.size(condition.params) >= 1 then
-                    if condition.params[1] == 0 or params[1] == condition.params[1] then
-                        condition.now_value = change_cnt
-                        if condition.now_value >= condition.target_value then
-                            condition.is_complete = 1
+                if table.size(params) >= 1 then
+                    if IsUnlimitParam(condition.params[1]) or params[1] == condition.params[1] then
+                        if change_cnt > (condition.now_value or 0) then
+                            condition.now_value = change_cnt
+                            if condition.now_value >= condition.target_value then
+                                condition.is_complete = 1
+                            end
+                            is_change = true
                         end
-                        is_change = true
                     end
                 end
             elseif condition_id == MissionDef.EConditionIds.SINGLE_KILL_MONSTER_CNT then
-                if table.size(params) >= 2 and table.size(condition.params) >= 2 then
-                    if (condition.params[1] == 0 or params[1] == condition.params[1])
-                        and (condition.params[2] == 0 or params[2] == condition.params[2]) then
-                        condition.now_value = change_cnt
-                        if condition.now_value >= condition.target_value then
-                            condition.is_complete = 1
+                if table.size(params) >= 2 then
+                    if (IsUnlimitParam(condition.params[1]) or params[1] == condition.params[1])
+                        and (IsUnlimitParam(condition.params[2]) or params[2] == condition.params[2]) then
+                        if change_cnt > (condition.now_value or 0) then
+                            condition.now_value = change_cnt
+                            if condition.now_value >= condition.target_value then
+                                condition.is_complete = 1
+                            end
+                            is_change = true
                         end
-                        is_change = true
                     end
                 end
             elseif condition_id == MissionDef.EConditionIds.SINGLE_GET_ITEM_CNT then
@@ -786,12 +796,14 @@ function MissionLogic.CheckCondition(condition_id, params, change_cnt, cond_data
                         end
                     end
                     if is_match_arr_param
-                        and (condition.params[1] == 0 or params[2] == condition.params[1]) then
-                        condition.now_value = change_cnt
-                        if condition.now_value >= condition.target_value then
-                            condition.is_complete = 1
+                        and (IsUnlimitParam(condition.params[1]) or params[2] == condition.params[1]) then
+                        if change_cnt > (condition.now_value or 0) then
+                            condition.now_value = change_cnt
+                            if condition.now_value >= condition.target_value then
+                                condition.is_complete = 1
+                            end
+                            is_change = true
                         end
-                        is_change = true
                     end
                 end
             elseif condition_id == MissionDef.EConditionIds.UNLOCK_SKIN_CNT then
