@@ -377,6 +377,23 @@ message PBRoleEquipmentStrongRepairRspCmd
 	int32 pos			= 7;
 }
 
+// 角色穿戴装备批量坚固值修理
+message PBRoleEquipmentBatchStrongRepairReqCmd
+{
+	int64 uid			= 1;
+	int32 roleid		= 2;
+	repeated PBRepairEquipment need_repairs	= 3;
+}
+
+message PBRoleEquipmentBatchStrongRepairRspCmd
+{
+	int32 code			= 1; // 服务器验证返回,0成功,其他失败
+    string error		= 2; // 错误信息
+	int64 uid			= 3;
+	int32 roleid		= 4;
+	repeated PBRepairEquipment already_repairs	= 5;
+}
+
 // 解锁装备分页
 message PBRoleUnlockEquipSchemeReqCmd
 {

@@ -193,7 +193,8 @@ function Role.SaveAndLog(change_roles)
                 or reason == "LightSpaceRing"
                 or reason == "LightDiagramsCard"
                 or reason == "UnlockEquipScheme"
-                or reason == "SwitchEquipScheme" then
+                or reason == "SwitchEquipScheme"
+                or reason == "BatchStrongRepairEquipment" then
                 save_now = true
             end
 
@@ -3935,6 +3936,213 @@ function Role.PBRoleEquipmentStrongRepairReqCmd(req)
             pos = req.msg.pos or 0,
         },
         req.msg_context.stub_id)
+end
+
+function Role.PBRoleEquipmentBatchStrongRepairReqCmd(req)
+    local function send_rsp(code, err_msg, already_repairs)
+        return context.S2C(context.net_id, CmdCode.PBRoleEquipmentBatchStrongRepairRspCmd,
+            {
+                code = code,
+                error = err_msg or "",
+                uid = context.uid,
+                roleid = req.msg.roleid or 0,
+                already_repairs = already_repairs or {},
+            },
+            req.msg_context.stub_id)
+    end
+
+    -- 参数验证
+    if not req.msg.uid or req.msg.uid ~= context.uid or not req.msg.roleid or not req.msg.need_repairs
+        or table.size(req.msg.need_repairs) == 0 then
+        return send_rsp(ErrorCode.ParamInvalid, "无效请求参数")
+    end
+
+    if context.lock_item_role == 1 then
+        return send_rsp(ErrorCode.LockItemRole, "变更操作被锁定")
+    end
+
+    local roles = scripts.UserModel.GetRoles()
+    if not roles then
+        return send_rsp(ErrorCode.ServerInternalError, "数据加载出错")
+    end
+
+    local role_info = roles.role_list[req.msg.roleid]
+    if not role_info then
+        return send_rsp(ErrorCode.RoleNotExist, "角色不存在")
+    end
+
+    local maintenance_cfgs = GameCfg.MaintenanceCost2
+    if not maintenance_cfgs or table.size(maintenance_cfgs) <= 0 then
+        moon.error("batch_repair_strong_func maintenance_cfgs is nil")
+        return send_rsp(ErrorCode.ConfigError, "配置错误")
+    end
+
+    -- 请求去重校验
+    local seen_repairs = {}
+    for _, need_repair in ipairs(req.msg.need_repairs) do
+        if not need_repair.config_id or not need_repair.uniqid then
+            return send_rsp(ErrorCode.ParamInvalid, "无效请求参数")
+        end
+        local smallType = ItemDefine.GetItemType(need_repair.config_id)
+        local dedup_key
+        if smallType == ItemDefine.EItemSmallType.HumanDiagrams
+            or smallType == ItemDefine.EItemSmallType.GhostDiagrams then
+            dedup_key = string.format("%d_%s_%s", smallType, tostring(need_repair.pos or 0), tostring(need_repair.uniqid))
+        else
+            dedup_key = string.format("%d_%s", smallType, tostring(need_repair.uniqid))
+        end
+        if seen_repairs[dedup_key] then
+            return send_rsp(ErrorCode.ParamInvalid, "存在重复修理条目")
+        end
+        seen_repairs[dedup_key] = true
+    end
+
+    -- 只读全量预校验 & 总消耗累加（绝不在循环内调用 CheckItemsEnough）
+    local total_cost_items = {}
+    local total_cost_coins = {}
+    local valid_targets = {}
+
+    for _, need_repair in ipairs(req.msg.need_repairs) do
+        local uniqitem_cfg = GameCfg.UniqueItem[need_repair.config_id]
+        if not uniqitem_cfg then
+            return send_rsp(ErrorCode.ConfigError, "配置不存在")
+        end
+
+        local cur_maintenance_cfg
+        for _, maintenance_cfg in pairs(maintenance_cfgs) do
+            if maintenance_cfg.type1 == uniqitem_cfg.type1
+                and maintenance_cfg.type2 == uniqitem_cfg.type2 then
+                cur_maintenance_cfg = maintenance_cfg
+                break
+            end
+        end
+        if not cur_maintenance_cfg then
+            moon.error("batch_repair_strong_func cur_maintenance_cfg is nil", need_repair.config_id)
+            return send_rsp(ErrorCode.ConfigError, "配置错误")
+        end
+
+        local smallType = ItemDefine.GetItemType(need_repair.config_id)
+        local item_data
+        local sub_info
+
+        if smallType == ItemDefine.EItemSmallType.MagicItem then
+            if role_info.magic_item and role_info.magic_item.common_info
+                and role_info.magic_item.common_info.config_id == need_repair.config_id
+                and role_info.magic_item.common_info.uniqid == need_repair.uniqid then
+                item_data = role_info.magic_item
+                sub_info = item_data.special_info and item_data.special_info.magic_item
+            end
+        elseif smallType == ItemDefine.EItemSmallType.HumanDiagrams
+            or smallType == ItemDefine.EItemSmallType.GhostDiagrams then
+            local pos = need_repair.pos
+            if role_info.digrams_cards and table.size(role_info.digrams_cards) > 0
+                and pos and role_info.digrams_cards[pos]
+                and role_info.digrams_cards[pos].common_info
+                and role_info.digrams_cards[pos].common_info.config_id == need_repair.config_id
+                and role_info.digrams_cards[pos].common_info.uniqid == need_repair.uniqid then
+                item_data = role_info.digrams_cards[pos]
+                sub_info = item_data.special_info and item_data.special_info.diagrams_item
+            end
+        elseif smallType == ItemDefine.EItemSmallType.SpaceRing then
+            if role_info.space_ring and role_info.space_ring.common_info
+                and role_info.space_ring.common_info.config_id == need_repair.config_id
+                and role_info.space_ring.common_info.uniqid == need_repair.uniqid then
+                item_data = role_info.space_ring
+                sub_info = item_data.special_info and item_data.special_info.space_ring
+            end
+        else
+            return send_rsp(ErrorCode.ItemTypeMismatch, "物品类型不匹配")
+        end
+
+        if not item_data or not sub_info then
+            return send_rsp(ErrorCode.ItemNotExist, "穿戴装备不存在")
+        end
+
+        if (uniqitem_cfg.durability or 0) <= 1 or (uniqitem_cfg.sturdy or 0) <= 0 then
+            return send_rsp(ErrorCode.ItemTypeMismatch, "物品不支持坚固值恢复")
+        end
+
+        local cur_strong = sub_info.strong_value or 0
+        local cur_reset_cnt = sub_info.repair_strong_cnt or 0
+        if cur_strong > 0 then
+            return send_rsp(ErrorCode.StrongNotZero, "坚固值不为0")
+        end
+        if cur_reset_cnt >= cur_maintenance_cfg.sturdy_reset_count then
+            return send_rsp(ErrorCode.StrongRepairMax, "坚固值修复次数已达上限")
+        end
+
+        local repair_cost_key = "cost" .. (cur_reset_cnt + 1)
+        if not cur_maintenance_cfg[repair_cost_key]
+            or table.size(cur_maintenance_cfg[repair_cost_key]) <= 0 then
+            return send_rsp(ErrorCode.ConfigError, "配置错误")
+        end
+
+        ItemDefine.GetItemsFromCfg(cur_maintenance_cfg[repair_cost_key], 1, true, total_cost_items, total_cost_coins)
+        table.insert(valid_targets, {
+            sub_info = sub_info,
+            uniqitem_cfg = uniqitem_cfg,
+            config_id = need_repair.config_id,
+            uniqid = need_repair.uniqid,
+            pos = need_repair.pos or 0,
+        })
+    end
+
+    if table.size(valid_targets) == 0 then
+        return send_rsp(ErrorCode.ParamInvalid, "无有效修理装备")
+    end
+
+    -- 整批原子资源校验
+    if table.size(total_cost_items) > 0 then
+        local errcode = scripts.Bag.CheckItemsEnough(BagDef.BagType.Cangku, total_cost_items, {})
+        if errcode ~= ErrorCode.None then
+            return send_rsp(errcode, "坚固石不足")
+        end
+    end
+    if table.size(total_cost_coins) > 0 then
+        local errcode = scripts.Bag.CheckCoinsEnough(total_cost_coins)
+        if errcode ~= ErrorCode.None then
+            return send_rsp(errcode, "货币不足")
+        end
+    end
+
+    -- 整批扣除资源
+    local bag_change_logs = {}
+    if table.size(total_cost_items) > 0 then
+        local bag_code = scripts.Bag.DelItems(BagDef.BagType.Cangku, total_cost_items, {}, bag_change_logs)
+        if bag_code ~= ErrorCode.None then
+            scripts.Bag.RollBackWithChange(bag_change_logs)
+            return send_rsp(bag_code, "道具不足")
+        end
+    end
+    if table.size(total_cost_coins) > 0 then
+        local bag_code = scripts.Bag.DealCoins(total_cost_coins, bag_change_logs)
+        if bag_code ~= ErrorCode.None then
+            scripts.Bag.RollBackWithChange(bag_change_logs)
+            return send_rsp(bag_code, "货币不足")
+        end
+    end
+
+    -- 批量更新坚固值
+    local already_repairs = {}
+    for _, target in ipairs(valid_targets) do
+        target.sub_info.strong_value = target.uniqitem_cfg.sturdy
+        target.sub_info.repair_strong_cnt = (target.sub_info.repair_strong_cnt or 0) + 1
+        table.insert(already_repairs, {
+            config_id = target.config_id,
+            uniqid = target.uniqid,
+            pos = target.pos,
+        })
+    end
+
+    -- 单次落盘与推送
+    if table.size(bag_change_logs) > 0 then
+        scripts.Bag.SaveAndLog(bag_change_logs, ItemDef.ChangeReason.ItemRepair)
+    end
+    local change_roles = {}
+    change_roles[req.msg.roleid] = "BatchStrongRepairEquipment"
+    scripts.Role.SaveAndLog(change_roles)
+
+    return send_rsp(ErrorCode.None, "修理成功", already_repairs)
 end
 
 return Role

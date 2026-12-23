@@ -1207,7 +1207,7 @@ ds_address (	R	dsAddress
 CityNumListEntry
 key (Rkey
 value (Rvalue:8bproto3
-êD
+ÿF
 
 role.proto
 item.proto"4
@@ -1524,7 +1524,17 @@ skill_type (R	skillType
 roleid (Rroleid
 	config_id (RconfigId
 uniqid (Runiqid
-pos (Rpos"h
+pos (Rpos"â
+&PBRoleEquipmentBatchStrongRepairReqCmd
+uid (Ruid
+roleid (Rroleid5
+need_repairs (2.PBRepairEquipmentRneedRepairs"π
+&PBRoleEquipmentBatchStrongRepairRspCmd
+code (Rcode
+error (	Rerror
+uid (Ruid
+roleid (Rroleid;
+already_repairs (2.PBRepairEquipmentRalreadyRepairs"h
 PBRoleUnlockEquipSchemeReqCmd
 uid (Ruid
 roleid (Rroleid
