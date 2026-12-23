@@ -688,6 +688,21 @@ Auth.PBClientLoginReqCmd = function(req)
         end
     end
     
+    local function check_version()
+        if type(serverconf.CLIENT_VERSION) == "string" and serverconf.CLIENT_VERSION ~= "" and req.msg.login_data.version ~= serverconf.CLIENT_VERSION then
+            moon.error("client version mismatch: client=", req.msg.login_data.version, " server=",
+                serverconf.CLIENT_VERSION)
+            return { code = ErrorCode.ClientVersionMismatch, error = "CLIENT_VERSION_MISMATCH" }
+        end
+
+        if SERVER_PB_VERSION ~= "" and req.msg.login_data.pb_version ~= SERVER_PB_VERSION then
+            moon.error("PB version mismatch: client=", req.msg.login_data.pb_version, " server=", SERVER_PB_VERSION)
+            return { code = ErrorCode.ProtoVersionMismatch, error = "PB_VERSION_MISMATCH" }
+        end
+
+        return nil
+    end
+
     local function processLogin()
         -- local retxx = LuaPanda and LuaPanda.BP and LuaPanda.BP()
         local plateform_id = req.msg.login_data.authkey
@@ -710,11 +725,19 @@ Auth.PBClientLoginReqCmd = function(req)
             plateform_id = tostring(steam_id)
         end
 
-        -- 软维护拦截(支持白名单 SteamID/robot ID 放行验收)
-        if (maintenance_state.enabled or serverconf.MAINTENANCE_MODE == true)
-            and not maintenance_state.whitelist[plateform_id] then
+        -- 软维护拦截(支持白名单 SteamID/robot ID 放行验收);
+        -- 非白名单先返回维护提示(2455)，白名单通过后再校验客户端/协议版本
+        local in_maintenance = maintenance_state.enabled or (serverconf.MAINTENANCE_MODE == true)
+        if in_maintenance and not maintenance_state.whitelist[plateform_id] then
             context.openid_map[req.msg.login_data.authkey] = nil
             return { code = ErrorCode.ServerMaintenance, error = maintenance_state.message or "" }
+        end
+        if in_maintenance then
+            local ver_err = check_version()
+            if ver_err then
+                context.openid_map[req.msg.login_data.authkey] = nil
+                return ver_err
+            end
         end
 
         -- 排队查询(重发登录/断线重连): plateform_id是稳定标识(robot原串/
@@ -809,23 +832,23 @@ Auth.PBClientLoginReqCmd = function(req)
             return { code = ErrorCode.ParamInvalid, error = "INVALID_REQUEST" }
         end
 
-        ---服务器关闭时,中断所有客户端的登录请求
+        req.net_id = Auth.AllocGateNetId(0)
+        moon.send("lua", context.addr_gate, "Gate.BindGnId", req)
+
+        ---服务器关闭时,中断所有客户端的登录请求(须在AllocGateNetId/BindGnId之后, 否则login_respond无法下发2455)
         if context.server_exit and not req.pull then
             return { code = ErrorCode.ServerMaintenance, error = maintenance_state.message or "" }
         end
 
-        req.net_id = Auth.AllocGateNetId(0)
-        moon.send("lua", context.addr_gate, "Gate.BindGnId", req)
-
-        if type(serverconf.CLIENT_VERSION) == "string" and serverconf.CLIENT_VERSION ~= "" and req.msg.login_data.version ~= serverconf.CLIENT_VERSION then
-            moon.error("client version mismatch: client=", req.msg.login_data.version, " server=",
-                serverconf.CLIENT_VERSION)
-            return { code = ErrorCode.ClientVersionMismatch, error = "CLIENT_VERSION_MISMATCH" }
+        local in_maintenance = maintenance_state.enabled or (serverconf.MAINTENANCE_MODE == true)
+        if in_maintenance and next(maintenance_state.whitelist) == nil then
+            return { code = ErrorCode.ServerMaintenance, error = maintenance_state.message or "" }
         end
-        
-        if SERVER_PB_VERSION ~= "" and req.msg.login_data.pb_version ~= SERVER_PB_VERSION then
-            moon.error("PB version mismatch: client=", req.msg.login_data.pb_version, " server=", SERVER_PB_VERSION)
-            return { code = ErrorCode.ProtoVersionMismatch, error = "PB_VERSION_MISMATCH" }
+        if not in_maintenance then
+            local ver_err = check_version()
+            if ver_err then
+                return ver_err
+            end
         end
 
         local fd = context.openid_map[req.msg.login_data.authkey]
@@ -1028,6 +1051,18 @@ function Auth.SetMaintenance(enabled, message, whitelist_list)
             end
         end
         maintenance_state.whitelist = wl
+    end
+    if maintenance_state.enabled then
+        for i = #login_waitings, 1, -1 do
+            local w = login_waitings[i]
+            if not maintenance_state.whitelist[w.pid] then
+                table.remove(login_waitings, i)
+                login_queuing_map[w.pid] = nil
+                context.openid_map[w.authkey] = nil
+                login_queue_sync(w.net_id, { code = ErrorCode.ServerMaintenance, error = maintenance_state.message })
+                moon.send("lua", context.addr_gate, "Gate.Kick", 0, w.fd)
+            end
+        end
     end
     moon.warn(string.format("[Auth] maintenance updated: enabled=%s msg=%s whitelist=%d",
         tostring(maintenance_state.enabled), maintenance_state.message, table.size(maintenance_state.whitelist)))

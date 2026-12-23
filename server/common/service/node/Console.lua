@@ -90,6 +90,8 @@ Command List:
 	add_trade_product:                 Add trade product to users.
 	hotfix <servicename> <filename_no_path_no_ext_1> <filename_no_path_no_ext_2>....: Hotfix script file. e. S1 hotfix user Hello
 	queryservice <name>:               Query service address by name. e. S1 queryservice roommgr
+	set_maintenance <true|false> [msg] [whitelist_csv|-]: Toggle login maintenance mode (omit whitelist to keep, pass ""/"-"/"none"/"clear" to clear).
+	get_maintenance:                   Get current login maintenance state and whitelist.
 
 User command format:     U<uid> command params
 Command List:
@@ -642,10 +644,15 @@ function Console.set_maintenance(enabled, msg, whitelist_csv)
 	end
 	local is_enabled = (enabled == true or enabled == 1 or enabled == "1" or tostring(enabled):lower() == "true")
 	local message = msg ~= nil and tostring(msg) or ""
-	local whitelist = {}
-	if type(whitelist_csv) == "string" and whitelist_csv ~= "" then
-		for id in string.gmatch(whitelist_csv, "[^,%s]+") do
-			table.insert(whitelist, id)
+	local whitelist = nil
+	if whitelist_csv ~= nil then
+		whitelist = {}
+		local raw = tostring(whitelist_csv)
+		local lower = raw:lower()
+		if raw ~= "" and raw ~= "-" and lower ~= "none" and lower ~= "clear" then
+			for id in string.gmatch(raw, "[^,%s]+") do
+				table.insert(whitelist, id)
+			end
 		end
 	end
 	local res, err = moon.call("lua", addr_auth, "Auth.SetMaintenance", is_enabled, message, whitelist)
