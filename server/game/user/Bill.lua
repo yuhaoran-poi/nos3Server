@@ -20,7 +20,10 @@ local Rank = require("game.user.Rank")
 local context = ...
 local scripts = context.scripts
 
+-- 默认兼容兜底邮件模板 ID(仅当 serverconf.STEAM_CONF.dlc_list 未配置或某项未填 mail_id 时使用)
+-- 多 DLC 各自独立的邮件模板 ID 请在 server/serverconf.lua 的 STEAM_CONF.dlc_list 中配置
 local DLC_MAIL_ID = 1000003
+local dlc_checking = false
 
 local function escape(s)
     return (string.gsub(s, "([^A-Za-z0-9_])", function(c)
@@ -1044,63 +1047,151 @@ function Bill.PBCheckBillOrderReqCmd(req)
     }, req.msg_context.stub_id)
 end
 
-function Bill.CheckDLC()
-    local is_active = Database.checksteamdlc(context.addr_db_user, context.uid)
-    if is_active then
+local function get_dlc_configs()
+    local steam_conf = serverconf and serverconf.STEAM_CONF
+    if not steam_conf then
+        return {}
+    end
+
+    local result = {}
+    local seen = {}
+    local raw_list = steam_conf.dlc_list
+    if type(raw_list) == "table" and #raw_list > 0 then
+        for _, cfg in ipairs(raw_list) do
+            if type(cfg) == "table" then
+                local appid = tonumber(cfg.appid)
+                local mail_id = tonumber(cfg.mail_id) or DLC_MAIL_ID
+                if appid and appid > 0 and not seen[appid] then
+                    seen[appid] = true
+                    table.insert(result, { appid = appid, mail_id = mail_id })
+                end
+            end
+        end
+    else
+        local legacy_appid = tonumber(steam_conf.dlc_appid)
+        if legacy_appid and legacy_appid > 0 then
+            table.insert(result, { appid = legacy_appid, mail_id = DLC_MAIL_ID })
+        end
+    end
+    return result
+end
+
+local function check_dlc_impl()
+    local steam_conf = serverconf and serverconf.STEAM_CONF
+    if not steam_conf or not steam_conf.dlc_url or steam_conf.dlc_url == "" or not steam_conf.order_key then
         return
     end
 
-    local query_user_attr = {}
-    table.insert(query_user_attr, ProtoEnum.UserAttrType.plateform_id)
+    local dlc_configs = get_dlc_configs()
+    if #dlc_configs == 0 then
+        return
+    end
+
+    local query_user_attr = { ProtoEnum.UserAttrType.plateform_id }
     local query_res = scripts.User.QueryUserAttr(query_user_attr)
-    if not query_res.user_attr or not query_res.user_attr[ProtoEnum.UserAttrType.plateform_id] then
+    if not query_res or not query_res.user_attr or not query_res.user_attr[ProtoEnum.UserAttrType.plateform_id] then
         moon.error(string.format("Bill CheckDLC 获取用户steamid失败: %d", context.uid))
         return
     end
     local steamid = tonumber(query_res.user_attr[ProtoEnum.UserAttrType.plateform_id])
-
-    local order_form = {
-        key = serverconf.STEAM_CONF.order_key,
-        appid = serverconf.STEAM_CONF.dlc_appid,
-        steamid = steamid,
-    }
-    local param_tbl = {}
-    for k, v in pairs(order_form) do
-        table.insert(param_tbl, string.format("%s=%s", escape(k), escape(v)))
-    end
-    local param_str = table.concat(param_tbl, "&")
-    local use_url = serverconf.STEAM_CONF.dlc_url
-    local get_url = use_url .. "?" .. param_str
-    local ok, response = pcall(httpc.get, get_url)
-    if not ok or not response then
-        moon.error(string.format("Bill CheckDLC query_order http failed: %s", tostring(response)))
+    if not steamid or steamid <= 0 then
+        -- 测试/robot 等非 Steam 账号直接跳过，避免无效外网请求
         return
     end
-    -- print_r(response)
-    moon.info("Bill CheckDLC response: ", response.body or "")
-    local json_success, rsp_data = pcall(json.decode, response.body or "")
-    local add_dlc = false
-    if json_success and rsp_data.appownership then
-        if rsp_data.appownership.ownsapp
-            and rsp_data.appownership.ownsapp == true then
-            add_dlc = true
+
+    -- 一次查库拿到该玩家已领取过的全部 DLC，查询失败直接中止以防误判重复发奖
+    local owned_dlcs, db_err = Database.getsteamdlcs(context.addr_db_user, context.uid)
+    if db_err or not owned_dlcs then
+        return
+    end
+
+    -- 仅筛选尚未领取且对应触发邮件模板有效并激活的 DLC
+    local pending_dlcs = {}
+    for _, dlc in ipairs(dlc_configs) do
+        if not owned_dlcs[dlc.appid] then
+            local mail_cfg = GameCfg.TriggerEmailTemplateConfig and GameCfg.TriggerEmailTemplateConfig[dlc.mail_id]
+            if not mail_cfg or mail_cfg.is_active == 0 then
+                moon.warn(string.format("Bill CheckDLC skip inactive/missing mail cfg: uid=%d appid=%d mail_id=%s",
+                    context.uid, dlc.appid, tostring(dlc.mail_id)))
+            else
+                table.insert(pending_dlcs, dlc)
+            end
         end
     end
 
-    if not add_dlc then
+    if #pending_dlcs == 0 then
         return
     end
 
-    -- 发送邮件
-    local send_success = scripts.Mail.RecvTriggerMail(DLC_MAIL_ID)
-    if not send_success then
-        moon.error(string.format("Bill CheckDLC 发送邮件失败: %d", context.uid))
+    local use_url = steam_conf.dlc_url
+    for _, dlc in ipairs(pending_dlcs) do
+        local order_form = {
+            key = steam_conf.order_key,
+            appid = dlc.appid,
+            steamid = steamid,
+        }
+        local param_tbl = {}
+        for k, v in pairs(order_form) do
+            table.insert(param_tbl, string.format("%s=%s", escape(tostring(k)), escape(tostring(v))))
+        end
+        local get_url = use_url .. "?" .. table.concat(param_tbl, "&")
+
+        local ok, response = pcall(httpc.get, get_url)
+        if not ok or not response then
+            moon.error(string.format("Bill CheckDLC http failed: uid=%d appid=%d err=%s",
+                context.uid, dlc.appid, tostring(response)))
+        elseif response.status_code and response.status_code ~= 200 then
+            moon.error(string.format("Bill CheckDLC http status error: uid=%d appid=%d status=%s",
+                context.uid, dlc.appid, tostring(response.status_code)))
+        else
+            moon.info(string.format("Bill CheckDLC response: uid=%d appid=%d body=%s",
+                context.uid, dlc.appid, response.body or ""))
+            local json_success, rsp_data = pcall(json.decode, response.body or "")
+            local add_dlc = false
+            if json_success
+                and type(rsp_data) == "table"
+                and type(rsp_data.appownership) == "table"
+                and rsp_data.appownership.ownsapp == true then
+                add_dlc = true
+            end
+
+            if add_dlc then
+                -- 先同步 INSERT IGNORE 占坑(联合主键 (uid, dlc_appid) 保证幂等)，占坑成功再发邮件
+                local inserted = Database.addsteamdlc(context.addr_db_user, context.uid, dlc.appid, steamid)
+                if inserted == 1 then
+                    local send_success = scripts.Mail.RecvTriggerMail(dlc.mail_id)
+                    if not send_success then
+                        moon.error(string.format("Bill CheckDLC 发送邮件失败，回滚占坑: uid=%d appid=%d mail_id=%d",
+                            context.uid, dlc.appid, dlc.mail_id))
+                        Database.delsteamdlc(context.addr_db_user, context.uid, dlc.appid)
+                    else
+                        owned_dlcs[dlc.appid] = true
+                        moon.info(string.format("Bill CheckDLC granted: uid=%d appid=%d mail_id=%d",
+                            context.uid, dlc.appid, dlc.mail_id))
+                    end
+                elseif inserted == 0 then
+                    owned_dlcs[dlc.appid] = true
+                    moon.info(string.format("Bill CheckDLC already claimed (concurrent/dup): uid=%d appid=%d",
+                        context.uid, dlc.appid))
+                else
+                    moon.error(string.format("Bill CheckDLC addsteamdlc db failed: uid=%d appid=%d",
+                        context.uid, dlc.appid))
+                end
+            end
+        end
+    end
+end
+
+function Bill.CheckDLC()
+    if dlc_checking then
         return
     end
-    ----------
-
-    Database.addsteamdlc(context.addr_db_user, context.uid, steamid)
-    -- Database.addsteamdlc(context.addr_db_user, context.uid, 77661)
+    dlc_checking = true
+    local ok, err = xpcall(check_dlc_impl, debug.traceback)
+    dlc_checking = false
+    if not ok then
+        moon.error(string.format("Bill CheckDLC unexpected error: uid=%d err=%s", context.uid, tostring(err)))
+    end
 end
 
 return Bill

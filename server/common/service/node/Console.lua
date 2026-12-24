@@ -90,6 +90,8 @@ Command List:
 	add_trade_product:                 Add trade product to users.
 	hotfix <servicename> <filename_no_path_no_ext_1> <filename_no_path_no_ext_2>....: Hotfix script file. e. S1 hotfix user Hello
 	queryservice <name>:               Query service address by name. e. S1 queryservice roommgr
+	set_maintenance <true|false> [msg] [whitelist_csv|-]: Toggle login maintenance mode (wrap msg in "..." if it contains spaces; omit whitelist to keep, pass ""/"-"/"none"/"clear" to clear).
+	get_maintenance:                   Get current login maintenance state and whitelist.
 
 User command format:     U<uid> command params
 Command List:
@@ -633,6 +635,66 @@ function Console.open_start_game(open_reason)
 	else
 		return Response(0, "OK")
 	end
+end
+
+function Console.set_maintenance(enabled, msg, ...)
+	local addr_auth = moon.queryservice("auth")
+	if not addr_auth or addr_auth == 0 then
+		return Response(444, "auth service not found")
+	end
+	local is_enabled = (enabled == true or enabled == 1 or enabled == "1" or tostring(enabled):lower() == "true")
+	local message = msg ~= nil and tostring(msg) or ""
+	if message == '""' or message == "''" then
+		message = ""
+	end
+	local whitelist = nil
+	local wl_arg_cnt = select("#", ...)
+	if wl_arg_cnt > 0 then
+		local wl_parts = { ... }
+		local has_non_nil = false
+		for i = 1, wl_arg_cnt do
+			if wl_parts[i] ~= nil then
+				has_non_nil = true
+				break
+			end
+		end
+		if has_non_nil then
+			whitelist = {}
+			local chunks = {}
+			for i = 1, wl_arg_cnt do
+				if wl_parts[i] ~= nil then
+					chunks[#chunks + 1] = tostring(wl_parts[i])
+				end
+			end
+			local raw = table.concat(chunks, ","):gsub("^%s+", ""):gsub("%s+$", "")
+			if raw == '""' or raw == "''" then
+				raw = ""
+			end
+			local lower = raw:lower()
+			if raw ~= "" and raw ~= "-" and lower ~= "none" and lower ~= "clear" then
+				for id in string.gmatch(raw, "[^,%s]+") do
+					table.insert(whitelist, id)
+				end
+			end
+		end
+	end
+	local res, err = moon.call("lua", addr_auth, "Auth.SetMaintenance", is_enabled, message, whitelist)
+	if err then
+		return Response(444, tostring(err))
+	end
+	return Response(0, "OK", res)
+end
+
+function Console.get_maintenance()
+	local addr_auth = moon.queryservice("auth")
+	if not addr_auth or addr_auth == 0 then
+		return Response(444, "auth service not found")
+	end
+	local res, err = moon.call("lua", addr_auth, "Auth.GetMaintenance")
+	if err then
+		return Response(444, tostring(err))
+	end
+	return Response(0, "OK", res)
 end
 
 function Console.add_grade_score(uid, add_score)

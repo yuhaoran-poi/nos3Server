@@ -1713,23 +1713,70 @@ function Room.GameSettle(settle_info)
 
     if settle_info.game_missions and table.size(settle_info.game_missions) > 0 then
         -- 局内完成任务
+        local single_task_total = 0
         for mission_id, complete_cnt in pairs(settle_info.game_missions) do
             add_condition(MissionDef.EConditionIds.IN_TASK_CNT, { mission_id }, complete_cnt)
-            add_condition(MissionDef.EConditionIds.SINGLE_IN_TASK_CNT, { mission_id }, complete_cnt)
+            if complete_cnt and complete_cnt > 0 then
+                single_task_total = single_task_total + complete_cnt
+            end
+        end
+        if single_task_total > 0 then
+            -- 单局完成局内任务数量(最高值型): 先按总数{0}上报, 再按具体mission_id上报, 避免逐条覆盖
+            add_condition(MissionDef.EConditionIds.SINGLE_IN_TASK_CNT, { 0 }, single_task_total)
+            for mission_id, complete_cnt in pairs(settle_info.game_missions) do
+                if complete_cnt and complete_cnt > 0 then
+                    add_condition(MissionDef.EConditionIds.SINGLE_IN_TASK_CNT, { mission_id }, complete_cnt)
+                end
+            end
         end
     end
 
     if settle_info.kill_monsters and table.size(settle_info.kill_monsters) > 0 then
         -- 击杀怪物
+        local single_kill_total = 0
+        local single_kill_by_type = {}
+        local single_kill_by_id = {}
+        local single_kill_by_type_id = {}
         for _, kill_monster in pairs(settle_info.kill_monsters) do
+            local m_type = kill_monster.monster_type or 0
+            local m_id = kill_monster.monster_id or 0
+            local m_cnt = kill_monster.kill_cnt or 0
             add_condition(MissionDef.EConditionIds.KILL_MONSTER_CNT,
-                { kill_monster.monster_type, kill_monster.monster_id }, kill_monster.kill_cnt)
-            add_condition(MissionDef.EConditionIds.SINGLE_KILL_MONSTER_CNT,
-                { kill_monster.monster_type, kill_monster.monster_id }, kill_monster.kill_cnt)
+                { m_type, m_id }, m_cnt)
             -- 组队击杀怪物数量(仅队伍人数>=2统计)
             if settle_info.is_team and settle_info.is_team == 1 then
                 add_condition(MissionDef.EConditionIds.TEAM_KILL_MONSTER_CNT,
-                    { kill_monster.monster_type, kill_monster.monster_id }, kill_monster.kill_cnt)
+                    { m_type, m_id }, m_cnt)
+            end
+            if m_cnt > 0 then
+                single_kill_total = single_kill_total + m_cnt
+                if m_type > 0 then
+                    single_kill_by_type[m_type] = (single_kill_by_type[m_type] or 0) + m_cnt
+                end
+                if m_id > 0 then
+                    single_kill_by_id[m_id] = (single_kill_by_id[m_id] or 0) + m_cnt
+                end
+                if m_type > 0 and m_id > 0 then
+                    if not single_kill_by_type_id[m_type] then
+                        single_kill_by_type_id[m_type] = {}
+                    end
+                    single_kill_by_type_id[m_type][m_id] = (single_kill_by_type_id[m_type][m_id] or 0) + m_cnt
+                end
+            end
+        end
+        if single_kill_total > 0 then
+            -- 单局击杀怪物数量(最高值型): 按 {0,0} / {type,0} / {0,id} / {type,id} 汇总后由粗到细上报, 避免逐怪覆盖
+            add_condition(MissionDef.EConditionIds.SINGLE_KILL_MONSTER_CNT, { 0, 0 }, single_kill_total)
+            for m_type, cnt in pairs(single_kill_by_type) do
+                add_condition(MissionDef.EConditionIds.SINGLE_KILL_MONSTER_CNT, { m_type, 0 }, cnt)
+            end
+            for m_id, cnt in pairs(single_kill_by_id) do
+                add_condition(MissionDef.EConditionIds.SINGLE_KILL_MONSTER_CNT, { 0, m_id }, cnt)
+            end
+            for m_type, id_map in pairs(single_kill_by_type_id) do
+                for m_id, cnt in pairs(id_map) do
+                    add_condition(MissionDef.EConditionIds.SINGLE_KILL_MONSTER_CNT, { m_type, m_id }, cnt)
+                end
             end
         end
     end
@@ -1877,11 +1924,46 @@ function Room.GameSettle(settle_info)
     if settle_info.total_open_cnt and table.size(settle_info.total_open_cnt) > 0 then
         -- 局内开启容器数量
         -- 上报顺序与策划参数同序: params[1]=pot_quality(品质), params[2]=pot_type(类型)
+        local single_open_total = 0
+        local single_open_by_quality = {}
+        local single_open_by_type = {}
+        local single_open_by_qt = {}
         for _, container in pairs(settle_info.total_open_cnt) do
-            add_condition(MissionDef.EConditionIds.OPEN_CONTAINER_CNT,
-                { container.pot_quality, container.pot_type }, container.open_cnt)
+            local q = container.pot_quality or 0
+            local t = container.pot_type or 0
+            local cnt = container.open_cnt or 0
             add_condition(MissionDef.EConditionIds.TOTAL_OPEN_CONTAINER_CNT,
-                { container.pot_quality, container.pot_type }, container.open_cnt)
+                { q, t }, cnt)
+            if cnt > 0 then
+                single_open_total = single_open_total + cnt
+                if q > 0 then
+                    single_open_by_quality[q] = (single_open_by_quality[q] or 0) + cnt
+                end
+                if t > 0 then
+                    single_open_by_type[t] = (single_open_by_type[t] or 0) + cnt
+                end
+                if q > 0 and t > 0 then
+                    if not single_open_by_qt[q] then
+                        single_open_by_qt[q] = {}
+                    end
+                    single_open_by_qt[q][t] = (single_open_by_qt[q][t] or 0) + cnt
+                end
+            end
+        end
+        if single_open_total > 0 then
+            -- 单局开启容器数量(最高值型): 按 {0,0} / {quality,0} / {0,type} / {quality,type} 汇总后由粗到细上报, 避免逐条覆盖
+            add_condition(MissionDef.EConditionIds.OPEN_CONTAINER_CNT, { 0, 0 }, single_open_total)
+            for q, cnt in pairs(single_open_by_quality) do
+                add_condition(MissionDef.EConditionIds.OPEN_CONTAINER_CNT, { q, 0 }, cnt)
+            end
+            for t, cnt in pairs(single_open_by_type) do
+                add_condition(MissionDef.EConditionIds.OPEN_CONTAINER_CNT, { 0, t }, cnt)
+            end
+            for q, t_map in pairs(single_open_by_qt) do
+                for t, cnt in pairs(t_map) do
+                    add_condition(MissionDef.EConditionIds.OPEN_CONTAINER_CNT, { q, t }, cnt)
+                end
+            end
         end
     end
 

@@ -150,6 +150,7 @@ local STATE_MUTATE_ECON_CMDS = {
     PBRoleSkillSwitchReqCmd = true,
     PBRoleEquipmentRepairReqCmd = true,
     PBRoleEquipmentStrongRepairReqCmd = true,
+    PBRoleEquipmentBatchStrongRepairReqCmd = true,
     PBOpenChosenTreasureChestReqCmd = true,
     PBBuyChosenTreasureChestTicketReqCmd = true,
     PBGetChosenTreasureChestGiftReqCmd = true,

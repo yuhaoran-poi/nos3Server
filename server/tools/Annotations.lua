@@ -3422,6 +3422,20 @@
 ---@field public pos integer
 
 
+---@class PBRoleEquipmentBatchStrongRepairReqCmd
+---@field public uid integer
+---@field public roleid integer
+---@field public need_repairs PBRepairEquipment[]
+
+
+---@class PBRoleEquipmentBatchStrongRepairRspCmd
+---@field public code integer @服务器验证返回,0成功,其他失败
+---@field public error string @错误信息
+---@field public uid integer
+---@field public roleid integer
+---@field public already_repairs PBRepairEquipment[]
+
+
 ---@class PBRoleUnlockEquipSchemeReqCmd
 ---@field public uid integer
 ---@field public roleid integer @角色id
@@ -5006,7 +5020,6 @@
 ---@field Season Season
 ---@field SeasonPass SeasonPass
 ---@field Shop Shop
----@field SkinTrade SkinTrade
 ---@field Team Team
 ---@field Trade Trade
 ---@field User User
@@ -5105,10 +5118,6 @@
 
 ---@class shopmgr_scripts
 ---@field Shopmgr Shopmgr
-
-
----@class skintrademgr_scripts
----@field SkinTrademgr SkinTrademgr
 
 
 ---@class teammgr_scripts
