@@ -121,7 +121,6 @@ end
 -- end
 
 function Item.SendLog(write_log_datas)
-    moon.warn(string.format("Item.SendLog write_log_datas = %s", json.pretty_encode(write_log_datas)))
     --存储日志
     clusterd.send(3003, "logmgr", "LogMgr.ItemChangeLog", write_log_datas)
 end

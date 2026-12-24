@@ -4398,7 +4398,7 @@ function User.PBOpenTreasureReqCmd(req)
         or not req.msg.open_treasure_id
         or not req.msg.open_count
         or req.msg.open_count <= 0
-        or req.msg.open_count > 10
+        or req.msg.open_count > 100
         or math.floor(req.msg.open_count) ~= req.msg.open_count then
         return context.S2C(context.net_id, CmdCode.PBOpenTreasureRspCmd, {
             code = ErrorCode.ParamInvalid,
@@ -4422,11 +4422,27 @@ function User.PBOpenTreasureReqCmd(req)
 
     local add_items = {}
     if re_list and table.size(re_list) > 0 then
-        for _, re in pairs(re_list) do
-            local new_item_simple = ItemDef.newItemSimple()
-            new_item_simple.config_id = re.id
-            new_item_simple.item_count = re.count
-            table.insert(add_items, new_item_simple)
+        if req.msg.open_count > 10 then
+            local merged_by_id = {}
+            for _, re in ipairs(re_list) do
+                local entry = merged_by_id[re.id]
+                if entry then
+                    entry.item_count = entry.item_count + re.count
+                else
+                    local new_item_simple = ItemDef.newItemSimple()
+                    new_item_simple.config_id = re.id
+                    new_item_simple.item_count = re.count
+                    merged_by_id[re.id] = new_item_simple
+                    table.insert(add_items, new_item_simple)
+                end
+            end
+        else
+            for _, re in pairs(re_list) do
+                local new_item_simple = ItemDef.newItemSimple()
+                new_item_simple.config_id = re.id
+                new_item_simple.item_count = re.count
+                table.insert(add_items, new_item_simple)
+            end
         end
     end
 
