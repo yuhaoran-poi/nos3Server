@@ -7,6 +7,7 @@ local clusterd = require("cluster")
 local ChatLogic = require("common.logic.ChatLogic") --聊天逻辑
 local MailLogic = require("common.logic.MailLogic")
 local TradeDef = require("common.def.TradeDef")
+local serverconf = require("serverconf")
 -- local GameCfg = require("common.cfg.GameCfg")
 
 ---@type node_context
@@ -113,6 +114,7 @@ Command List:
 	trigger_mission <uid> <cond_id> (params) (change_cnt) #触发任务埋点. 1234567 44 "{}" 1 给玩家1234567触发条件44埋点增加1次, params为json数组如"[5,0]"
 	add_week_score <uid> <activity_id> <count> #增加周天轮转活动积分(仅当周活动, 可负数扣减). 1234567 7001 999 给玩家1234567的7001活动加999积分
 	finish_antique_equip <uid> #一键仓库古董装备开光/鉴定满(测试). U1234567 finish_antique_equip: 堆叠古董转换+鉴定满, 装备开光满词条拉满
+	send_dlc_mail <uid> (appid|mail_id|all) #测试发送DLC奖励触发邮件(不验证Steam、不写mgame.steamdlc). U1234567 send_dlc_mail 1000004 或 5885170 或 all
 	]]
 
 function Console.help()
@@ -817,6 +819,70 @@ function Console.add_bill_amount(uid, amount)
 	else
 		return Response(444, "Failed", uid)
 	end
+end
+
+-- 测试发送 DLC 奖励触发邮件(不做 Steam 拥有校验，也不读写 mgame.steamdlc，仅发给在线玩家方便客户端验收)
+-- 用法:
+--   U<uid> send_dlc_mail            发送 serverconf.STEAM_CONF.dlc_list 第一项(默认 1000003)
+--   U<uid> send_dlc_mail 5885170    按 DLC appid 映射对应 mail_id(如 5463700->1000003, 5885170->1000004)
+--   U<uid> send_dlc_mail 1000004    直接按 TriggerEmailTemplateConfig 的 mail_id 发送
+--   U<uid> send_dlc_mail all        发送 dlc_list 中配置的全部 DLC 奖励邮件
+function Console.send_dlc_mail(uid, target_id)
+	uid = math.tointeger(uid)
+	if not uid or uid <= 0 then
+		return Response(444, "Invalid uid", tostring(uid))
+	end
+
+	local DEFAULT_DLC_MAIL_ID = 1000003
+	local steam_conf = serverconf and serverconf.STEAM_CONF
+	local dlc_list = (steam_conf and type(steam_conf.dlc_list) == "table") and steam_conf.dlc_list or {}
+
+	local mail_ids = {}
+	if target_id == nil or tostring(target_id) == "" then
+		local first_mail_id = dlc_list[1] and math.tointeger(dlc_list[1].mail_id)
+		table.insert(mail_ids, first_mail_id or DEFAULT_DLC_MAIL_ID)
+	elseif tostring(target_id):lower() == "all" then
+		local seen = {}
+		for _, cfg in ipairs(dlc_list) do
+			local mid = type(cfg) == "table" and math.tointeger(cfg.mail_id)
+			if mid and mid > 0 and not seen[mid] then
+				seen[mid] = true
+				table.insert(mail_ids, mid)
+			end
+		end
+		if #mail_ids == 0 then
+			table.insert(mail_ids, DEFAULT_DLC_MAIL_ID)
+		end
+	else
+		local num_id = math.tointeger(target_id)
+		if not num_id or num_id <= 0 then
+			return Response(444, "Invalid target_id (use appid, mail_id, or all)", tostring(target_id))
+		end
+		local matched_mail_id = nil
+		for _, cfg in ipairs(dlc_list) do
+			if type(cfg) == "table" and math.tointeger(cfg.appid) == num_id then
+				matched_mail_id = math.tointeger(cfg.mail_id) or DEFAULT_DLC_MAIL_ID
+				break
+			end
+		end
+		table.insert(mail_ids, matched_mail_id or num_id)
+	end
+
+	local sent = {}
+	for _, mail_id in ipairs(mail_ids) do
+		local res, err = context.call_user(uid, "Mail.RecvTriggerMail", mail_id)
+		if err then
+			return Response(444, tostring(err), { uid = uid, mail_id = mail_id, sent = sent })
+		end
+		if not res then
+			return Response(444, "Mail.RecvTriggerMail failed (check TriggerEmailTemplateConfig / is_active)",
+				{ uid = uid, mail_id = mail_id, sent = sent })
+		end
+		table.insert(sent, mail_id)
+	end
+
+	moon.info(string.format("Console.send_dlc_mail ok: uid=%d mail_ids=%s", uid, json.encode(sent)))
+	return Response(0, "OK", { uid = uid, mail_ids = sent })
 end
 
 -- 往结算队列塞一条带宝箱的伪造结算: push_settle <uid> <box_config_id>
