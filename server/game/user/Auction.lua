@@ -370,13 +370,85 @@ function Auction.OnAuctionTakeDownMail(auction_product, now_state, positive)
     end
 end
 
+-- 当前用户服务生命周期内的成交邮件已投递集合(仅存 [log_id] = auction_id，两角色独立，随服务销毁自动释放)
+-- 仅在 Mail.RecvImmediateMail 明确返回 true 后登记，不跨服务/跨重登共享
+local sent_sale_log_aids = {}
+local sent_buy_log_aids = {}
+
+local function parse_positive_int(v)
+    if type(v) ~= "number" and type(v) ~= "string" then
+        return nil
+    end
+    local n = math.tointeger(v)
+    if not n or n <= 0 then
+        return nil
+    end
+    return n
+end
+
+local function has_log_id_in_list(log_list, target_log_id)
+    if not log_list then
+        return false
+    end
+    for _, item in ipairs(log_list) do
+        if item and parse_positive_int(item.log_id) == target_log_id then
+            return true
+        end
+    end
+    return false
+end
+
+-- 卖家本地状态收尾(与发信分离): 清理在售映射/ID列表、不重复追加log_list、仅状态变化时落库
+local function finalize_seller_local_state(player_auction_data, auction_log, log_id, auction_id, replay)
+    local changed = false
+    if player_auction_data.product_list and player_auction_data.product_list[auction_id] then
+        player_auction_data.product_list[auction_id] = nil
+        changed = true
+    end
+    local auction_ids = player_auction_data.simple_info and player_auction_data.simple_info.auction_ids
+    if auction_ids then
+        for idx, aid in ipairs(auction_ids) do
+            if aid == auction_id then
+                table.remove(auction_ids, idx)
+                changed = true
+                break
+            end
+        end
+    end
+    -- 迟到通知只在仍有在售状态需要清理时补做收尾，避免挤掉较新的历史记录。
+    if replay and not changed then
+        return
+    end
+    if not has_log_id_in_list(player_auction_data.log_list, log_id) then
+        auction_log.send_seller_mail = 1
+        table.insert(player_auction_data.log_list, auction_log)
+        if table.size(player_auction_data.log_list) > TRADE_LOG_MAX_COUNT then
+            table.remove(player_auction_data.log_list, 1)
+        end
+        changed = true
+    end
+    if changed then
+        Auction.SaveAuctionInfoNow()
+    end
+end
+
 function Auction.OnAuctionLogSaleMail(auction_log, need_save)
+    if type(auction_log) ~= "table" then
+        return
+    end
     -- 身份闸门: 卖家收钱邮件只发给卖家本人, 防错投(见OnAuctionFailMail注释)
     if auction_log.seller_uid ~= context.uid then
         return
     end
 
     if auction_log.send_seller_mail ~= 0 then
+        return
+    end
+
+    local log_id = parse_positive_int(auction_log.log_id)
+    local auction_id = parse_positive_int(auction_log.auction_id)
+    if not log_id or not auction_id then
+        moon.error(string.format("[Auction.OnAuctionLogSaleMail] invalid_id uid=%d", context.uid))
         return
     end
 
@@ -390,47 +462,61 @@ function Auction.OnAuctionLogSaleMail(auction_log, need_save)
         return
     end
 
+    local prev_aid = sent_sale_log_aids[log_id]
+    if prev_aid ~= nil then
+        if prev_aid ~= auction_id then
+            moon.error(string.format(
+                "[Auction.OnAuctionLogSaleMail] log_id_auction_mismatch uid=%d log_id=%d prev_auction_id=%d auction_id=%d",
+                context.uid, log_id, prev_aid, auction_id))
+            return
+        end
+        -- 同服务内已成功入箱: 不再发信、不重复通知Auctionmgr，但若在线通知后到(need_save=true)仍补做必要的本地清理
+        if need_save then
+            finalize_seller_local_state(player_auction_data, auction_log, log_id, auction_id, true)
+        end
+        return
+    end
+
     local add_coins = {}
     add_coins[auction_cfg.sell_currency] = {
         coin_id = auction_cfg.sell_currency,
         coin_count = auction_log.deal_price - auction_log.auction_tax,
     }
-    -- 发送邮件
+    -- 发送邮件(核实 Mail.RecvImmediateMail 至返回之间无 yield)
     local mail_ret = scripts.Mail.RecvImmediateMail(auction_cfg.sell_email, {}, {}, add_coins)
-    if not mail_ret then
+    if mail_ret ~= true then
         moon.error(string.format("OnAuctionLogSaleMail mail_ret false auction_log = %s", json.pretty_encode(auction_log)))
         return
     end
+    -- 明确返回 true 后立即登记，早于后续 clusterd.send、历史记录与保存
+    sent_sale_log_aids[log_id] = auction_id
     auction_log.send_seller_mail = 1
     -- 通知Auctionmgr更改邮件发送记录
     clusterd.send(3999, "auctionmgr", "Auctionmgr.SellerDealAuctionLog", auction_log.log_id)
 
     -- 修改player_auction_data
     if need_save then
-        if player_auction_data.product_list[auction_log.auction_id] then
-            player_auction_data.product_list[auction_log.auction_id] = nil
-            for idx, auction_id in pairs(player_auction_data.simple_info.auction_ids) do
-                if auction_id == auction_log.auction_id then
-                    table.remove(player_auction_data.simple_info.auction_ids, idx)
-                    break
-                end
-            end
-        end
-        table.insert(player_auction_data.log_list, auction_log)
-        if table.size(player_auction_data.log_list) > TRADE_LOG_MAX_COUNT then
-            table.remove(player_auction_data.log_list, 1)
-        end
-        Auction.SaveAuctionInfoNow()
+        finalize_seller_local_state(player_auction_data, auction_log, log_id, auction_id)
     end
 end
 
 function Auction.OnAuctionLogBuyMail(auction_log)
+    if type(auction_log) ~= "table" then
+        return
+    end
     -- 身份闸门: 买家收货邮件只发给买家本人, 防错投(见OnAuctionFailMail注释)
     if auction_log.buyer_uid ~= context.uid then
         return
     end
 
     if auction_log.send_buyer_mail ~= 0 then
+        return
+    end
+
+    local log_id = parse_positive_int(auction_log.log_id)
+    local auction_id = parse_positive_int(auction_log.auction_id)
+    if not log_id or not auction_id then
+        moon.error(string.format("[Auction.OnAuctionLogBuyMail] invalid_id uid=%d", context.uid))
         return
     end
 
@@ -445,27 +531,53 @@ function Auction.OnAuctionLogBuyMail(auction_log)
         return
     end
 
-    -- 扣减道具的可交易次数
-    if auction_log.item_data.common_info.trade_cnt > 0 then
-        auction_log.item_data.common_info.trade_cnt = auction_log.item_data.common_info.trade_cnt - 1
+    local prev_aid = sent_buy_log_aids[log_id]
+    if prev_aid ~= nil then
+        if prev_aid ~= auction_id then
+            moon.error(string.format(
+                "[Auction.OnAuctionLogBuyMail] log_id_auction_mismatch uid=%d log_id=%d prev_auction_id=%d auction_id=%d",
+                context.uid, log_id, prev_aid, auction_id))
+        end
+        return
     end
-    
+
+    -- 扣减道具的可交易次数(明确发信失败时恢复原值，避免同一对象重试额外扣减)
+    local item = auction_log.item_data
+    local info = type(item) == "table" and item.common_info
+    if type(info) ~= "table" or type(info.trade_cnt) ~= "number"
+        or type(info.config_id) ~= "number" or info.config_id <= 0
+        or type(info.uniqid) ~= "number" or info.uniqid == 0 then
+        moon.error(string.format("[Auction.OnAuctionLogBuyMail] invalid_item auction_id=%d log_id=%d",
+            auction_id, log_id))
+        return
+    end
+    local orig_trade_cnt = info.trade_cnt
+    if orig_trade_cnt > 0 then
+        info.trade_cnt = orig_trade_cnt - 1
+    end
+
     local items_data = {}
     table.insert(items_data, auction_log.item_data)
-    -- 发送邮件
+    -- 发送邮件(核实 Mail.RecvImmediateMail 至返回之间无 yield)
     local mail_ret = scripts.Mail.RecvImmediateMail(auction_cfg.shipments_email, {}, items_data, {})
-    if not mail_ret then
+    if mail_ret ~= true then
+        info.trade_cnt = orig_trade_cnt
         moon.error(string.format("OnAuctionLogBuyMail mail_ret false auction_log = %s", json.pretty_encode(auction_log)))
         return
     end
+    -- 明确返回 true 后立即登记，早于后续 clusterd.send、历史记录与保存
+    sent_buy_log_aids[log_id] = auction_id
     auction_log.send_buyer_mail = 1
     -- 通知Auctionmgr更改邮件发送记录
     clusterd.send(3999, "auctionmgr", "Auctionmgr.BuyerDealAuctionLog", auction_log.log_id)
 
     -- 修改player_auction_data
-    table.insert(player_auction_data.log_list, auction_log)
-    if table.size(player_auction_data.log_list) > TRADE_LOG_MAX_COUNT then
-        table.remove(player_auction_data.log_list, 1)
+    -- 登录 CheckData 可能已载入该条历史，历史是否存在不参与发信判断。
+    if not has_log_id_in_list(player_auction_data.log_list, log_id) then
+        table.insert(player_auction_data.log_list, auction_log)
+        if table.size(player_auction_data.log_list) > TRADE_LOG_MAX_COUNT then
+            table.remove(player_auction_data.log_list, 1)
+        end
     end
     Auction.SaveAuctionInfoNow()
 end

@@ -58,7 +58,6 @@ function LogMgr.ItemChangeLog(write_log_datas)
         moon.error(string.format("LogMgr.ItemChangeLog invalid params: %s", json.pretty_encode(write_log_datas)))
         return
     end
-    moon.warn(string.format("LogMgr.ItemChangeLog write_log_datas = %s", json.pretty_encode(write_log_datas)))
     -- write_log_datas 是 dict 形式,转成 list 喂给批量函数(Database.ItemChangeLogList 用 ipairs)
     local list = {}
     for _, log_data in pairs(write_log_datas) do

@@ -274,6 +274,50 @@ function Auctionmgr.TakeDownProduct()
     Auctionmgr.take_down_auction_ids = {}
 end
 
+-- 通知异常按角色限频日志(不打印异常文本/整条日志/附件/SQL, 写日志失败亦不中断通知循环)
+local NOTIFY_ERR_WINDOW_SEC = 10
+local NOTIFY_ERR_MAX_PER_WINDOW = 5
+local notify_err_rate = {
+    seller = { win_ts = 0, count = 0, suppressed = 0 },
+    buyer = { win_ts = 0, count = 0, suppressed = 0 },
+}
+
+local function log_notify_exception(role, auction_id, log_id)
+    local ok_ts, now_ts = pcall(moon.time)
+    if not ok_ts or type(now_ts) ~= "number" then
+        now_ts = 0
+    end
+    local bucket = notify_err_rate[role]
+    if not bucket then
+        bucket = { win_ts = 0, count = 0, suppressed = 0 }
+        notify_err_rate[role] = bucket
+    end
+    local suppressed_prev = 0
+    if now_ts - bucket.win_ts >= NOTIFY_ERR_WINDOW_SEC then
+        suppressed_prev = bucket.suppressed
+        bucket.win_ts = now_ts
+        bucket.count = 0
+        bucket.suppressed = 0
+    end
+    if bucket.count < NOTIFY_ERR_MAX_PER_WINDOW then
+        bucket.count = bucket.count + 1
+        pcall(moon.error, string.format(
+            "[Auctionmgr.AddAuctionLog] notify_exception role=%s auction_id=%s log_id=%s suppressed=%d",
+            tostring(role), tostring(auction_id), tostring(log_id), suppressed_prev))
+    else
+        bucket.suppressed = bucket.suppressed + 1
+    end
+end
+
+local function notify_auction_log_user(role, uid, cmd, trade_log, ...)
+    local ok, sent = pcall(context.send_user, uid, cmd, trade_log, ...)
+    if ok then
+        -- sent == false/nil 沿用玩家离线等既有语义，不刷错误、不重试
+        return
+    end
+    log_notify_exception(role, trade_log and trade_log.auction_id, trade_log and trade_log.log_id)
+end
+
 function Auctionmgr.AddAuctionLog()
     local short_scope <close> = lock_auction_log()
 
@@ -287,8 +331,8 @@ function Auctionmgr.AddAuctionLog()
         Auctionmgr.now_log_id = Auctionmgr.now_log_id + 1
     end
     for _, trade_log in pairs(Auctionmgr.add_auction_logs) do
-        context.send_user(trade_log.seller_uid, "Auction.OnAuctionLogSaleMail", trade_log, true)
-        context.send_user(trade_log.buyer_uid, "Auction.OnAuctionLogBuyMail", trade_log)
+        notify_auction_log_user("seller", trade_log.seller_uid, "Auction.OnAuctionLogSaleMail", trade_log, true)
+        notify_auction_log_user("buyer", trade_log.buyer_uid, "Auction.OnAuctionLogBuyMail", trade_log)
     end
     Auctionmgr.add_auction_logs = {}
 end
