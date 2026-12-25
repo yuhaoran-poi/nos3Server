@@ -562,7 +562,7 @@ function ChosenTreasureChest.PBBuyChosenTreasureChestTicketReqCmd(req)
     end
 
     local bag_change_log = {}
-    local code = scripts.Bag.DealCoins(coins, bag_change_log)
+    local code = scripts.Bag.DealCoins(coins, bag_change_log, true)
     if code ~= ErrorCode.None then
         scripts.Bag.RollBackWithChange(bag_change_log)
         return reply(code, "购买失败")
@@ -626,7 +626,7 @@ function ChosenTreasureChest.PBGetChosenTreasureChestGiftReqCmd(req)
 
     local bag_change_log = {}
     local coins = { [cfg.ticket_id] = { coin_id = cfg.ticket_id, coin_count = num } }
-    local code = scripts.Bag.DealCoins(coins, bag_change_log)
+    local code = scripts.Bag.DealCoins(coins, bag_change_log, true)
     if code ~= ErrorCode.None then
         scripts.Bag.RollBackWithChange(bag_change_log)
         return reply(code, "发放失败")
