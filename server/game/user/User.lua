@@ -201,6 +201,28 @@ function User.Load(req)
         if req.ban_auction_ts and req.ban_auction_ts ~= now_attr.ban_auction_ts then
             now_attr.ban_auction_ts = req.ban_auction_ts
         end
+        -- 同步后台禁言状态(ban_chat_ts): 以后台落库字段为权威，确保离线解禁/缩短时长后重登立即生效
+        context.gm_ban_chat_ts = tonumber(req.ban_chat_ts) or 0
+        local login_now_ts = moon.time()
+        if context.gm_ban_chat_ts > login_now_ts then
+            now_attr.chat_ban = true
+            now_attr.chat_ban_time = context.gm_ban_chat_ts
+        else
+            -- 无有效后台禁言时：仅保留仍在有效期内且不超过防刷临时禁言上限的临时禁言，清除离线已解禁/过期的后台禁言残留
+            local temp_ban_cap = 60
+            if GameCfg.ChatChannelConfig and GameCfg.ChatChannelConfig[5] then
+                temp_ban_cap = tonumber(GameCfg.ChatChannelConfig[5].value) or 60
+            end
+            if now_attr.chat_ban then
+                local remain = (now_attr.chat_ban_time or 0) - login_now_ts
+                if remain <= 0 or remain > temp_ban_cap then
+                    now_attr.chat_ban = false
+                    now_attr.chat_ban_time = 0
+                end
+            else
+                now_attr.chat_ban_time = 0
+            end
+        end
 
         -- 强制整改超长昵称: 长度>10字符改为"违规昵称"+uid
         -- (该前缀玩家不可主动取, 见PBModNickNameReqCmd; 下方updateusernickname会随之落库)

@@ -565,6 +565,9 @@ Auth.Init = function()
             username VARCHAR(64) NOT NULL,
             password_hash CHAR(32) NOT NULL DEFAULT '',
             ban_end_ts BIGINT NOT NULL DEFAULT 0,
+            ban_trade_ts BIGINT NOT NULL DEFAULT 0,
+            ban_auction_ts BIGINT NOT NULL DEFAULT 0,
+            ban_chat_ts BIGINT NOT NULL DEFAULT 0,
             create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             last_login TIMESTAMP NULL,
             PRIMARY KEY (user_id),
@@ -575,6 +578,34 @@ Auth.Init = function()
     -- 不能用assert(ok)判断, 必须检查badresult标记
     if not ok or ok.badresult then
         error("Failed to create account table: " .. tostring(ok and ok.message or err))
+    end
+
+    -- 兼容老库: 若 account 表尚未包含 ban_chat_ts 列则自动补列，防止未手动执行迁移脚本时登录报错
+    local col_res, col_err = moon.call("lua", context.addr_db_game, [[
+        SELECT COUNT(1) AS cnt
+        FROM INFORMATION_SCHEMA.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE()
+          AND TABLE_NAME = 'account'
+          AND COLUMN_NAME = 'ban_chat_ts'
+    ]])
+    if not col_res or col_res.badresult then
+        error("Failed to check account.ban_chat_ts column: " .. tostring(col_res and col_res.message or col_err))
+    end
+    local col_cnt = tonumber(col_res[1] and col_res[1].cnt) or 0
+    if col_cnt == 0 then
+        local alter_res, alter_err = moon.call("lua", context.addr_db_game, [[
+            ALTER TABLE account
+            ADD COLUMN ban_chat_ts BIGINT NOT NULL DEFAULT 0 COMMENT '聊天禁言截止时间戳(秒)'
+        ]])
+        if not alter_res or alter_res.badresult then
+            -- 并发节点启动时若已被其他节点抢先添加(MySQL 1060 Duplicate column name)则忽略
+            local msg = tostring(alter_res and alter_res.message or alter_err)
+            if not (alter_res and tonumber(alter_res.errno) == 1060) and not string.find(msg, "Duplicate column", 1, true) then
+                error("Failed to add account.ban_chat_ts column: " .. msg)
+            end
+        else
+            moon.warn("Auth.Init auto-added account.ban_chat_ts column")
+        end
     end
 
     fishsteam.CheckFishSteam()
@@ -808,6 +839,7 @@ Auth.PBClientLoginReqCmd = function(req)
         req.is_demo = rows[1].is_demo
         req.ban_trade_ts = rows[1].ban_trade_ts or 0
         req.ban_auction_ts = rows[1].ban_auction_ts or 0
+        req.ban_chat_ts = rows[1].ban_chat_ts or 0
 
         -- 登录重载段并发限流: 前置校验(走保留连接)已完成, req.uid已确定,
         -- 仅对 doAuth(User.Load ~25条SQL+RPC)排队。
