@@ -435,6 +435,24 @@ function Room.PBDealApplyRoomReqCmd(req)
 end
 
 function Room.OnDealApplyRoomSync(sync_msg)
+    if sync_msg and sync_msg.deal_op == 1 and sync_msg.roomid and sync_msg.roomid > 0 then
+        if context.roomid and context.roomid ~= sync_msg.roomid then
+            moon.warn(string.format("OnDealApplyRoomSync stale uid:%d cur_room:%d sync_room:%s",
+                context.uid, context.roomid, tostring(sync_msg.roomid)))
+            return
+        end
+        local enter_seq = context.room_leave_seq or 0
+        context.roomid = sync_msg.roomid
+        moon.info("OnDealApplyRoomSync enter roomid", context.uid, context.roomid)
+        on_entered_room_local(context.roomid)
+        local left_during_sync = ((context.room_leave_seq or 0) > enter_seq)
+            and (context.last_left_roomid == sync_msg.roomid)
+        if left_during_sync or context.roomid ~= sync_msg.roomid then
+            moon.warn(string.format("OnDealApplyRoomSync aborted after leave uid:%d sync_room:%s cur_room:%s",
+                context.uid, tostring(sync_msg.roomid), tostring(context.roomid)))
+            return
+        end
+    end
     context.S2C(context.net_id, CmdCode["PBDealApplyRoomSyncCmd"], sync_msg, 0)
 end
 
