@@ -99,6 +99,35 @@ function Mailmgr.SetUserBants(user_id, ban_end_ts)
     return true
 end
 
+function Mailmgr.SetUserChatBants(user_id, ban_chat_ts)
+    user_id = math.tointeger(user_id)
+    ban_chat_ts = math.tointeger(ban_chat_ts)
+    if not user_id or user_id <= 0 then
+        return false, "invalid user_id"
+    end
+    if not ban_chat_ts or ban_chat_ts < 0 then
+        return false, "invalid ban_chat_ts"
+    end
+    local res, err = Database.setuserchatbants(context.addr_db_game, user_id, ban_chat_ts)
+    if not res or res.badresult then
+        local errmsg = tostring((res and res.message) or err or "db error")
+        moon.error(string.format("Mailmgr.SetUserChatBants db failed: uid=%d ban_chat_ts=%d err=%s",
+            user_id, ban_chat_ts, errmsg))
+        return false, errmsg
+    end
+    if res.affected_rows == 0 then
+        local check_res = moon.call("lua", context.addr_db_game,
+            string.format("SELECT user_id FROM mgame.account WHERE user_id = %d LIMIT 1;", user_id))
+        if not check_res or check_res.badresult or #check_res == 0 then
+            moon.warn(string.format("Mailmgr.SetUserChatBants user not found: uid=%d", user_id))
+            return false, "account not found"
+        end
+    end
+    context.send_user(user_id, "ChatProxy.GMBanChat", ban_chat_ts)
+    moon.info(string.format("Mailmgr.SetUserChatBants ok: uid=%d ban_chat_ts=%d", user_id, ban_chat_ts))
+    return true
+end
+
 function Mailmgr.Shutdown()
     -- for _, n in pairs(context.rooms) do
     --     socket.close(n.fd)

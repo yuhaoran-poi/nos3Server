@@ -119,6 +119,15 @@ function ChatProxy.PBChatReqCmd(req)
     local user_attr = scripts.UserModel.GetUserAttr()
     local DB = scripts.UserModel.Get()
     local now_ts = moon.time()
+    -- 优先校验后台禁言(mgame.account.ban_chat_ts，覆盖全部发言频道且无好友豁免)
+    local gm_ban_chat_ts = context.gm_ban_chat_ts or 0
+    if gm_ban_chat_ts > now_ts then
+        if not user_attr.chat_ban or (user_attr.chat_ban_time or 0) < gm_ban_chat_ts then
+            scripts.User.SetUserAttr({ chat_ban = true, chat_ban_time = gm_ban_chat_ts }, true)
+        end
+        context.R2C(CmdCode.PBChatRspCmd, { code = ErrorCode.ChatSilence }, req)
+        return { code = ErrorCode.ChatSilence }
+    end
     --是否处于禁言状态
     if user_attr.chat_ban and (user_attr.chat_ban_time or 0) <= now_ts then
         user_attr.chat_ban = false
@@ -292,8 +301,9 @@ function ChatProxy.PBChatReqCmd(req)
         if scope_entry and scope_entry.msg == cur_msg_key and (now_ts - scope_entry.ts) <= REPEAT_WINDOW_SEC then
             next_re_chat_cnt = (scope_entry.cnt or 0) + 1
             if next_re_chat_cnt > repeat_cnt then
+                local temp_end_ts = math.max(context.gm_ban_chat_ts or 0, now_ts + ban_time)
                 user_attr.chat_ban = true
-                user_attr.chat_ban_time = now_ts + ban_time
+                user_attr.chat_ban_time = temp_end_ts
                 context.chat_repeat_scopes[scope_key] = nil
                 context.R2C(CmdCode.PBChatRspCmd, { code = ErrorCode.ChatRepeat }, req)
                 return { code = ErrorCode.ChatRepeat }
@@ -325,8 +335,9 @@ function ChatProxy.PBChatReqCmd(req)
         end
         context.stranger_pm_history = valid_history
         if same_msg_target_cnt >= STRANGER_SAME_MSG_MAX_TARGETS then
+            local temp_end_ts = math.max(context.gm_ban_chat_ts or 0, now_ts + ban_time)
             user_attr.chat_ban = true
-            user_attr.chat_ban_time = now_ts + ban_time
+            user_attr.chat_ban_time = temp_end_ts
             context.stranger_pm_history = nil
             context.R2C(CmdCode.PBChatRspCmd, { code = ErrorCode.ChatRepeat }, req)
             return { code = ErrorCode.ChatRepeat }
@@ -468,6 +479,23 @@ function ChatProxy.PushHistoryMsgs()
             context.S2C(net_id, CmdCode.PBChatSynCmd, { infos = all_infos }, 0)
         end
     end)
+end
+
+function ChatProxy.GMBanChat(ban_chat_ts)
+    ban_chat_ts = math.tointeger(ban_chat_ts) or 0
+    local now_ts = moon.time()
+    context.gm_ban_chat_ts = ban_chat_ts
+    if ban_chat_ts > now_ts then
+        scripts.User.SetUserAttr({ chat_ban = true, chat_ban_time = ban_chat_ts }, true)
+    else
+        context.re_chat_cnt = 0
+        context.chat_repeat_scopes = nil
+        context.stranger_pm_history = nil
+        scripts.User.SetUserAttr({ chat_ban = false, chat_ban_time = 0 }, true)
+    end
+    moon.info(string.format("ChatProxy.GMBanChat uid=%s ban_chat_ts=%d now=%d",
+        tostring(context.uid), ban_chat_ts, now_ts))
+    return true
 end
 
 function ChatProxy.Offline()

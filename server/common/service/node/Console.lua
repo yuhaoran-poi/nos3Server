@@ -111,6 +111,8 @@ Command List:
 	add_grade_score <uid> <count> #增加段位积分. 1234567 999 给玩家1234567增加999段位积分
 	set_user_bants <uid> <ban_end_ts> #设置玩家封禁时间. set_user_bants 1234567 3600 给玩家1234567封禁3600秒后解封
 	free_user_ban <uid> #解封玩家. free_user_ban 1234567 解封玩家1234567
+	set_chat_ban <uid> <duration_sec> #禁言玩家聊天(秒，0=解禁). set_chat_ban 1234567 3600 给玩家1234567禁言3600秒
+	free_chat_ban <uid> #解除玩家聊天禁言. free_chat_ban 1234567
 	trigger_mission <uid> <cond_id> (params) (change_cnt) #触发任务埋点. 1234567 44 "{}" 1 给玩家1234567触发条件44埋点增加1次, params为json数组如"[5,0]"
 	add_week_score <uid> <activity_id> <count> #增加周天轮转活动积分(仅当周活动, 可负数扣减). 1234567 7001 999 给玩家1234567的7001活动加999积分
 	finish_antique_equip <uid> #一键仓库古董装备开光/鉴定满(测试). U1234567 finish_antique_equip: 堆叠古董转换+鉴定满, 装备开光满词条拉满
@@ -990,6 +992,41 @@ function Console.set_auction_ban(uid, ban_end_ts)
 	else
 		return Response(444, "Failed", uid)
 	end
+end
+
+function Console.set_chat_ban(uid, duration_sec)
+	uid = math.tointeger(uid)
+	duration_sec = math.tointeger(duration_sec)
+	if not uid or uid <= 0 then
+		return Response(444, "Invalid uid", tostring(uid))
+	end
+	if not duration_sec or duration_sec < 0 then
+		return Response(444, "Invalid duration_sec", tostring(duration_sec))
+	end
+	local ban_chat_ts = duration_sec == 0 and 0 or (moon.time() + duration_sec)
+	local res, err = clusterd.call(3999, "mailmgr", "Mailmgr.SetUserChatBants", uid, ban_chat_ts)
+	if err then
+		return Response(444, tostring(err), { uid = uid, ban_chat_ts = ban_chat_ts })
+	end
+	if res then
+		return Response(0, "OK", { uid = uid, ban_chat_ts = ban_chat_ts })
+	end
+	return Response(444, "Failed", { uid = uid, ban_chat_ts = ban_chat_ts })
+end
+
+function Console.free_chat_ban(uid)
+	uid = math.tointeger(uid)
+	if not uid or uid <= 0 then
+		return Response(444, "Invalid uid", tostring(uid))
+	end
+	local res, err = clusterd.call(3999, "mailmgr", "Mailmgr.SetUserChatBants", uid, 0)
+	if err then
+		return Response(444, tostring(err), { uid = uid, ban_chat_ts = 0 })
+	end
+	if res then
+		return Response(0, "OK", { uid = uid, ban_chat_ts = 0 })
+	end
+	return Response(444, "Failed", { uid = uid, ban_chat_ts = 0 })
 end
 
 -- GM强制结束指定房间(解卡死号): 参数为roomid或uid(二选一, 传uid时经uid_roomid定位)

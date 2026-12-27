@@ -201,6 +201,28 @@ function User.Load(req)
         if req.ban_auction_ts and req.ban_auction_ts ~= now_attr.ban_auction_ts then
             now_attr.ban_auction_ts = req.ban_auction_ts
         end
+        -- 同步后台禁言状态(ban_chat_ts): 以后台落库字段为权威，确保离线解禁/缩短时长后重登立即生效
+        context.gm_ban_chat_ts = tonumber(req.ban_chat_ts) or 0
+        local login_now_ts = moon.time()
+        if context.gm_ban_chat_ts > login_now_ts then
+            now_attr.chat_ban = true
+            now_attr.chat_ban_time = context.gm_ban_chat_ts
+        else
+            -- 无有效后台禁言时：仅保留仍在有效期内且不超过防刷临时禁言上限的临时禁言，清除离线已解禁/过期的后台禁言残留
+            local temp_ban_cap = 60
+            if GameCfg.ChatChannelConfig and GameCfg.ChatChannelConfig[5] then
+                temp_ban_cap = tonumber(GameCfg.ChatChannelConfig[5].value) or 60
+            end
+            if now_attr.chat_ban then
+                local remain = (now_attr.chat_ban_time or 0) - login_now_ts
+                if remain <= 0 or remain > temp_ban_cap then
+                    now_attr.chat_ban = false
+                    now_attr.chat_ban_time = 0
+                end
+            else
+                now_attr.chat_ban_time = 0
+            end
+        end
 
         -- 强制整改超长昵称: 长度>10字符改为"违规昵称"+uid
         -- (该前缀玩家不可主动取, 见PBModNickNameReqCmd; 下方updateusernickname会随之落库)
@@ -2741,46 +2763,91 @@ end
 --     -- 读取皮肤礼包表
 -- end
 
-function User.Composite(composite_cfg, add_roles, add_items, com_item_list)
+local MAX_COMPOSITE_CNT_HARD_LIMIT = 9999
+
+local function build_composite_weight_cache(composite_cfg)
+    if not composite_cfg or not composite_cfg.weight then
+        return nil
+    end
+    local entries = {}
+    local total = 0
+    for id, weight in pairs(composite_cfg.weight) do
+        if weight and weight > 0 then
+            total = total + weight
+            table.insert(entries, { id = id, acc = total })
+        end
+    end
+    if total <= 0 then
+        return nil
+    end
+    return { total = total, entries = entries }
+end
+
+local function pick_weighted_composite_id(weight_cache)
+    local entries = weight_cache.entries
+    local target = math.random(1, weight_cache.total)
+    local lo, hi = 1, #entries
+    while lo < hi do
+        local mid = math.floor((lo + hi) / 2)
+        if entries[mid].acc < target then
+            lo = mid + 1
+        else
+            hi = mid
+        end
+    end
+    return entries[lo] and entries[lo].id or nil
+end
+
+function User.Composite(composite_cfg, add_roles, add_items, com_item_list, weight_cache)
     local random_rate = math.random(1, 10000)
     if random_rate > composite_cfg.rate then
         return { code = ErrorCode.CompositeFail, error = "合成失败" }
     end
 
-    local total_weight = 0
-    if composite_cfg.weight then
-        for id, weight in pairs(composite_cfg.weight) do
-            total_weight = total_weight + weight
+    local use_weight = false
+    local picked_id = nil
+    if weight_cache and weight_cache.total and weight_cache.total > 0 then
+        use_weight = true
+        picked_id = pick_weighted_composite_id(weight_cache)
+    else
+        local total_weight = 0
+        if composite_cfg.weight then
+            for id, weight in pairs(composite_cfg.weight) do
+                total_weight = total_weight + weight
+            end
+        end
+        if total_weight > 0 then
+            use_weight = true
+            local random_weight = math.random(1, total_weight)
+            for id, weight in pairs(composite_cfg.weight) do
+                random_weight = random_weight - weight
+                if random_weight <= 0 then
+                    picked_id = id
+                    break
+                end
+            end
         end
     end
 
-    if total_weight > 0 then
-        local random_weight = math.random(1, total_weight)
-        for id, weight in pairs(composite_cfg.weight) do
-            random_weight = random_weight - weight
-            if random_weight <= 0 then
-                if composite_cfg.item_id[id] then
-                    if RoleDef.RoleDefine.RoleID.Start <= id
-                        and id <= RoleDef.RoleDefine.RoleID.End then
-                        if add_roles[id] then
-                            return { code = ErrorCode.RoleExist, error = "角色已拥有" }
-                        else
-                            add_roles[id] = 1
-                        end
-                    else
-                        if not add_items[id] then
-                            add_items[id] = {
-                                id = id,
-                                count = 0,
-                                pos = 0,
-                            }
-                        end
-                        add_items[id].count = add_items[id].count + composite_cfg.item_id[id]
-                        table.insert(com_item_list, id)
-                    end
+    if use_weight then
+        if picked_id and composite_cfg.item_id[picked_id] then
+            if RoleDef.RoleDefine.RoleID.Start <= picked_id
+                and picked_id <= RoleDef.RoleDefine.RoleID.End then
+                if add_roles[picked_id] then
+                    return { code = ErrorCode.RoleExist, error = "角色已拥有" }
+                else
+                    add_roles[picked_id] = 1
                 end
-
-                break
+            else
+                if not add_items[picked_id] then
+                    add_items[picked_id] = {
+                        id = picked_id,
+                        count = 0,
+                        pos = 0,
+                    }
+                end
+                add_items[picked_id].count = add_items[picked_id].count + composite_cfg.item_id[picked_id]
+                table.insert(com_item_list, picked_id)
             end
         end
     else
@@ -2892,11 +2959,15 @@ function User.PBSureCompositeReqCmd(req)
         composite_cnt = req.msg.composite_cnt or 0,
     }
     local composite_cfg = GameCfg.Composite[req.msg.composite_id]
-    if not composite_cfg
-        or req.msg.composite_cnt < 0
-        or req.msg.composite_cnt > composite_cfg.max_num then
+    if not composite_cfg then
         rsp_msg.code = ErrorCode.ConfigError
         rsp_msg.error = "配置不存在"
+        return context.S2C(context.net_id, CmdCode.PBSureCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
+    end
+    local effective_max = math.min(composite_cfg.max_num or 1, MAX_COMPOSITE_CNT_HARD_LIMIT)
+    if req.msg.composite_cnt <= 0 or req.msg.composite_cnt > effective_max then
+        rsp_msg.code = ErrorCode.ParamInvalid
+        rsp_msg.error = "超出单次最大合成数量"
         return context.S2C(context.net_id, CmdCode.PBSureCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
     end
     -- 镇山之宝跳过配方检测（item_id在1016000-1016499范围内）
@@ -3130,11 +3201,15 @@ function User.PBRandomCompositeReqCmd(req)
         add_items = {},
     }
     local composite_cfg = GameCfg.RandomComposite[req.msg.composite_id]
-    if not composite_cfg
-        or req.msg.composite_cnt < 0
-        or req.msg.composite_cnt > composite_cfg.max_num then
+    if not composite_cfg then
         rsp_msg.code = ErrorCode.ConfigError
         rsp_msg.error = "配置不存在"
+        return context.S2C(context.net_id, CmdCode.PBRandomCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
+    end
+    local effective_max = math.min(composite_cfg.max_num or 1, MAX_COMPOSITE_CNT_HARD_LIMIT)
+    if req.msg.composite_cnt <= 0 or req.msg.composite_cnt > effective_max then
+        rsp_msg.code = ErrorCode.ParamInvalid
+        rsp_msg.error = "超出单次最大合成数量"
         return context.S2C(context.net_id, CmdCode.PBRandomCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
     end
 
@@ -3157,8 +3232,9 @@ function User.PBRandomCompositeReqCmd(req)
     local add_roles = {}
     local add_items = {}
     local com_item_list = {}
+    local weight_cache = build_composite_weight_cache(composite_cfg)
     for i = 1, req.msg.composite_cnt do
-        local composite_ret = User.Composite(composite_cfg, add_roles, add_items, com_item_list)
+        local composite_ret = User.Composite(composite_cfg, add_roles, add_items, com_item_list, weight_cache)
         if composite_ret.code ~= ErrorCode.None
             and composite_ret.code ~= ErrorCode.CompositeFail then
             rsp_msg.code = composite_ret.code
