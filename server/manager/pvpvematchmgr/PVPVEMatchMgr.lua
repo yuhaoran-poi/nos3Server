@@ -1223,6 +1223,39 @@ function PVPVEMatchMgr.PlayEnd(msg)
         end
         m.escrow.state = "SETTLED"
         save_escrow(mid, m.escrow)
+
+        -- 按同 squad_id 分组上报 friendmgr 记录最近同玩与结算 PVPVE 好友亲密度（严禁跨小队）
+        local squad_payloads = {}
+        for _, sq in ipairs(m.squads or {}) do
+            local members = {}
+            for _, tk in ipairs(sq.tickets or {}) do
+                for _, p in ipairs(tk.players or {}) do
+                    local puid = tonumber(p.uid) or 0
+                    if puid > 0 then
+                        local entry = m.escrow and m.escrow.entries and m.escrow.entries[tostring(puid)]
+                        local evac = (entry and entry.settled == true) or not (m.exited_uids and m.exited_uids[puid])
+                        table.insert(members, { uid = puid, evacuated = evac })
+                    end
+                end
+            end
+            if #members >= 2 then
+                table.insert(squad_payloads, { members = members })
+            end
+        end
+        if #squad_payloads > 0 then
+            local addr_fm = moon.queryservice("friendmgr")
+            if addr_fm and addr_fm ~= 0 then
+                local diff = (m.pool_id == "5001_2") and 2 or 1
+                moon.send("lua", addr_fm, "Friendmgr.OnMatchFinished", {
+                    is_pvpve = true,
+                    game_mode = PvpveLogic.GAME_MODE_ID or 6,
+                    chapter = PvpveLogic.CHAPTER_ID or 5001,
+                    difficulty = diff,
+                    duration_sec = 0,
+                    squads = squad_payloads,
+                })
+            end
+        end
     end
 
     -- Wake up every player still attached to this match so nobody soft-locks with context.match_id ~= nil

@@ -3,8 +3,53 @@ import "user.proto";
 
 message PBFriendData
 {
-    int64 uid			= 1;
-    string notes		= 2;    //备注
+    int64 uid                  = 1;
+    string notes               = 2;  //备注
+    int32 intimacy             = 3;  //亲密度(永不衰减)
+    int32 week_intimacy        = 4;  //本周对局已获亲密度
+    int32 relation_type        = 5;  //亲密关系类型 0=无 1=道侣 2=金兰 3=挚友
+    int32 relation_level       = 6;  //亲密关系等级 0~4
+    int64 relation_create_time = 7;  //建立关系时间戳
+    int64 unbind_expire_time   = 8;  //单方申请解除自动生效时间戳(0=无)
+    int64 unbind_requester_uid = 9;  //发起解除方uid(0=无)
+    bool  gifted_today         = 10; //今日是否已免费互赠香火
+    bool  show_on_card         = 11; //是否在个人名片展示该关系
+}
+
+message PBFriendRelationApplyData
+{
+    int64 uid           = 1;
+    int32 relation_type = 2; //1=道侣 2=金兰 3=挚友
+    int64 apply_time    = 3;
+    string nick_name    = 4;
+    int32 head_icon     = 5;
+    int32 head_frame    = 6;
+}
+
+message PBRecentPlayerData
+{
+    int64 uid           = 1;
+    string nick_name    = 2;
+    int32 head_icon     = 3;
+    int32 head_frame    = 4;
+    int32 account_level = 5;
+    string guild_name   = 6;
+    int32 game_mode     = 7;
+    int32 chapter       = 8;
+    int32 difficulty    = 9;
+    int64 play_time     = 10;
+}
+
+message PBFriendRelationPublicItem
+{
+    int64 uid           = 1;
+    string nick_name    = 2;
+    int32 head_icon     = 3;
+    int32 head_frame    = 4;
+    int32 relation_type = 5;
+    int32 relation_level= 6;
+    int32 intimacy      = 7;
+    bool  show_on_card  = 8;
 }
 
 message PBApplyFriendData
@@ -30,9 +75,12 @@ message PBFriendGroupData
 
 message PBUserFriendDatas
 {
-    map<int32, PBFriendGroupData> friend_groups     = 1; //好友分组 有key则执行PBFriendGroupData更新
-    map<int64, PBApplyFriendData> apply_friends     = 2; //申请好友 有key则执行覆盖
-    map<int64, PBFriendData> black_list             = 3; //黑名单   有key则执行覆盖
+    map<int32, PBFriendGroupData> friend_groups          = 1; //好友分组 有key则执行PBFriendGroupData更新
+    map<int64, PBApplyFriendData> apply_friends          = 2; //申请好友 有key则执行覆盖
+    map<int64, PBFriendData> black_list                  = 3; //黑名单   有key则执行覆盖
+    map<int64, PBFriendRelationApplyData> relation_applies = 4; //待处理亲密关系申请
+    repeated PBRecentPlayerData recent_players           = 5; //最近同玩列表(仅同队PVE/PVPVE,最多20条)
+    int32 relation_privacy                               = 6; //0=允许他人查看亲密关系 1=隐藏
 }
 
 // 客户端请求好友数据
@@ -198,6 +246,144 @@ message PBFriendCreateGroupRspCmd
     int64 uid = 3;
     int32 group_id = 4;
     string group_name = 5;
+}
+
+// 每日免费一键互赠香火(+2亲密)
+message PBFriendDailyGiftReqCmd
+{
+    int64 uid        = 1;
+    int64 target_uid = 2;
+}
+
+message PBFriendDailyGiftRspCmd
+{
+    int32 code         = 1;
+    string error       = 2;
+    int64 uid          = 3;
+    int64 target_uid   = 4;
+    int32 add_intimacy = 5;
+    int32 new_intimacy = 6;
+}
+
+// 赠送亲密道具
+message PBFriendSendGiftReqCmd
+{
+    int64 uid        = 1;
+    int64 target_uid = 2;
+    int32 item_id    = 3;
+    int32 count      = 4;
+}
+
+message PBFriendSendGiftRspCmd
+{
+    int32 code         = 1;
+    string error       = 2;
+    int64 uid          = 3;
+    int64 target_uid   = 4;
+    int32 item_id      = 5;
+    int32 count        = 6;
+    int32 add_intimacy = 7;
+    int32 new_intimacy = 8;
+}
+
+// 申请建立亲密关系
+message PBFriendApplyRelationReqCmd
+{
+    int64 uid           = 1;
+    int64 target_uid    = 2;
+    int32 relation_type = 3; // 1=道侣 2=金兰 3=挚友
+}
+
+message PBFriendApplyRelationRspCmd
+{
+    int32 code          = 1;
+    string error        = 2;
+    int64 uid           = 3;
+    int64 target_uid    = 4;
+    int32 relation_type = 5;
+}
+
+// 处理亲密关系申请
+message PBFriendDealRelationApplyReqCmd
+{
+    int64 uid       = 1;
+    int64 quest_uid = 2;
+    int32 deal_type = 3; // 1=同意 2=拒绝
+}
+
+message PBFriendDealRelationApplyRspCmd
+{
+    int32 code          = 1;
+    string error        = 2;
+    int64 uid           = 3;
+    int64 quest_uid     = 4;
+    int32 deal_type     = 5;
+    int32 relation_type = 6;
+}
+
+// 解除/撤销亲密关系
+message PBFriendUnbindRelationReqCmd
+{
+    int64 uid        = 1;
+    int64 target_uid = 2;
+    int32 op_type    = 3; // 1=发起或同意解除 2=撤销己方解除申请
+}
+
+message PBFriendUnbindRelationRspCmd
+{
+    int32 code               = 1;
+    string error             = 2;
+    int64 uid                = 3;
+    int64 target_uid         = 4;
+    int32 op_type            = 5;
+    int64 unbind_expire_time = 6; // 0=已立即解除 >0=等待自动生效时间戳
+}
+
+// 设置亲密关系隐私或名片展示
+message PBFriendSetRelationShowReqCmd
+{
+    int64 uid              = 1;
+    int32 set_type         = 2; // 1=设置总隐私开关(relation_privacy) 2=设置某好友名片展示(target_uid+show_on_card)
+    int32 relation_privacy = 3; // 0=公开 1=隐藏
+    int64 target_uid       = 4;
+    bool  show_on_card     = 5;
+}
+
+message PBFriendSetRelationShowRspCmd
+{
+    int32 code             = 1;
+    string error           = 2;
+    int64 uid              = 3;
+    int32 relation_privacy = 4;
+    int64 target_uid       = 5;
+    bool  show_on_card     = 6;
+}
+
+// 查看自己或他人的个人资料「亲密关系」页签
+message PBFriendGetRelationProfileReqCmd
+{
+    int64 uid        = 1;
+    int64 target_uid = 2;
+}
+
+message PBFriendGetRelationProfileRspCmd
+{
+    int32 code                                    = 1;
+    string error                                  = 2;
+    int64 target_uid                              = 3;
+    int32 relation_privacy                        = 4; // 0=公开 1=隐藏
+    repeated PBFriendRelationPublicItem relations = 5;
+}
+
+// 亲密度与关系实时变化通知(结算+亲密/对方赠礼/建交/解除)
+message PBFriendIntimacyChangeSyncCmd
+{
+    int64 target_uid     = 1;
+    int32 add_intimacy   = 2;
+    int32 new_intimacy   = 3;
+    int32 relation_type  = 4;
+    int32 relation_level = 5;
+    int32 reason         = 6; // 1=PVE结算 2=PVPVE结算 3=每日互赠 4=道具送礼 5=关系变更
 }
 
 // 删除分组

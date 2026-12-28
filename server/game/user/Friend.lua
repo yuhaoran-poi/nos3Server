@@ -9,6 +9,8 @@ local Database = common.Database
 local ProtoEnum = require("tools.ProtoEnum")
 local UserAttrDef = require("common.def.UserAttrDef")
 local FriendDef = require("common.def.FriendDef")
+local BagDef = require("common.def.BagDef")
+local ItemDef = require("common.def.ItemDef")
 local UserAttrLogic = require("common.logic.UserAttrLogic")
 
 ---@type user_context
@@ -239,18 +241,65 @@ function Friend.LoadFriends()
     return friends_data
 end
 
+local function build_friends_payload_with_intimacy(friends)
+    local snap, err = clusterd.call(3999, "friendmgr", "Friendmgr.GetUserIntimacySnapshot", context.uid)
+    if err or type(snap) ~= "table" then
+        return friends
+    end
+
+    local pairs_map = snap.pairs or {}
+    local out_groups = {}
+    for group_id, group_data in pairs(friends.friend_groups or {}) do
+        local out_gf = {}
+        for fuid, fdata in pairs(group_data.group_friends or {}) do
+            local p = pairs_map[fuid]
+            out_gf[fuid] = {
+                uid = fdata.uid or fuid,
+                notes = fdata.notes or "",
+                intimacy = p and p.intimacy or 0,
+                week_intimacy = p and p.week_intimacy or 0,
+                relation_type = p and p.relation_type or 0,
+                relation_level = p and p.relation_level or 0,
+                relation_create_time = p and p.relation_create_time or 0,
+                unbind_expire_time = p and p.unbind_expire_time or 0,
+                unbind_requester_uid = p and p.unbind_requester_uid or 0,
+                gifted_today = p and p.gifted_today or false,
+                show_on_card = p and p.show_on_card or false,
+            }
+        end
+        out_groups[group_id] = {
+            group_id = group_data.group_id or group_id,
+            group_name = group_data.group_name or "",
+            group_friends = out_gf,
+        }
+    end
+
+    return {
+        friend_groups = out_groups,
+        apply_friends = friends.apply_friends or {},
+        black_list = friends.black_list or {},
+        relation_applies = snap.relation_applies or {},
+        recent_players = snap.recent_players or {},
+        relation_privacy = snap.relation_privacy or 0,
+    }
+end
+
 function Friend.SyncFriends(friends, sync_friend, sync_apply, sync_black, update_uids)
     if not friends then
         return
     end
 
+    local enriched = sync_friend and build_friends_payload_with_intimacy(friends) or nil
     local update_msg = {
         friend_datas = {},
         friends_simple_attr = {},
     }
 
-    if sync_friend then
-        update_msg.friend_datas.friend_groups = friends.friend_groups
+    if sync_friend and enriched then
+        update_msg.friend_datas.friend_groups = enriched.friend_groups
+        update_msg.friend_datas.relation_applies = enriched.relation_applies
+        update_msg.friend_datas.recent_players = enriched.recent_players
+        update_msg.friend_datas.relation_privacy = enriched.relation_privacy
         if table.size(update_uids) > 0 then
             local users_attr = UserAttrLogic.QueryOtherUsersSimpleAttr(context, update_uids)
             if users_attr then
@@ -269,6 +318,17 @@ function Friend.SyncFriends(friends, sync_friend, sync_apply, sync_black, update
     end
 
     context.S2C(context.net_id, CmdCode["PBFriendSyncCmd"], update_msg, 0)
+end
+
+function Friend.OnIntimacyChanged(sync_data)
+    if type(sync_data) ~= "table" then
+        return
+    end
+    context.S2C(context.net_id, CmdCode["PBFriendIntimacyChangeSyncCmd"], sync_data, 0)
+    local friends = scripts.UserModel.GetFriends()
+    if friends then
+        Friend.SyncFriends(friends, true, false, false, {})
+    end
 end
 
 function Friend.DelFriend(friends, del_uid)
@@ -565,11 +625,12 @@ function Friend.PBGetFriendInfoReqCmd(req)
             { code = ErrorCode.ServerInternalError, error = "数据加载出错", uid = context.uid }, req.msg_context.stub_id)
     end
 
+    local enriched = build_friends_payload_with_intimacy(friends)
     local rsp_msg = {
         code = ErrorCode.None,
         error = "",
         uid = req.msg.uid,
-        friend_datas = friends,
+        friend_datas = enriched,
     }
     local friend_uids = {}
     for group_id, group_data in pairs(friends.friend_groups) do
@@ -1039,6 +1100,252 @@ function Friend.PBFriendSetGroupNameReqCmd(req)
     return context.S2C(context.net_id, CmdCode.PBFriendSetGroupNameRspCmd,
         { code = ErrorCode.None, error = "", uid = context.uid, group_id = req.msg.group_id or 0,
             group_name = req.msg.group_name or "" }, req.msg_context.stub_id)
+end
+
+-- 每日免费一键互赠香火(+2亲密)
+function Friend.PBFriendDailyGiftReqCmd(req)
+    local target_uid = req.msg.target_uid or 0
+    if context.uid ~= req.msg.uid or target_uid <= 0 or target_uid == context.uid then
+        return context.S2C(context.net_id, CmdCode.PBFriendDailyGiftRspCmd,
+            { code = ErrorCode.ParamInvalid, error = "无效请求参数", uid = context.uid, target_uid = target_uid },
+            req.msg_context.stub_id)
+    end
+    local res, err = clusterd.call(3999, "friendmgr", "Friendmgr.DailyGift", {
+        uid = context.uid,
+        target_uid = target_uid,
+    })
+    if err or not res then
+        return context.S2C(context.net_id, CmdCode.PBFriendDailyGiftRspCmd,
+            { code = ErrorCode.ServerInternalError, error = "服务异常", uid = context.uid, target_uid = target_uid },
+            req.msg_context.stub_id)
+    end
+    return context.S2C(context.net_id, CmdCode.PBFriendDailyGiftRspCmd, {
+        code = res.code or ErrorCode.None,
+        error = res.error or "",
+        uid = context.uid,
+        target_uid = target_uid,
+        add_intimacy = res.add_intimacy or 0,
+        new_intimacy = res.new_intimacy or 0,
+    }, req.msg_context.stub_id)
+end
+
+-- 赠送亲密道具
+function Friend.PBFriendSendGiftReqCmd(req)
+    local target_uid = req.msg.target_uid or 0
+    local item_id = req.msg.item_id or 0
+    local count = req.msg.count or 0
+    if context.uid ~= req.msg.uid or target_uid <= 0 or target_uid == context.uid or item_id <= 0 or count <= 0 then
+        return context.S2C(context.net_id, CmdCode.PBFriendSendGiftRspCmd,
+            { code = ErrorCode.ParamInvalid, error = "无效请求参数", uid = context.uid, target_uid = target_uid, item_id = item_id, count = count },
+            req.msg_context.stub_id)
+    end
+    if not Friend.IsFriend(target_uid) then
+        return context.S2C(context.net_id, CmdCode.PBFriendSendGiftRspCmd,
+            { code = ErrorCode.ParamInvalid, error = "对方不是您的好友", uid = context.uid, target_uid = target_uid, item_id = item_id, count = count },
+            req.msg_context.stub_id)
+    end
+
+    local unit_val = FriendDef.DefaultGiftIntimacy[item_id] or 0
+    local item_cfg = GameCfg.Item and GameCfg.Item[item_id]
+    if unit_val <= 0 and item_cfg and item_cfg.intimacy_value and item_cfg.intimacy_value > 0 then
+        unit_val = item_cfg.intimacy_value
+    end
+    if unit_val <= 0 then
+        return context.S2C(context.net_id, CmdCode.PBFriendSendGiftRspCmd,
+            { code = ErrorCode.ParamInvalid, error = "该道具不是亲密礼物", uid = context.uid, target_uid = target_uid, item_id = item_id, count = count },
+            req.msg_context.stub_id)
+    end
+
+    local bag_change_log = {}
+    local cost_items = { [item_id] = count }
+    local err_check = scripts.Bag.CheckItemsEnough(BagDef.BagType.Cangku, cost_items, {})
+    if err_check ~= ErrorCode.None then
+        return context.S2C(context.net_id, CmdCode.PBFriendSendGiftRspCmd,
+            { code = err_check, error = "亲密礼物道具不足", uid = context.uid, target_uid = target_uid, item_id = item_id, count = count },
+            req.msg_context.stub_id)
+    end
+    local err_del = scripts.Bag.DelItems(BagDef.BagType.Cangku, cost_items, {}, bag_change_log)
+    if err_del ~= ErrorCode.None then
+        scripts.Bag.RollBackWithChange(bag_change_log)
+        return context.S2C(context.net_id, CmdCode.PBFriendSendGiftRspCmd,
+            { code = err_del, error = "扣除亲密礼物失败", uid = context.uid, target_uid = target_uid, item_id = item_id, count = count },
+            req.msg_context.stub_id)
+    end
+
+    local add_intimacy = unit_val * count
+    local res, err = clusterd.call(3999, "friendmgr", "Friendmgr.SendItemGift", {
+        uid = context.uid,
+        target_uid = target_uid,
+        add_intimacy = add_intimacy,
+    })
+    if err or not res or (res.code and res.code ~= ErrorCode.None) then
+        scripts.Bag.RollBackWithChange(bag_change_log)
+        return context.S2C(context.net_id, CmdCode.PBFriendSendGiftRspCmd,
+            { code = (res and res.code) or ErrorCode.ServerInternalError, error = (res and res.error) or "服务异常", uid = context.uid, target_uid = target_uid, item_id = item_id, count = count },
+            req.msg_context.stub_id)
+    end
+    scripts.Bag.SaveAndLog(bag_change_log, (ItemDef.ChangeReason and ItemDef.ChangeReason.UseItem) or 0, target_uid)
+    return context.S2C(context.net_id, CmdCode.PBFriendSendGiftRspCmd, {
+        code = res.code or ErrorCode.None,
+        error = res.error or "",
+        uid = context.uid,
+        target_uid = target_uid,
+        item_id = item_id,
+        count = count,
+        add_intimacy = res.add_intimacy or 0,
+        new_intimacy = res.new_intimacy or 0,
+    }, req.msg_context.stub_id)
+end
+
+-- 申请建立亲密关系
+function Friend.PBFriendApplyRelationReqCmd(req)
+    local target_uid = req.msg.target_uid or 0
+    local rel_type = req.msg.relation_type or 0
+    if context.uid ~= req.msg.uid or target_uid <= 0 or target_uid == context.uid or not FriendDef.IsValidRelationType(rel_type) then
+        return context.S2C(context.net_id, CmdCode.PBFriendApplyRelationRspCmd,
+            { code = ErrorCode.ParamInvalid, error = "无效请求参数", uid = context.uid, target_uid = target_uid, relation_type = rel_type },
+            req.msg_context.stub_id)
+    end
+    local user_attr = scripts.UserModel.GetUserAttr() or {}
+    local res, err = clusterd.call(3999, "friendmgr", "Friendmgr.ApplyRelation", {
+        uid = context.uid,
+        target_uid = target_uid,
+        relation_type = rel_type,
+        nick_name = user_attr.nick_name or "",
+        head_icon = user_attr.head_icon or 0,
+        head_frame = user_attr.head_frame or 0,
+    })
+    if err or not res then
+        return context.S2C(context.net_id, CmdCode.PBFriendApplyRelationRspCmd,
+            { code = ErrorCode.ServerInternalError, error = "服务异常", uid = context.uid, target_uid = target_uid, relation_type = rel_type },
+            req.msg_context.stub_id)
+    end
+    return context.S2C(context.net_id, CmdCode.PBFriendApplyRelationRspCmd, {
+        code = res.code or ErrorCode.None,
+        error = res.error or "",
+        uid = context.uid,
+        target_uid = target_uid,
+        relation_type = rel_type,
+    }, req.msg_context.stub_id)
+end
+
+-- 处理亲密关系申请
+function Friend.PBFriendDealRelationApplyReqCmd(req)
+    local quest_uid = req.msg.quest_uid or 0
+    local deal_type = req.msg.deal_type or 0
+    if context.uid ~= req.msg.uid or quest_uid <= 0 or (deal_type ~= 1 and deal_type ~= 2) then
+        return context.S2C(context.net_id, CmdCode.PBFriendDealRelationApplyRspCmd,
+            { code = ErrorCode.ParamInvalid, error = "无效请求参数", uid = context.uid, quest_uid = quest_uid, deal_type = deal_type },
+            req.msg_context.stub_id)
+    end
+    local res, err = clusterd.call(3999, "friendmgr", "Friendmgr.DealRelationApply", {
+        uid = context.uid,
+        quest_uid = quest_uid,
+        deal_type = deal_type,
+    })
+    if err or not res then
+        return context.S2C(context.net_id, CmdCode.PBFriendDealRelationApplyRspCmd,
+            { code = ErrorCode.ServerInternalError, error = "服务异常", uid = context.uid, quest_uid = quest_uid, deal_type = deal_type },
+            req.msg_context.stub_id)
+    end
+    local friends = scripts.UserModel.GetFriends()
+    if friends and res.code == ErrorCode.None and deal_type == 2 then
+        -- 同意时由 Friendmgr.notify_intimacy_change 统一触发双向 SyncFriends，仅拒绝时本地同步清除申请红点
+        Friend.SyncFriends(friends, true, false, false, {})
+    end
+    return context.S2C(context.net_id, CmdCode.PBFriendDealRelationApplyRspCmd, {
+        code = res.code or ErrorCode.None,
+        error = res.error or "",
+        uid = context.uid,
+        quest_uid = quest_uid,
+        deal_type = deal_type,
+        relation_type = res.relation_type or 0,
+    }, req.msg_context.stub_id)
+end
+
+-- 解除/撤销亲密关系
+function Friend.PBFriendUnbindRelationReqCmd(req)
+    local target_uid = req.msg.target_uid or 0
+    local op_type = req.msg.op_type or 1
+    if context.uid ~= req.msg.uid or target_uid <= 0 or (op_type ~= 1 and op_type ~= 2) then
+        return context.S2C(context.net_id, CmdCode.PBFriendUnbindRelationRspCmd,
+            { code = ErrorCode.ParamInvalid, error = "无效请求参数", uid = context.uid, target_uid = target_uid, op_type = op_type },
+            req.msg_context.stub_id)
+    end
+    local res, err = clusterd.call(3999, "friendmgr", "Friendmgr.UnbindRelation", {
+        uid = context.uid,
+        target_uid = target_uid,
+        op_type = op_type,
+    })
+    if err or not res then
+        return context.S2C(context.net_id, CmdCode.PBFriendUnbindRelationRspCmd,
+            { code = ErrorCode.ServerInternalError, error = "服务异常", uid = context.uid, target_uid = target_uid, op_type = op_type },
+            req.msg_context.stub_id)
+    end
+    return context.S2C(context.net_id, CmdCode.PBFriendUnbindRelationRspCmd, {
+        code = res.code or ErrorCode.None,
+        error = res.error or "",
+        uid = context.uid,
+        target_uid = target_uid,
+        op_type = op_type,
+        unbind_expire_time = res.unbind_expire_time or 0,
+    }, req.msg_context.stub_id)
+end
+
+-- 设置亲密关系隐私或名片展示
+function Friend.PBFriendSetRelationShowReqCmd(req)
+    if context.uid ~= req.msg.uid then
+        return context.S2C(context.net_id, CmdCode.PBFriendSetRelationShowRspCmd,
+            { code = ErrorCode.ParamInvalid, error = "无效请求参数", uid = context.uid }, req.msg_context.stub_id)
+    end
+    local res, err = clusterd.call(3999, "friendmgr", "Friendmgr.SetRelationShow", {
+        uid = context.uid,
+        set_type = req.msg.set_type or 0,
+        relation_privacy = req.msg.relation_privacy or 0,
+        target_uid = req.msg.target_uid or 0,
+        show_on_card = req.msg.show_on_card == true,
+    })
+    if err or not res then
+        return context.S2C(context.net_id, CmdCode.PBFriendSetRelationShowRspCmd,
+            { code = ErrorCode.ServerInternalError, error = "服务异常", uid = context.uid }, req.msg_context.stub_id)
+    end
+    local friends = scripts.UserModel.GetFriends()
+    if friends and res.code == ErrorCode.None and deal_type == 2 then
+        -- 同意时由 Friendmgr.notify_intimacy_change 统一触发双向 SyncFriends，仅拒绝时本地同步清除申请红点
+        Friend.SyncFriends(friends, true, false, false, {})
+    end
+    return context.S2C(context.net_id, CmdCode.PBFriendSetRelationShowRspCmd, {
+        code = res.code or ErrorCode.None,
+        error = res.error or "",
+        uid = context.uid,
+        relation_privacy = res.relation_privacy or 0,
+        target_uid = res.target_uid or 0,
+        show_on_card = res.show_on_card == true,
+    }, req.msg_context.stub_id)
+end
+
+-- 查询自己或他人的个人资料「亲密关系」页签
+function Friend.PBFriendGetRelationProfileReqCmd(req)
+    local target_uid = req.msg.target_uid or 0
+    if context.uid ~= req.msg.uid or target_uid <= 0 then
+        return context.S2C(context.net_id, CmdCode.PBFriendGetRelationProfileRspCmd,
+            { code = ErrorCode.ParamInvalid, error = "无效请求参数", target_uid = target_uid }, req.msg_context.stub_id)
+    end
+    local res, err = clusterd.call(3999, "friendmgr", "Friendmgr.GetRelationProfile", {
+        uid = context.uid,
+        target_uid = target_uid,
+    })
+    if err or not res then
+        return context.S2C(context.net_id, CmdCode.PBFriendGetRelationProfileRspCmd,
+            { code = ErrorCode.ServerInternalError, error = "服务异常", target_uid = target_uid }, req.msg_context.stub_id)
+    end
+    return context.S2C(context.net_id, CmdCode.PBFriendGetRelationProfileRspCmd, {
+        code = res.code or ErrorCode.None,
+        error = res.error or "",
+        target_uid = res.target_uid or target_uid,
+        relation_privacy = res.relation_privacy or 0,
+        relations = res.relations or {},
+    }, req.msg_context.stub_id)
 end
 
 return Friend

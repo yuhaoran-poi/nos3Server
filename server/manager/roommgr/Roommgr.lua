@@ -3430,6 +3430,32 @@ function Roommgr.PlayEnd(msg)
         return { code = ErrorCode.RoomInvalidState, error = "房间状态错误" }
     end
 
+    -- 完局前采样有效同房成员，上报 friendmgr 记录最近同玩与结算 PVE 好友亲密度
+    do
+        local start_ts = room.room_data.start_ts or 0
+        local duration_sec = start_ts > 0 and math.max(0, moon.time() - start_ts) or 0
+        local members = {}
+        for _, player in pairs(room.players or {}) do
+            local puid = player.mem_info and player.mem_info.uid or 0
+            if puid > 0 and (player.is_early_retreat or 0) ~= 1 then
+                table.insert(members, { uid = puid, evacuated = true })
+            end
+        end
+        if #members >= 2 then
+            local addr_fm = moon.queryservice("friendmgr")
+            if addr_fm and addr_fm ~= 0 then
+                moon.send("lua", addr_fm, "Friendmgr.OnMatchFinished", {
+                    is_pvpve = false,
+                    game_mode = RoomDef.GetModeIdFromChapterId and RoomDef.GetModeIdFromChapterId(room.room_data.chapter or 0) or 0,
+                    chapter = room.room_data.chapter or 0,
+                    difficulty = room.room_data.difficulty or 0,
+                    duration_sec = duration_sec,
+                    squads = { { members = members } },
+                })
+            end
+        end
+    end
+
     room.room_data.state = 0
     room.room_data.is_open = room.room_data.last_start_is_open -- 游戏结束后恢复房间
     room.room_data.ds_address = ""
