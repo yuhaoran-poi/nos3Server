@@ -41,8 +41,12 @@ function MailLogic.DealSystemMail(send_info_str)
         and (not send_info.mail_content or type(send_info.mail_content) ~= "string") then
         return false, "send_info_str mail_content_id or mail_content error"
     end
-    if not send_info.sign or type(send_info.sign) ~= "string" then
+    if send_info.sign ~= nil and type(send_info.sign) ~= "string" then
         return false, "send_info_str sign error"
+    end
+    local resolved_sign = send_info.sign
+    if not resolved_sign or resolved_sign == "" or resolved_sign == "系统" or resolved_sign == "系统邮件" then
+        resolved_sign = "驱灵司"
     end
     if send_info.attachments and type(send_info.attachments) ~= "table" then
         return false, "send_info_str attachments error"
@@ -65,7 +69,7 @@ function MailLogic.DealSystemMail(send_info_str)
     if send_info.mail_content then
         mail_info.mail_content = send_info.mail_content
     end
-    mail_info.sign = send_info.sign
+    mail_info.sign = resolved_sign
     if send_info.attachments and table.size(send_info.attachments) > 0 then
         mail_info.simple_data.is_have_items = 1
     end
