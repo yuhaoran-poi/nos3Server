@@ -256,6 +256,9 @@ function ItemImage.AddItemImage(config_id, change_image_ids, use_item)
             itemImages.skin_image[config_id] = itemImage_info
 
             table.insert(change_image_ids, config_id)
+            if item_type == ItemDefine.EItemSmallType.GhostSkin and scripts.Ghost and scripts.Ghost.UnlockGhostSkin then
+                scripts.Ghost.UnlockGhostSkin(config_id, true)
+            end
         else
             return ErrorCode.ItemImageExist
         end
@@ -370,6 +373,9 @@ function ItemImage.AddItemImageValidtime(config_id, change_image_ids, use_item, 
             end
 
             table.insert(change_image_ids, config_id)
+            if item_type == ItemDefine.EItemSmallType.GhostSkin and scripts.Ghost and scripts.Ghost.UnlockGhostSkin then
+                scripts.Ghost.UnlockGhostSkin(config_id, true)
+            end
         end
     else
         return ErrorCode.ItemNotExist

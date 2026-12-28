@@ -1332,8 +1332,13 @@ end
 
 function PVPVEMatchMgr.Init()
     math.randomseed(os.time() + math.floor((os.clock() or 0) * 1000))
+    PvpveLogic.LoadFromGameCfg(common.GameCfg)
     recover_unclosed_escrows()
     return true
+end
+
+function PVPVEMatchMgr.OnReload()
+    PvpveLogic.LoadFromGameCfg(common.GameCfg)
 end
 
 function PVPVEMatchMgr.Start()

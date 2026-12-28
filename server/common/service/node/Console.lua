@@ -1487,13 +1487,13 @@ function Console.guild_info(guild_id)
     if not guild_id or guild_id <= 0 then
         return Response(444, "Invalid guild_id", tostring(guild_id))
     end
-    local node_id, addr_guild = clusterd.call(3999, "guildmgr", "GuildMgr.GetGuildNodeAndAddr", guild_id)
-    if not node_id or not addr_guild then
-        return Response(444, "guild not loaded", tostring(guild_id))
+    local loc, err = clusterd.call(3999, "guildmgr", "GuildMgr.GetGuildNodeAndAddr", guild_id)
+    if err or type(loc) ~= "table" or loc.code ~= 0 or not loc.guild_node or not loc.addr_guild then
+        return Response(444, "guild not loaded: " .. tostring(err or (loc and loc.code)), tostring(guild_id))
     end
-    local detail, err = clusterd.call(node_id, addr_guild, "Guild.GetDetail", 0)
-    if err or not detail then
-        return Response(444, "guild_info failed: " .. tostring(err))
+    local detail, derr = clusterd.call(loc.guild_node, loc.addr_guild, "Guild.AdminGetDetail")
+    if derr or not detail or detail.code ~= 0 then
+        return Response(444, "guild_info failed: " .. tostring(derr or (detail and detail.code)), tostring(guild_id))
     end
     return json.encode({ code = 0, data = detail })
 end
@@ -1503,15 +1503,15 @@ function Console.guild_force_rename(guild_id)
     if not guild_id or guild_id <= 0 then
         return Response(444, "Invalid guild_id", tostring(guild_id))
     end
-    local node_id, addr_guild = clusterd.call(3999, "guildmgr", "GuildMgr.GetGuildNodeAndAddr", guild_id)
-    if not node_id or not addr_guild then
-        return Response(444, "guild not loaded", tostring(guild_id))
+    local loc, err = clusterd.call(3999, "guildmgr", "GuildMgr.GetGuildNodeAndAddr", guild_id)
+    if err or type(loc) ~= "table" or loc.code ~= 0 or not loc.guild_node or not loc.addr_guild then
+        return Response(444, "guild not loaded: " .. tostring(err or (loc and loc.code)), tostring(guild_id))
     end
-    local ok, err = clusterd.call(node_id, addr_guild, "Guild.ForceRename")
-    if err then
-        return Response(444, tostring(err), tostring(guild_id))
+    local res, rerr = clusterd.call(loc.guild_node, loc.addr_guild, "Guild.ForceRename")
+    if rerr or not res or res.code ~= 0 then
+        return Response(444, "force_rename failed: " .. tostring(rerr or (res and res.code)), tostring(guild_id))
     end
-    return Response(0, ok and "OK" or "Done", tostring(guild_id))
+    return Response(0, res.new_name or "OK", tostring(guild_id))
 end
 
 function Console.guild_add_fund(guild_id, amount)
@@ -1520,29 +1520,29 @@ function Console.guild_add_fund(guild_id, amount)
     if not guild_id or guild_id <= 0 or not amount or amount == 0 then
         return Response(444, "usage: guild_add_fund <guild_id> <amount>")
     end
-    local node_id, addr_guild = clusterd.call(3999, "guildmgr", "GuildMgr.GetGuildNodeAndAddr", guild_id)
-    if not node_id or not addr_guild then
-        return Response(444, "guild not loaded", tostring(guild_id))
+    local loc, err = clusterd.call(3999, "guildmgr", "GuildMgr.GetGuildNodeAndAddr", guild_id)
+    if err or type(loc) ~= "table" or loc.code ~= 0 or not loc.guild_node or not loc.addr_guild then
+        return Response(444, "guild not loaded: " .. tostring(err or (loc and loc.code)), tostring(guild_id))
     end
-    local ok, err = clusterd.call(node_id, addr_guild, "Guild.AddMissionFund", 0, amount, 0)
-    if err then
-        return Response(444, tostring(err), tostring(guild_id))
+    local res, ferr = clusterd.call(loc.guild_node, loc.addr_guild, "Guild.AdminAddFund", amount)
+    if ferr or not res or res.code ~= 0 then
+        return Response(444, "guild_add_fund failed: " .. tostring(ferr or (res and res.code)), tostring(guild_id))
     end
-    return Response(0, ok and "OK" or "Done", string.format("%d %d", guild_id, amount))
+    return Response(0, string.format("OK new_fund=%d", res.new_fund or 0), string.format("%d %d", guild_id, amount))
 end
 
--- 灵宠后台 GM 工具：向指定玩家发放灵宠
+-- 灵宠后台 GM 工具：向指定玩家发放 V2 标准灵宠（含完整阴寿、品阶、性格与存档同步）
 function Console.ghost_add(uid, config_id)
     uid = math.tointeger(uid)
     config_id = math.tointeger(config_id)
     if not uid or uid <= 0 or not config_id or config_id <= 0 then
         return Response(444, "usage: ghost_add <uid> <config_id>")
     end
-    local res, err = context.call_user(uid, "Ghost.AddGhost", config_id)
-    if err then
-        return Response(444, tostring(err), string.format("%d %d", uid, config_id))
+    local res, err = context.call_user(uid, "Ghost.GmAddGhost", config_id)
+    if err or type(res) ~= "table" or not res.ok then
+        return Response(444, tostring(err or (res and res.error) or "Failed"), string.format("%d %d", uid, config_id))
     end
-    return Response(res and 0 or 444, res and "OK" or "Failed", string.format("%d %d", uid, config_id))
+    return Response(0, string.format("OK uniqid=%s", tostring(res.uniqid or 0)), string.format("%d %d", uid, config_id))
 end
 
 return Console

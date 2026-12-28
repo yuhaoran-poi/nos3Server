@@ -362,6 +362,9 @@ local function check_resets(now_ts)
 end
 
 local function ensure_ext_tables()
+    if not guild_ext then
+        guild_ext = GuildDef.newPBUserGuildExtDB(context.uid)
+    end
     guild_ext.skill_data = guild_ext.skill_data or { skill_levels = {} }
     guild_ext.skill_data.skill_levels = guild_ext.skill_data.skill_levels or {}
     guild_ext.invites = guild_ext.invites or {}
@@ -371,11 +374,39 @@ local function ensure_ext_tables()
     guild_ext.shop_forever_buy = guild_ext.shop_forever_buy or {}
 end
 
-local function apply_guild_joined(gid, gname, badge_char, show_uid, duty_id)
+local function clear_appraise_locks(target_uniqids, active_keep_set)
+    local bagdata = scripts.UserModel and scripts.UserModel.MutGetBagData and scripts.UserModel.MutGetBagData()
+    local cangku = bagdata and bagdata[BagDef.BagType.Cangku]
+    if not cangku or not cangku.uniq_item_lock then
+        return
+    end
+    local changed = false
+    if target_uniqids then
+        for _, uq in ipairs(target_uniqids) do
+            if uq and uq > 0 and cangku.uniq_item_lock[uq] == 2 then
+                cangku.uniq_item_lock[uq] = nil
+                changed = true
+            end
+        end
+    else
+        for uq, lv in pairs(cangku.uniq_item_lock) do
+            if lv == 2 and (not active_keep_set or not active_keep_set[uq]) then
+                cangku.uniq_item_lock[uq] = nil
+                changed = true
+            end
+        end
+    end
+    if changed and scripts.Bag and scripts.Bag.SaveAndLog then
+        scripts.Bag.SaveAndLog({}, ItemDef.ChangeReason.GuildAppraiseLock, false)
+    end
+end
+
+local function apply_guild_joined(gid, gname, badge_char, show_uid, duty_id, badge_frame_id)
     local attr = mut_user_attr()
     attr.guild_id = gid or 0
     attr.guild_name = gname or ""
     attr.guild_badge_char = badge_char or ""
+    attr.guild_badge_frame_id = badge_frame_id or 0
     attr.guild_show_uid = show_uid or 0
     attr.guild_duty = duty_id or EGuildDuty.eGD_Disciple
     context.guild_id = attr.guild_id
@@ -397,6 +428,7 @@ local function apply_guild_left(set_cooldown)
     attr.guild_id = 0
     attr.guild_name = ""
     attr.guild_badge_char = ""
+    attr.guild_badge_frame_id = 0
     attr.guild_show_uid = 0
     attr.guild_duty = 0
     context.guild_id = 0
@@ -419,7 +451,10 @@ function GuildProxy.Init()
     local loaded, err = Database.load_user_guild_ext(context.addr_db_user, context.uid)
     if err then
         moon.error("GuildProxy.Init load_user_guild_ext err:", context.uid, tostring(err))
-        context.db_init_failed = true
+        context.db_init_failed = err
+        -- 仍初始化内存空兜底结构防止后续访问 nil 上值崩溃，TimingSave 因 db_init_failed 不会回写覆盖 DB
+        guild_ext = GuildDef.newPBUserGuildExtDB(context.uid)
+        ensure_ext_tables()
         return
     end
     guild_ext = loaded or GuildDef.newPBUserGuildExtDB(context.uid)
@@ -444,12 +479,12 @@ function GuildProxy.Start()
             if gnode and gaddr then
                 local ok_info, ginfo = pcall(cluster.call, gnode, gaddr, "Guild.GetDetail", context.uid)
                 if ok_info and ginfo and ginfo.code == ErrorCode.None and ginfo.info then
-                    apply_guild_joined(real_gid, ginfo.info.name, ginfo.info.badge_char, ginfo.info.show_uid, ginfo.my_duty or EGuildDuty.eGD_Disciple)
+                    apply_guild_joined(real_gid, ginfo.info.name, ginfo.info.badge_char, ginfo.info.show_uid, ginfo.my_duty or EGuildDuty.eGD_Disciple, ginfo.info.badge_frame_id or 0)
                 else
-                    apply_guild_joined(real_gid, "", "", 0, EGuildDuty.eGD_Disciple)
+                    apply_guild_joined(real_gid, "", "", 0, EGuildDuty.eGD_Disciple, 0)
                 end
             else
-                apply_guild_joined(real_gid, "", "", 0, EGuildDuty.eGD_Disciple)
+                apply_guild_joined(real_gid, "", "", 0, EGuildDuty.eGD_Disciple, 0)
             end
             cur_gid = real_gid
         end
@@ -458,7 +493,17 @@ function GuildProxy.Start()
         local gnode, gaddr = get_guild_addr(cur_gid)
         if gnode and gaddr then
             cluster.send(gnode, gaddr, "Guild.MemberOnline", context.uid, true, attr.nick_name, attr.account_level)
+            local ok_s, active_uqs = pcall(cluster.call, gnode, gaddr, "Guild.GetUserAppraiseUniqIds", context.uid)
+            if ok_s and type(active_uqs) == "table" then
+                local keep_set = {}
+                for _, uq in ipairs(active_uqs) do
+                    keep_set[uq] = true
+                end
+                clear_appraise_locks(nil, keep_set)
+            end
         end
+    else
+        clear_appraise_locks(nil, nil)
     end
 end
 
@@ -505,8 +550,8 @@ function GuildProxy.OnGuildServerPush(cmd_name, payload)
     end
 end
 
-function GuildProxy.OnGuildJoined(gid, gname, badge_char, show_uid, duty_id)
-    apply_guild_joined(gid, gname, badge_char, show_uid, duty_id)
+function GuildProxy.OnGuildJoined(gid, gname, badge_char, show_uid, duty_id, badge_frame_id)
+    apply_guild_joined(gid, gname, badge_char, show_uid, duty_id, badge_frame_id)
 end
 
 function GuildProxy.OnGuildDutyChanged(new_duty)
@@ -515,15 +560,23 @@ function GuildProxy.OnGuildDutyChanged(new_duty)
     sync_user_attr_to_client()
 end
 
-function GuildProxy.OnGuildMetaUpdated(new_name, new_badge_char)
+function GuildProxy.OnGuildMetaUpdated(new_name, new_badge_char, new_badge_frame_id)
     local attr = mut_user_attr()
     attr.guild_name = new_name or attr.guild_name
     attr.guild_badge_char = new_badge_char or attr.guild_badge_char
+    if new_badge_frame_id ~= nil then
+        attr.guild_badge_frame_id = new_badge_frame_id
+    end
     notify_rank_guild_info(attr.guild_id, attr.guild_name)
     sync_user_attr_to_client()
 end
 
-function GuildProxy.OnGuildKicked(guild_name, cooldown_until)
+function GuildProxy.OnGuildKicked(guild_name, cooldown_until, unlocked_uniqids)
+    if unlocked_uniqids and #unlocked_uniqids > 0 then
+        clear_appraise_locks(unlocked_uniqids, nil)
+    else
+        clear_appraise_locks(nil, nil)
+    end
     apply_guild_left(true)
     if guild_ext and cooldown_until then
         guild_ext.join_cooldown_until = cooldown_until
@@ -535,7 +588,12 @@ function GuildProxy.OnGuildKicked(guild_name, cooldown_until)
     })
 end
 
-function GuildProxy.OnGuildDismissed(guild_name)
+function GuildProxy.OnGuildDismissed(guild_name, unlocked_uniqids)
+    if unlocked_uniqids and #unlocked_uniqids > 0 then
+        clear_appraise_locks(unlocked_uniqids, nil)
+    else
+        clear_appraise_locks(nil, nil)
+    end
     apply_guild_left(false)
     GuildProxy.OnGuildServerPush("PBGuildDismissedSyncCmd", {
         guild_name = guild_name or "",
@@ -721,7 +779,7 @@ function GuildProxy.PBGuildAnswerInviteReqCmd(req)
     end
     table.remove(guild_ext.invites, found_idx)
     mark_ext_dirty()
-    apply_guild_joined(res.guild_id, res.guild_name, res.badge_char, res.show_uid, res.duty_id)
+    apply_guild_joined(res.guild_id, res.guild_name, res.badge_char, res.show_uid, res.duty_id, res.badge_frame_id or 0)
     return r2c("PBGuildAnswerInviteRspCmd", { code = ErrorCode.None }, req)
 end
 
@@ -758,6 +816,11 @@ end
 function GuildProxy.PBGuildQuitReqCmd(req)
     local res = call_guild("Guild.Quit", context.uid)
     if res and res.code == ErrorCode.None then
+        if res.unlocked_uniqids and #res.unlocked_uniqids > 0 then
+            clear_appraise_locks(res.unlocked_uniqids, nil)
+        else
+            clear_appraise_locks(nil, nil)
+        end
         apply_guild_left(true)
     end
     return r2c("PBGuildQuitRspCmd", res or { code = ErrorCode.ServerInternalError }, req)
@@ -1662,7 +1725,8 @@ local function set_cangku_uniq_lock(uniq_id, locked)
         return
     end
     cangku.uniq_item_lock = cangku.uniq_item_lock or {}
-    cangku.uniq_item_lock[uniq_id] = locked and 1 or nil
+    -- 使用值 2 标记宗门鉴宝架托管锁，与玩家手动锁(1)区分，阻止客户端通过 PBBagItemLockReqCmd 提前解锁套利
+    cangku.uniq_item_lock[uniq_id] = locked and 2 or nil
     if scripts.Bag and scripts.Bag.SaveAndLog then
         scripts.Bag.SaveAndLog({}, ItemDef.ChangeReason.GuildAppraiseLock, false)
     end

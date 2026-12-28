@@ -220,6 +220,7 @@ local function run(node_conf)
         assert(moon.call("lua", moon.queryservice("gate"), "Init"))
         assert(moon.call("lua", moon.queryservice("node"), "Init"))
         assert(moon.call("lua", moon.queryservice("dgate"), "Init"))
+        assert(moon.call("lua", moon.queryservice("ghost_arena"), "Init"))
         ---加载完数据后 开始接受网络连接
         assert(moon.call("lua", moon.queryservice("cluster"), "Listen"))
         assert(moon.call("lua", moon.queryservice("gate"), "Start"))

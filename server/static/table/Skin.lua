@@ -424,5 +424,20 @@ return {
 [1232009] = { id=1232009,type=11,color=4,belong=1000001 },
 [1232035] = { id=1232035,type=11,color=4,belong=1000002 },
 [1232043] = { id=1232043,type=11,color=4,belong=1000002 },
-[1242016] = { id=1242016,type=12,color=2,belong=1000003 }
+[1242016] = { id=1242016,type=12,color=2,belong=1000003 },
+[1070001] = { id=1070001,type=22,color=4,belong=1017012 },
+[1070002] = { id=1070002,type=22,color=2,belong=1017000 },
+[1070003] = { id=1070003,type=22,color=2,belong=1017001 },
+[1070004] = { id=1070004,type=22,color=2,belong=1017002 },
+[1070005] = { id=1070005,type=22,color=3,belong=1017003 },
+[1070006] = { id=1070006,type=22,color=3,belong=1017004 },
+[1070007] = { id=1070007,type=22,color=3,belong=1017005 },
+[1070008] = { id=1070008,type=22,color=3,belong=1017006 },
+[1070009] = { id=1070009,type=22,color=3,belong=1017007 },
+[1070010] = { id=1070010,type=22,color=3,belong=1017008 },
+[1070011] = { id=1070011,type=22,color=4,belong=1017009 },
+[1070012] = { id=1070012,type=22,color=4,belong=1017010 },
+[1070013] = { id=1070013,type=22,color=4,belong=1017011 },
+[1070014] = { id=1070014,type=22,color=4,belong=1017013 },
+[1070015] = { id=1070015,type=22,color=4,belong=1017014 }
 }

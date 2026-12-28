@@ -52,9 +52,10 @@ end
 function Usermgr.NodeOffline(msg)
     local removed_users = {}  -- 新增：记录被移除的用户ID
     
-    -- 修改循环逻辑，收集需要删除的用户ID
-    for uid, nid in pairs(context.user_node) do
-        if nid == msg.nid then
+    -- user_node[uid] 结构为 { nid = <number>, addr_user = <number> }，兼容旧数值形态
+    for uid, entry in pairs(context.user_node) do
+        local entry_nid = (type(entry) == "table") and entry.nid or entry
+        if entry_nid == msg.nid then
             table.insert(removed_users, uid)
         end
     end

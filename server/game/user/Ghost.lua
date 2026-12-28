@@ -836,13 +836,10 @@ function Ghost.PBGhostWearSkinReqCmd(req)
         local img = GhostDef.newGhostImage()
         img.config_id = cfg_id
         img.skin_id_list = {}
-        if GameCfg.Skin then
+        if GameCfg.Skin and scripts.ItemImage and scripts.ItemImage.CheckImageValid then
             for sid, scfg in pairs(GameCfg.Skin) do
-                if scfg and scfg.type == 22 and scfg.belong == cfg_id then
+                if scfg and scfg.type == 22 and scfg.belong == cfg_id and scripts.ItemImage.CheckImageValid(sid) then
                     table.insert(img.skin_id_list, sid)
-                    if img.cur_skin_id == 0 then
-                        img.cur_skin_id = sid
-                    end
                 end
             end
         end
@@ -871,6 +868,16 @@ function Ghost.PBGhostWearSkinReqCmd(req)
                     ghost_config_id = cfg_id,
                     skin = target_skin
                 }, req.msg_context.stub_id)
+        end
+        if scripts.ItemImage and scripts.ItemImage.CheckImageValid and scripts.ItemImage.CheckImageValid(target_skin) then
+            local already = false
+            for _, sid in pairs(ghost_image_info.skin_id_list or {}) do
+                if sid == target_skin then already = true; break end
+            end
+            if not already then
+                ghost_image_info.skin_id_list = ghost_image_info.skin_id_list or {}
+                table.insert(ghost_image_info.skin_id_list, target_skin)
+            end
         end
     end
 
@@ -1213,26 +1220,61 @@ local function ensure_default_ghost_image(ghosts, config_id)
     end
     if GameCfg.Skin then
         local has_skin = {}
+        local cleaned_list = {}
+        local item_images = scripts.UserModel and scripts.UserModel.GetItemImages and scripts.UserModel.GetItemImages()
+        local skin_image_map = item_images and item_images.skin_image
+        local now_ts = moon.time()
         for _, sid in ipairs(img.skin_id_list) do
-            has_skin[sid] = true
+            local simg = skin_image_map and skin_image_map[sid]
+            local expired = (simg and simg.valid_ts and simg.valid_ts > 0 and simg.valid_ts <= now_ts)
+            if not expired and not has_skin[sid] then
+                has_skin[sid] = true
+                cleaned_list[#cleaned_list + 1] = sid
+            end
         end
-        local default_sid = nil
-        for sid, scfg in pairs(GameCfg.Skin) do
-            if scfg and scfg.type == 22 and scfg.belong == config_id then
-                if not default_sid or sid < default_sid then
-                    default_sid = sid
-                end
-                if not has_skin[sid] then
-                    table.insert(img.skin_id_list, sid)
-                    has_skin[sid] = true
+        if scripts.ItemImage and scripts.ItemImage.CheckImageValid then
+            for sid, scfg in pairs(GameCfg.Skin) do
+                if scfg and scfg.type == 22 and scfg.belong == config_id and not has_skin[sid] then
+                    if scripts.ItemImage.CheckImageValid(sid) then
+                        cleaned_list[#cleaned_list + 1] = sid
+                        has_skin[sid] = true
+                    end
                 end
             end
         end
-        if default_sid and (not img.cur_skin_id or img.cur_skin_id == 0) then
-            img.cur_skin_id = default_sid
+        img.skin_id_list = cleaned_list
+        if img.cur_skin_id and img.cur_skin_id ~= 0 and not has_skin[img.cur_skin_id] then
+            img.cur_skin_id = 0
         end
     end
     return img
+end
+
+function Ghost.UnlockGhostSkin(skin_id, sync_now)
+    local scfg = GameCfg.Skin and GameCfg.Skin[skin_id]
+    if not scfg or scfg.type ~= 22 or not scfg.belong or scfg.belong <= 0 then
+        return false
+    end
+    local ghosts = scripts.UserModel and scripts.UserModel.GetGhosts and scripts.UserModel.GetGhosts()
+    if not ghosts then
+        return false
+    end
+    ghosts.ghost_image_list = ghosts.ghost_image_list or {}
+    local img = ensure_default_ghost_image(ghosts, scfg.belong)
+    local found = false
+    for _, sid in ipairs(img.skin_id_list or {}) do
+        if sid == skin_id then
+            found = true
+            break
+        end
+    end
+    if not found then
+        table.insert(img.skin_id_list, skin_id)
+    end
+    if sync_now then
+        Ghost.SyncAndSave({}, { scfg.belong }, false)
+    end
+    return true
 end
 
 local function calc_ymd(ts)
@@ -1598,6 +1640,28 @@ function Ghost.RollNewGhost(ghost_config_id, opts)
     g.equipped_active_skills = table.copy(gcfg.active_skills or {})
     g.pet_state = GhostDef.PetState.Idle
     return g, ErrorCode.None
+end
+
+function Ghost.GmAddGhost(ghost_config_id)
+    Ghost.EnsureDefaults()
+    local ghosts = scripts.UserModel.GetGhosts()
+    if not ghosts then
+        return { ok = false, error = "ghost model unavailable" }
+    end
+    if not GameCfg.GhostInfo or not GameCfg.GhostInfo[ghost_config_id] then
+        return { ok = false, error = "invalid ghost_config_id" }
+    end
+    if count_bag_ghosts(ghosts) >= (ghosts.bag_capacity or 4) then
+        return { ok = false, error = "ghost bag full" }
+    end
+    local g, err = Ghost.RollNewGhost(ghost_config_id)
+    if err ~= ErrorCode.None or not g then
+        return { ok = false, error = "roll ghost failed: " .. tostring(err) }
+    end
+    ghosts.ghost_list[g.uniqid] = g
+    ensure_default_ghost_image(ghosts, g.config_id)
+    Ghost.SyncAndSave({ g.uniqid }, { g.config_id }, false)
+    return { ok = true, uniqid = g.uniqid, config_id = g.config_id }
 end
 
 function Ghost.CreateSealedGhostItem(ghost_config_id, opts)
@@ -2503,6 +2567,13 @@ function Ghost.PBGhostLockOrRenameReqCmd(req)
                         owned = true
                         break
                     end
+                end
+            end
+            if not owned and scripts.ItemImage and scripts.ItemImage.CheckImageValid and scripts.ItemImage.CheckImageValid(target_skin) then
+                owned = true
+                if img then
+                    img.skin_id_list = img.skin_id_list or {}
+                    table.insert(img.skin_id_list, target_skin)
                 end
             end
             if not owned then

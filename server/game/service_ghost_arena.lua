@@ -62,6 +62,9 @@ local state = {
 }
 
 local function get_cc(id, default_val)
+    if not GameCfg.CommonConfig then
+        pcall(GameCfg.Load)
+    end
     local cfg = GameCfg.CommonConfig and GameCfg.CommonConfig[id]
     if cfg and cfg.value ~= nil then
         return cfg.value
@@ -1802,6 +1805,17 @@ function handlers.PopOfflineSettleRewards(uid)
     local list = u.pending_settle_rewards or {}
     if #list > 0 then u.pending_settle_rewards = {}; save_user(uid) end
     return { code = ErrorCode.None, list = list }
+end
+
+function handlers.Init()
+    GameCfg.Load()
+    return true
+end
+
+function handlers.reload(names)
+    GameCfg.Reload(names)
+    print(moon.name, "reload", table.concat(names or {}, " "))
+    return true
 end
 
 function handlers.Replay(uid, replay_id)

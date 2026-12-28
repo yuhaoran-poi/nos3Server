@@ -368,6 +368,7 @@ local function _internal(context)
 
     command.reload = function(names)
         GameCfg.Reload(names)
+        base_context.batch_invoke("OnReload", names)
         print(moon.name, "reload", table.concat(names, " "))
     end
 

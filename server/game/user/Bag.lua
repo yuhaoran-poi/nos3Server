@@ -5007,9 +5007,12 @@ function Bag.PBBagItemLockReqCmd(req)
     end
 
     local baginfo = bagdata[BagDef.BagType.Cangku]
+    -- uniq_item_lock == 2 表示该唯一物品正处于宗门鉴宝架托管锁定中，禁止客户端覆盖或提前解锁套利
     if req.msg.lock_operate == 1 then
         if req.msg.lock_uniq_id and req.msg.lock_uniq_id > 0 then
-            baginfo.uniq_item_lock[req.msg.lock_uniq_id] = 1
+            if baginfo.uniq_item_lock[req.msg.lock_uniq_id] ~= 2 then
+                baginfo.uniq_item_lock[req.msg.lock_uniq_id] = 1
+            end
         else
             if req.msg.lock_config_id and req.msg.lock_config_id > 0 then
                 baginfo.item_lock[req.msg.lock_config_id] = 1
@@ -5019,6 +5022,15 @@ function Bag.PBBagItemLockReqCmd(req)
         if req.msg.lock_uniq_id
             and req.msg.lock_uniq_id > 0
             and baginfo.uniq_item_lock[req.msg.lock_uniq_id] then
+            if baginfo.uniq_item_lock[req.msg.lock_uniq_id] == 2 then
+                return context.S2C(context.net_id, CmdCode.PBBagItemLockRspCmd, {
+                    code = ErrorCode.OperationNotPermit,
+                    error = "该古董正在宗门鉴宝架鉴定中，请取回后再解锁",
+                    uid = req.msg.uid,
+                    item_lock = baginfo.item_lock,
+                    uniq_item_lock = baginfo.uniq_item_lock,
+                }, req.msg_context.stub_id)
+            end
             baginfo.uniq_item_lock[req.msg.lock_uniq_id] = nil
         else
             if req.msg.lock_config_id

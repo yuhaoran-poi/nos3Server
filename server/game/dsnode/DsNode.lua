@@ -658,17 +658,46 @@ function DsNode.PBDsNotifyPlayerExitReqCmd(req)
                     end
                 end
                 if #candidate_uqs > 0 then
-                    local ok_c, claim_res = pcall(clusterd.call, 3999, "pvpvematchmgr", "PVPVEMatchMgr.ClaimExtractUniqids", {
-                        match_id = req.msg.roomid,
-                        uid = req.msg.uid,
-                        uniqids = candidate_uqs,
-                    })
-                    if ok_c and claim_res and claim_res.rejected and next(claim_res.rejected) then
+                    local rejected_set = {}
+                    -- 本 DSNode 本地唯一所有权表先行防重（即使 Mgr 节点瞬时超时也能 100% 阻断同局跨玩家复制）
+                    context.pvpve_claimed_uqs = context.pvpve_claimed_uqs or {}
+                    for _, uq in ipairs(candidate_uqs) do
+                        local key = tostring(uq)
+                        local prev = context.pvpve_claimed_uqs[key]
+                        if prev and prev ~= req.msg.uid then
+                            moon.error(string.format("[AntiCheat][DSNODE_LOCAL_DUP_BLOCKED] room=%d uniqid=%s prev=%d cur=%d",
+                                req.msg.roomid, key, prev, req.msg.uid))
+                            rejected_set[key] = true
+                        else
+                            context.pvpve_claimed_uqs[key] = req.msg.uid
+                        end
+                    end
+                    local claim_res = nil
+                    for attempt = 1, 2 do
+                        local ok_c, res_c, err_c = pcall(clusterd.call, 3999, "pvpvematchmgr", "PVPVEMatchMgr.ClaimExtractUniqids", {
+                            match_id = req.msg.roomid,
+                            uid = req.msg.uid,
+                            uniqids = candidate_uqs,
+                        })
+                        if ok_c and type(res_c) == "table" then
+                            claim_res = res_c
+                            break
+                        end
+                        moon.error(string.format("[PVPVE] ClaimExtractUniqids exit rpc failed attempt=%d room=%d uid=%d err=%s",
+                            attempt, req.msg.roomid, req.msg.uid, tostring(err_c or res_c)))
+                        if attempt == 1 then moon.sleep(80) end
+                    end
+                    if claim_res and claim_res.rejected then
+                        for k, v in pairs(claim_res.rejected) do
+                            if v then rejected_set[k] = true end
+                        end
+                    end
+                    if next(rejected_set) then
                         if req.msg.player_settle.out_uniq_items then
                             local filtered = {}
                             for _, it in pairs(req.msg.player_settle.out_uniq_items) do
                                 local key = it.common_info and it.common_info.uniqid and tostring(it.common_info.uniqid) or ""
-                                if key == "" or key == "0" or not claim_res.rejected[key] then
+                                if key == "" or key == "0" or not rejected_set[key] then
                                     table.insert(filtered, it)
                                 end
                             end
@@ -678,7 +707,7 @@ function DsNode.PBDsNotifyPlayerExitReqCmd(req)
                             local filtered_sb = {}
                             for pos, it in pairs(req.msg.player_settle.safebox_bag.items) do
                                 local key = it.common_info and it.common_info.uniqid and tostring(it.common_info.uniqid) or ""
-                                if key == "" or key == "0" or not claim_res.rejected[key] then
+                                if key == "" or key == "0" or not rejected_set[key] then
                                     filtered_sb[pos] = it
                                 end
                             end
@@ -771,17 +800,45 @@ function DsNode.PBDsNotifyPlayEndReqCmd(req)
                         end
                     end
                     if #candidate_uqs > 0 then
-                        local ok_c, claim_res = pcall(clusterd.call, 3999, "pvpvematchmgr", "PVPVEMatchMgr.ClaimExtractUniqids", {
-                            match_id = req.msg.roomid,
-                            uid = uid,
-                            uniqids = candidate_uqs,
-                        })
-                        if ok_c and claim_res and claim_res.rejected and next(claim_res.rejected) then
+                        local rejected_set = {}
+                        context.pvpve_claimed_uqs = context.pvpve_claimed_uqs or {}
+                        for _, uq in ipairs(candidate_uqs) do
+                            local key = tostring(uq)
+                            local prev = context.pvpve_claimed_uqs[key]
+                            if prev and prev ~= uid then
+                                moon.error(string.format("[AntiCheat][DSNODE_LOCAL_DUP_BLOCKED] room=%d uniqid=%s prev=%d cur=%d",
+                                    req.msg.roomid, key, prev, uid))
+                                rejected_set[key] = true
+                            else
+                                context.pvpve_claimed_uqs[key] = uid
+                            end
+                        end
+                        local claim_res = nil
+                        for attempt = 1, 2 do
+                            local ok_c, res_c, err_c = pcall(clusterd.call, 3999, "pvpvematchmgr", "PVPVEMatchMgr.ClaimExtractUniqids", {
+                                match_id = req.msg.roomid,
+                                uid = uid,
+                                uniqids = candidate_uqs,
+                            })
+                            if ok_c and type(res_c) == "table" then
+                                claim_res = res_c
+                                break
+                            end
+                            moon.error(string.format("[PVPVE] ClaimExtractUniqids playend rpc failed attempt=%d room=%d uid=%d err=%s",
+                                attempt, req.msg.roomid, uid, tostring(err_c or res_c)))
+                            if attempt == 1 then moon.sleep(80) end
+                        end
+                        if claim_res and claim_res.rejected then
+                            for k, v in pairs(claim_res.rejected) do
+                                if v then rejected_set[k] = true end
+                            end
+                        end
+                        if next(rejected_set) then
                             if settle_info.out_uniq_items then
                                 local filtered = {}
                                 for _, it in pairs(settle_info.out_uniq_items) do
                                     local key = it and it.common_info and it.common_info.uniqid and tostring(it.common_info.uniqid) or ""
-                                    if key == "" or key == "0" or not claim_res.rejected[key] then
+                                    if key == "" or key == "0" or not rejected_set[key] then
                                         table.insert(filtered, it)
                                     end
                                 end
@@ -791,7 +848,7 @@ function DsNode.PBDsNotifyPlayEndReqCmd(req)
                                 local filtered_sb = {}
                                 for pos, it in pairs(settle_info.safebox_bag.items) do
                                     local key = it and it.common_info and it.common_info.uniqid and tostring(it.common_info.uniqid) or ""
-                                    if key == "" or key == "0" or not claim_res.rejected[key] then
+                                    if key == "" or key == "0" or not rejected_set[key] then
                                         filtered_sb[pos] = it
                                     end
                                 end
@@ -874,7 +931,9 @@ function DsNode.PBGetDsUserBattleGhostReqCmd(req)
         or not req.msg.quest_uid then
         local ret = {
             code = ErrorCode.CityVerifyFailed,
-            error = "no dsid or no quest_uid"
+            error = "no dsid or no quest_uid",
+            dsid = context.dsid or (req.msg and req.msg.dsid) or 0,
+            quest_uid = (req.msg and req.msg.quest_uid) or 0,
         }
         return context.S2D(context.net_id, CmdCode.PBGetDsUserBattleGhostRspCmd, ret, req.msg_context.stub_id)
     end
@@ -884,7 +943,9 @@ function DsNode.PBGetDsUserBattleGhostReqCmd(req)
         moon.error("GetDsUserBattleGhost failed:", err)
         local ret = {
             code = ErrorCode.UserOffline,
-            error = "no user"
+            error = "no user",
+            dsid = context.dsid or req.msg.dsid or 0,
+            quest_uid = req.msg.quest_uid,
         }
         return context.S2D(context.net_id, CmdCode.PBGetDsUserBattleGhostRspCmd, ret, req.msg_context.stub_id)
     end
@@ -1022,16 +1083,44 @@ function DsNode.PBDsNotifyRemainItemsReqCmd(req)
             end
         end
         if #ret_uqs > 0 then
-            local ok_c, claim_res = pcall(clusterd.call, 3999, "pvpvematchmgr", "PVPVEMatchMgr.ClaimExtractUniqids", {
-                match_id = req.msg.roomid,
-                uid = req.msg.belong_uid,
-                uniqids = ret_uqs,
-            })
-            if ok_c and claim_res and claim_res.rejected and next(claim_res.rejected) then
+            local rejected_set = {}
+            context.pvpve_claimed_uqs = context.pvpve_claimed_uqs or {}
+            for _, uq in ipairs(ret_uqs) do
+                local key = tostring(uq)
+                local prev = context.pvpve_claimed_uqs[key]
+                if prev and prev ~= req.msg.belong_uid then
+                    moon.error(string.format("[AntiCheat][DSNODE_LOCAL_DUP_BLOCKED] room=%d uniqid=%s prev=%d cur=%d",
+                        req.msg.roomid, key, prev, req.msg.belong_uid))
+                    rejected_set[key] = true
+                else
+                    context.pvpve_claimed_uqs[key] = req.msg.belong_uid
+                end
+            end
+            local claim_res = nil
+            for attempt = 1, 2 do
+                local ok_c, res_c, err_c = pcall(clusterd.call, 3999, "pvpvematchmgr", "PVPVEMatchMgr.ClaimExtractUniqids", {
+                    match_id = req.msg.roomid,
+                    uid = req.msg.belong_uid,
+                    uniqids = ret_uqs,
+                })
+                if ok_c and type(res_c) == "table" then
+                    claim_res = res_c
+                    break
+                end
+                moon.error(string.format("[PVPVE] ClaimExtractUniqids remain rpc failed attempt=%d room=%d uid=%d err=%s",
+                    attempt, req.msg.roomid, req.msg.belong_uid, tostring(err_c or res_c)))
+                if attempt == 1 then moon.sleep(80) end
+            end
+            if claim_res and claim_res.rejected then
+                for k, v in pairs(claim_res.rejected) do
+                    if v then rejected_set[k] = true end
+                end
+            end
+            if next(rejected_set) then
                 local filtered = {}
                 for _, it in ipairs(req.msg.remain_items) do
                     local key = it and it.common_info and it.common_info.uniqid and tostring(it.common_info.uniqid) or ""
-                    if key == "" or key == "0" or not claim_res.rejected[key] then
+                    if key == "" or key == "0" or not rejected_set[key] then
                         table.insert(filtered, it)
                     end
                 end

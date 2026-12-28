@@ -1746,6 +1746,12 @@ function Roommgr.DealApply(req)
         if context.rooms[req.roomid] ~= room or room.is_dissolved or #room.players == 0 or room.room_data.state ~= 0 then
             return { code = ErrorCode.RoomNotFound, error = "房间已失效" }
         end
+        if room.room_data.guild_id and room.room_data.guild_id > 0 then
+            local joiner_gid = (apply_data.apply_info and apply_data.apply_info.guild_id) or 0
+            if joiner_gid ~= room.room_data.guild_id then
+                return { code = ErrorCode.GuildBossMemberMismatch, error = "非同宗成员无法加入宗门专属房间" }
+            end
+        end
         if context.uid_roomid[req.deal_uid] then
             return { code = ErrorCode.RoomAlreadyInRoom, error = "玩家已在其他房间" }
         end
@@ -1893,6 +1899,12 @@ function Roommgr.EnterRoom(req)
     end
     if room.room_data.needpwd == 1 and room.room_data.pwd ~= req.msg.pwd then
         return { code = ErrorCode.RoomPwdError, error = "密码错误" }
+    end
+    if room.room_data.guild_id and room.room_data.guild_id > 0 then
+        local joiner_gid = (req.mem_info and req.mem_info.guild_id) or 0
+        if joiner_gid ~= room.room_data.guild_id then
+            return { code = ErrorCode.GuildBossMemberMismatch, error = "非同宗成员无法加入宗门专属房间" }
+        end
     end
     if context.uid_roomid[req.msg.uid] then
         return { code = ErrorCode.RoomAlreadyInRoom, error = "已在其他房间", roomid = context.uid_roomid[req.msg.uid] }
@@ -2593,6 +2605,12 @@ function Roommgr.DealInvite(req)
         end
         if context.rooms[req.msg.roomid] ~= room or room.is_dissolved or #room.players == 0 or room.room_data.state ~= 0 then
             return { code = ErrorCode.RoomNotFound, error = "房间已失效" }
+        end
+        if room.room_data.guild_id and room.room_data.guild_id > 0 then
+            local joiner_gid = (req.invite_info and req.invite_info.guild_id) or 0
+            if joiner_gid ~= room.room_data.guild_id then
+                return { code = ErrorCode.GuildBossMemberMismatch, error = "非同宗成员无法加入宗门专属房间" }
+            end
         end
         if context.uid_roomid[req.msg.uid] then
             return { code = ErrorCode.RoomAlreadyInRoom, error = "你已在其他房间" }

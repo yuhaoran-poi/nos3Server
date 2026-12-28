@@ -635,8 +635,9 @@ function Guild.GetDetail(uid)
     end
     -- V11.2: 同步当前宗门鉴宝架在架列表（按 shelf_id 倒序，最多 50 条）
     local shelves_out = {}
-    if context.appraise_shelf then
-        for _, srow in pairs(context.appraise_shelf) do
+    local shelf_map = ensure_appraise_state(info)
+    if shelf_map then
+        for _, srow in pairs(shelf_map) do
             shelves_out[#shelves_out + 1] = srow
         end
         table.sort(shelves_out, function(a, b) return (a.shelf_id or 0) > (b.shelf_id or 0) end)
@@ -834,7 +835,7 @@ function Guild.ApplyJoin(uid, nickname, account_lv)
         scripts.GuildRecord.AddRecord(EGuildRecordType.eRT_Join, uid, final_name, uid, final_name)
         sync_summary_to_mgr(info)
         notify_user_event(uid, "GuildProxy.OnGuildJoined",
-            info.guild_id, info.name, info.badge_char, info.show_uid, EGuildDuty.eGD_Disciple)
+            info.guild_id, info.name, info.badge_char, info.show_uid, EGuildDuty.eGD_Disciple, info.badge_frame_id or 0)
         return { code = ErrorCode.None, auto_joined = true }
     end
     info.apply_list = info.apply_list or {}
@@ -889,7 +890,7 @@ function Guild.BatchAnswerApply(op_uid, agree)
                 add_member_internal(info, entry.uid, entry.nickname, entry.account_level, EGuildDuty.eGD_Disciple, 0)
                 scripts.GuildRecord.AddRecord(EGuildRecordType.eRT_Join, op_uid, op.nickname, entry.uid, entry.nickname)
                 notify_user_event(entry.uid, "GuildProxy.OnGuildJoined",
-                    info.guild_id, info.name, info.badge_char, info.show_uid, EGuildDuty.eGD_Disciple)
+                    info.guild_id, info.name, info.badge_char, info.show_uid, EGuildDuty.eGD_Disciple, info.badge_frame_id or 0)
                 processed = processed + 1
             end
         end
@@ -948,7 +949,7 @@ function Guild.AnswerApply(op_uid, target_uid, agree)
     scripts.GuildRecord.AddRecord(EGuildRecordType.eRT_Join, op_uid, op.nickname, target_uid, entry.nickname)
     sync_summary_to_mgr(info)
     notify_user_event(target_uid, "GuildProxy.OnGuildJoined",
-        info.guild_id, info.name, info.badge_char, info.show_uid, EGuildDuty.eGD_Disciple)
+        info.guild_id, info.name, info.badge_char, info.show_uid, EGuildDuty.eGD_Disciple, info.badge_frame_id or 0)
     return { code = ErrorCode.None }
 end
 
@@ -1009,6 +1010,7 @@ function Guild.AcceptInvite(uid, nickname, account_lv)
         badge_char = info.badge_char,
         show_uid = info.show_uid,
         duty_id = EGuildDuty.eGD_Disciple,
+        badge_frame_id = info.badge_frame_id or 0,
     }
 end
 
@@ -1175,9 +1177,10 @@ function Guild.ModifyBadge(op_uid, new_badge_char, badge_frame_id)
     info.badge_frame_id = fid
     local op = info.members[op_uid]
     scripts.GuildRecord.AddRecord(EGuildRecordType.eRT_ChangeBadge, op_uid, op and op.nickname or "", 0, "", fid, 0, new_badge_char)
+    scripts.GuildModel.Save(false)
     local summary = sync_summary_to_mgr(info)
     for uid in pairs(info.members) do
-        notify_user_event(uid, "GuildProxy.OnGuildMetaUpdated", info.name, info.badge_char)
+        notify_user_event(uid, "GuildProxy.OnGuildMetaUpdated", info.name, info.badge_char, info.badge_frame_id)
     end
     push_to_users(get_online_uids(info), "PBGuildInfoSyncCmd", {
         info = summary, exp = info.exp, exp_overflow = info.exp_overflow, fund = info.fund, reserve_fund = info.reserve_fund,
@@ -1210,7 +1213,7 @@ function Guild.ModifyName(op_uid, new_name)
     scripts.GuildModel.Save(false) -- 低频高危立即同步落盘
     local summary = sync_summary_to_mgr(info)
     for uid in pairs(info.members) do
-        notify_user_event(uid, "GuildProxy.OnGuildMetaUpdated", info.name, info.badge_char)
+        notify_user_event(uid, "GuildProxy.OnGuildMetaUpdated", info.name, info.badge_char, info.badge_frame_id)
     end
     push_to_users(get_online_uids(info), "PBGuildInfoSyncCmd", {
         info = summary, exp = info.exp, exp_overflow = info.exp_overflow, fund = info.fund, reserve_fund = info.reserve_fund,
@@ -1234,7 +1237,7 @@ function Guild.ForceRename()
     sync_summary_to_mgr(info)
     send_mail_template({ info.president_uid }, 2000034, res.new_name)
     for uid in pairs(info.members) do
-        notify_user_event(uid, "GuildProxy.OnGuildMetaUpdated", info.name, info.badge_char)
+        notify_user_event(uid, "GuildProxy.OnGuildMetaUpdated", info.name, info.badge_char, info.badge_frame_id)
     end
     return { code = ErrorCode.None, new_name = res.new_name }
 end
@@ -1282,10 +1285,14 @@ function Guild.Expel(op_uid, target_uid)
     if info.pending_transfer and (info.pending_transfer.target_uid or 0) == target_uid then
         info.pending_transfer = {}
     end
+    local unlocked_uniqids = {}
     if info.appraise_shelf then
         local refund_fee = 0
         for sid, row in pairs(info.appraise_shelf) do
             if row and row.owner_uid == target_uid then
+                if (row.item_uniq_id or 0) > 0 then
+                    unlocked_uniqids[#unlocked_uniqids + 1] = row.item_uniq_id
+                end
                 if row.status == 0 and (row.prepaid_fee or 0) > 0 then
                     refund_fee = refund_fee + row.prepaid_fee
                 end
@@ -1304,7 +1311,7 @@ function Guild.Expel(op_uid, target_uid)
 
     local cooldown_until = now + GuildDef.GetBaseConst("JoinCooldownSec", 86400)
     send_mail_template({ target_uid }, 2000032, info.name)
-    notify_user_event(target_uid, "GuildProxy.OnGuildKicked", info.name, cooldown_until)
+    notify_user_event(target_uid, "GuildProxy.OnGuildKicked", info.name, cooldown_until, unlocked_uniqids)
     return { code = ErrorCode.None }
 end
 
@@ -1329,10 +1336,14 @@ function Guild.Quit(uid)
     if info.pending_transfer and (info.pending_transfer.target_uid or 0) == uid then
         info.pending_transfer = {}
     end
+    local unlocked_uniqids = {}
     if info.appraise_shelf then
         local refund_fee = 0
         for sid, row in pairs(info.appraise_shelf) do
             if row and row.owner_uid == uid then
+                if (row.item_uniq_id or 0) > 0 then
+                    unlocked_uniqids[#unlocked_uniqids + 1] = row.item_uniq_id
+                end
                 if row.status == 0 and (row.prepaid_fee or 0) > 0 then
                     refund_fee = refund_fee + row.prepaid_fee
                 end
@@ -1348,7 +1359,7 @@ function Guild.Quit(uid)
     pcall(ChatLogic.LeaveGuildChannel, context.guild_id, uid)
     scripts.GuildRecord.MemberQuit(uid, m.nickname)
     sync_summary_to_mgr(info)
-    return { code = ErrorCode.None }
+    return { code = ErrorCode.None, unlocked_uniqids = unlocked_uniqids }
 end
 
 function Guild.Dismiss(op_uid, confirm_name)
@@ -1379,10 +1390,17 @@ function Guild.Dismiss(op_uid, confirm_name)
     info.apply_list = {}
     info.restore_list = {}
     local refunded_shelves = {}
+    local user_unlocks = {}
     if info.appraise_shelf then
         for _, row in pairs(info.appraise_shelf) do
-            if row and row.status == 0 and (row.prepaid_fee or 0) > 0 and (row.owner_uid or 0) > 0 then
-                refunded_shelves[#refunded_shelves + 1] = { uid = row.owner_uid, fee = row.prepaid_fee, uniq = row.item_uniq_id or 0 }
+            if row and (row.owner_uid or 0) > 0 then
+                if (row.item_uniq_id or 0) > 0 then
+                    user_unlocks[row.owner_uid] = user_unlocks[row.owner_uid] or {}
+                    table.insert(user_unlocks[row.owner_uid], row.item_uniq_id)
+                end
+                if row.status == 0 and (row.prepaid_fee or 0) > 0 then
+                    refunded_shelves[#refunded_shelves + 1] = { uid = row.owner_uid, fee = row.prepaid_fee, uniq = row.item_uniq_id or 0 }
+                end
             end
         end
         info.appraise_shelf = {}
@@ -1398,7 +1416,7 @@ function Guild.Dismiss(op_uid, confirm_name)
         send_mail_template({ rf.uid }, 2000033, guild_name, { { config_id = 1, item_count = rf.fee } })
     end
     for _, uid in ipairs(member_uids) do
-        notify_user_event(uid, "GuildProxy.OnGuildDismissed", guild_name)
+        notify_user_event(uid, "GuildProxy.OnGuildDismissed", guild_name, user_unlocks[uid])
     end
     moon.timeout(1500, function()
         moon.quit()
@@ -1661,6 +1679,58 @@ function Guild.AddMissionFund(uid, base_fund, add_contrib)
         new_fund = info.fund or 0,
         new_reserve_fund = info.reserve_fund or 0,
     }
+end
+
+--- 后台 GM 只读查询宗门详情（不要求 uid 在成员表中）
+function Guild.AdminGetDetail()
+    local scope <close> = lock()
+    local info = scripts.GuildModel.GetGuildInfoDB()
+    if not info or info.status ~= EGuildStatus.eGS_Normal then
+        return { code = ErrorCode.GuildNotExist }
+    end
+    return {
+        code = ErrorCode.None,
+        info = build_simple_info(info),
+        president_uid = info.president_uid or 0,
+        exp = info.exp or 0,
+        exp_overflow = info.exp_overflow or 0,
+        fund = info.fund or 0,
+        reserve_fund = info.reserve_fund or 0,
+        buildings = table.copy(info.buildings or { [1] = 1, [2] = 1, [3] = 1, [4] = 1, [5] = 1 }),
+    }
+end
+
+--- 后台 GM 增减宗门公库资金（支持正负调整并立即落盘）
+function Guild.AdminAddFund(amount)
+    local scope <close> = lock()
+    local info = scripts.GuildModel.MutGetGuildInfoDB()
+    if not info or info.status ~= EGuildStatus.eGS_Normal then
+        return { code = ErrorCode.GuildNotExist }
+    end
+    local delta = math.floor(tonumber(amount) or 0)
+    info.fund = math.max(0, (info.fund or 0) + delta)
+    scripts.GuildModel.Save(false)
+    sync_summary_to_mgr(info)
+    return {
+        code = ErrorCode.None,
+        new_fund = info.fund or 0,
+        new_reserve_fund = info.reserve_fund or 0,
+    }
+end
+
+--- 查询玩家当前在宗门鉴宝架上的全部唯一物品 ID（供玩家登录对账解锁残留鉴宝锁）
+function Guild.GetUserAppraiseUniqIds(uid)
+    local scope <close> = lock()
+    local info = scripts.GuildModel.GetGuildInfoDB()
+    local res = {}
+    if info and info.status == EGuildStatus.eGS_Normal and info.appraise_shelf then
+        for _, row in pairs(info.appraise_shelf) do
+            if row and row.owner_uid == uid and (row.item_uniq_id or 0) > 0 then
+                res[#res + 1] = row.item_uniq_id
+            end
+        end
+    end
+    return res
 end
 
 function Guild.UpgradeBuilding(op_uid, building_id)
