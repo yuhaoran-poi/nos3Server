@@ -43,16 +43,119 @@ local function days_from_civil(y, m, d)
     return era * 146097 + doe - 719468
 end
 
+local MAX_INT64_STR = "9223372036854775807"
+
+local VALID_STEAM_QUERY_STATUS = {
+    Init = true,
+    Approved = true,
+    Succeeded = true,
+    Failed = true,
+    Refunded = true,
+    PartialRefund = true,
+    Chargedback = true,
+    RefundedSuspectedFraud = true,
+    RefundedFriendlyFraud = true,
+}
+
+local MONTH_DAYS = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 }
+
+local function is_leap_year(y)
+    return (y % 4 == 0 and y % 100 ~= 0) or (y % 400 == 0)
+end
+
 -- 将 Steam 返回的 UTC 时间字符串转成 Unix 时间戳（秒）
 -- 输入示例: "2026-10-13T13:47:20Z"
 local function parse_steam_time_to_unix(iso_str)
-    local y, m, d, h, mi, s = iso_str:match("(%d+)-(%d+)-(%d+)T(%d+):(%d+):(%d+)Z")
-    if not y then return nil end
+    if type(iso_str) ~= "string" then
+        return nil
+    end
+    local y, m, d, h, mi, s = iso_str:match("^(%d%d%d%d)-(%d%d)-(%d%d)T(%d%d):(%d%d):(%d%d)Z$")
+    if not y then
+        return nil
+    end
     y, m, d, h, mi, s = tonumber(y), tonumber(m), tonumber(d),
         tonumber(h), tonumber(mi), tonumber(s)
+    if not y or y < 1970 or m < 1 or m > 12 or h < 0 or h > 23 or mi < 0 or mi > 59 or s < 0 or s > 59 then
+        return nil
+    end
+    local max_day = MONTH_DAYS[m]
+    if m == 2 and is_leap_year(y) then
+        max_day = 29
+    end
+    if d < 1 or d > max_day then
+        return nil
+    end
 
     local days = days_from_civil(y, m, d)
     return days * 86400 + h * 3600 + mi * 60 + s
+end
+
+-- 无损解析正整数 ID(支持 Lua int64 及精确十进制字符串, 上限 2^63-1; 拒绝浮点精度丢失、负数、0与超范围 uint64)
+local function parse_exact_positive_int64(val)
+    local t = type(val)
+    if t == "number" then
+        if math.type(val) == "integer" and val > 0 then
+            return val
+        end
+        return nil
+    elseif t == "string" then
+        if not val:match("^[1-9]%d*$") then
+            return nil
+        end
+        if #val > #MAX_INT64_STR or (#val == #MAX_INT64_STR and val > MAX_INT64_STR) then
+            return nil
+        end
+        local n = math.tointeger(val)
+        if n and math.type(n) == "integer" and n > 0 and tostring(n) == val then
+            return n
+        end
+        return nil
+    end
+    return nil
+end
+
+-- 统一校验 Steam HTTP 响应与顶层 JSON 结构, 异常日志仅输出固定分类和订单标识
+-- 返回: ok(boolean), rsp_data(table|nil), kind("ok"|"business_fail"|"http_error"|"parse_error")
+local function decode_steam_response(api_name, orderid, http_ok, response)
+    if not http_ok or type(response) ~= "table" then
+        moon.error(string.format("[Bill] %s failed orderid=%s reason=%s",
+            api_name, tostring(orderid), http_ok and "invalid_http_response" or "http_exception"))
+        return false, nil, "http_error"
+    end
+    if type(response.status_code) ~= "number" or response.status_code ~= 200 then
+        local status_tag = type(response.status_code) == "number" and tostring(response.status_code) or "invalid"
+        moon.error(string.format("[Bill] %s failed orderid=%s reason=http_status_error status=%s",
+            api_name, tostring(orderid), status_tag))
+        return false, nil, "http_error"
+    end
+    if type(response.body) ~= "string" or response.body == "" then
+        moon.error(string.format("[Bill] %s failed orderid=%s reason=invalid_body",
+            api_name, tostring(orderid)))
+        return false, nil, "parse_error"
+    end
+    local json_ok, rsp_data = pcall(json.decode, response.body)
+    if not json_ok or type(rsp_data) ~= "table" then
+        moon.error(string.format("[Bill] %s failed orderid=%s reason=json_decode_failed",
+            api_name, tostring(orderid)))
+        return false, nil, "parse_error"
+    end
+    local resp = rsp_data.response
+    if type(resp) ~= "table" or type(resp.result) ~= "string" then
+        moon.error(string.format("[Bill] %s failed orderid=%s reason=invalid_response_schema",
+            api_name, tostring(orderid)))
+        return false, nil, "parse_error"
+    end
+    if resp.result ~= "OK" then
+        moon.error(string.format("[Bill] %s failed orderid=%s reason=steam_result_not_ok",
+            api_name, tostring(orderid)))
+        return true, rsp_data, "business_fail"
+    end
+    if type(resp.params) ~= "table" then
+        moon.error(string.format("[Bill] %s failed orderid=%s reason=missing_params",
+            api_name, tostring(orderid)))
+        return false, nil, "parse_error"
+    end
+    return true, rsp_data, "ok"
 end
 
 ---@class Bill
@@ -88,6 +191,27 @@ function Bill.SetCurrentOrder(order_info, expected_orderid)
     end
     Bill.on_order_info = order_info
     return true
+end
+
+local function is_terminal_bill_state(state)
+    return state == BillDef.orderStatus.DONE
+        or state == BillDef.orderStatus.FAIL
+        or state == BillDef.orderStatus.CLOSE
+        or state == BillDef.orderStatus.REFUND
+end
+
+local function clear_matching_order_pointer(target_orderid, fallback_bills, save_now)
+    local latest_bills = scripts.UserModel.GetBills() or fallback_bills
+    local cleared_book = false
+    if latest_bills and latest_bills.on_order_id == target_orderid then
+        latest_bills.on_order_id = 0
+        cleared_book = true
+    end
+    local cleared_mem = Bill.SetCurrentOrder(nil, target_orderid)
+    if save_now and (cleared_book or cleared_mem) then
+        Bill.SaveBillsNow()
+    end
+    return latest_bills, cleared_book, cleared_mem
 end
 
 function Bill.Init()
@@ -179,9 +303,11 @@ end
 -- 单笔在途订单对账: 以Steam实时状态推进. 发货唯一入口是Bill.BillDeliver,
 -- 其内部的DB条件UPDATE(WHERE state=旧值)保证同一订单只有一个赢家, 不会重复发货
 local function ReconcileOrder(bills, order_info)
-    local json_success, rsp_data = Bill.QueryOrder(order_info.orderid, order_info.transid, order_info.bill_demo)
+    local target_orderid = order_info.orderid
+    local json_success, rsp_data = Bill.QueryOrder(target_orderid, order_info.transid, order_info.bill_demo)
     if not json_success then
-        moon.error("uid ReconcileOrder 查询订单失败: ", order_info.uid, order_info.orderid, tostring(rsp_data))
+        moon.error(string.format("[Bill] ReconcileOrder query failed uid=%s orderid=%s reason=query_order_failed",
+            tostring(order_info.uid), tostring(target_orderid)))
         return
     end
     if not rsp_data or not rsp_data.response or rsp_data.response.result ~= 'OK' then
@@ -194,39 +320,31 @@ local function ReconcileOrder(bills, order_info)
         clusterd.send(3999, "billmgr", "Billmgr.AddBill", order_info)
 
     elseif status == 'Approved' then
-        Bill.FinalizeOrder(order_info.orderid, order_info.bill_demo)
+        Bill.FinalizeOrder(target_orderid, order_info.bill_demo, order_info.transid)
         -- finalize后由billmgr轮询收尾(下轮查到Succeeded即发货)
         clusterd.send(3999, "billmgr", "Billmgr.AddBill", order_info)
 
     elseif status == 'Succeeded' then
-        clusterd.send(3999, "billmgr", "Billmgr.DelBill", order_info.orderid)
+        clusterd.send(3999, "billmgr", "Billmgr.DelBill", target_orderid)
         local bill_cfg = GameCfg.RechargeStoreConfig[order_info.bill_id]
         if not bill_cfg then
             moon.error("uid ReconcileOrder 未知充值配置: ", order_info.uid, order_info.bill_id)
-            if bills.on_order_id == order_info.orderid then
-                bills.on_order_id = 0
-                Bill.SetCurrentOrder(nil, order_info.orderid)
-                Bill.SaveBillsNow()
-            end
+            clear_matching_order_pointer(target_orderid, bills, true)
             return
         end
-        local ret_status = Bill.BillDeliver(order_info, bill_cfg)
-        if ret_status == BillDef.orderStatus.DONE then
-            Bill.AddBillAmount(bills, order_info, bill_cfg)
-        end
-        if bills.on_order_id == order_info.orderid then
-            bills.on_order_id = 0
-            Bill.SetCurrentOrder(nil, order_info.orderid)
-            Bill.SaveBillsNow()
+        local ret_status, delivered_now = Bill.BillDeliver(order_info, bill_cfg)
+        if delivered_now then
+            local latest_bills = clear_matching_order_pointer(target_orderid, bills, false)
+            Bill.AddBillAmount(latest_bills, order_info, bill_cfg)
+        elseif ret_status == BillDef.orderStatus.DONE then
+            clear_matching_order_pointer(target_orderid, bills, true)
         end
 
     elseif status == 'Failed' then
-        clusterd.send(3999, "billmgr", "Billmgr.DelBill", order_info.orderid)
-        Bill.BillFailed(order_info)
-        if bills.on_order_id == order_info.orderid then
-            bills.on_order_id = 0
-            Bill.SetCurrentOrder(nil, order_info.orderid)
-            Bill.SaveBillsNow()
+        clusterd.send(3999, "billmgr", "Billmgr.DelBill", target_orderid)
+        local ret_status = Bill.BillFailed(order_info)
+        if ret_status == BillDef.orderStatus.FAIL then
+            clear_matching_order_pointer(target_orderid, bills, true)
         end
 
     elseif status == 'Refunded'
@@ -234,12 +352,10 @@ local function ReconcileOrder(bills, order_info)
         or status == 'Chargedback'
         or status == 'RefundedSuspectedFraud'
         or status == 'RefundedFriendlyFraud' then
-        clusterd.send(3999, "billmgr", "Billmgr.DelBill", order_info.orderid)
-        Bill.BillRefund(order_info)
-        if bills.on_order_id == order_info.orderid then
-            bills.on_order_id = 0
-            Bill.SetCurrentOrder(nil, order_info.orderid)
-            Bill.SaveBillsNow()
+        clusterd.send(3999, "billmgr", "Billmgr.DelBill", target_orderid)
+        local ret_status = Bill.BillRefund(order_info)
+        if ret_status == BillDef.orderStatus.REFUND then
+            clear_matching_order_pointer(target_orderid, bills, true)
         end
     end
 end
@@ -253,18 +369,31 @@ function Bill.DealOnOrder()
         return
     end
 
+    local active_before_first = Bill.GetCurrentOrder()
+    local active_state_before_first = active_before_first and active_before_first.state or nil
+    local book_before_first = bills.on_order_id
     local order_infos = Database.loadprocessingbillorders(context.addr_db_user, context.uid,
         moon.time() - RECONCILE_WINDOW_SEC)
     if not order_infos then
         return -- DB查询失败, 保留现状, 下次登录再试
     end
 
+    bills = scripts.UserModel.GetBills() or bills
     if #order_infos == 0 then
+        local active_after_first = Bill.GetCurrentOrder()
+        local active_state_after_first = active_after_first and active_after_first.state or nil
+        if active_before_first ~= active_after_first
+            or active_state_before_first ~= active_state_after_first
+            or book_before_first ~= bills.on_order_id then
+            return -- 首次查询期间状态或指针已变化, 禁止过时空结果覆盖进展
+        end
         if bills.on_order_id ~= 0 then
             -- DB已无在途单而指针非0: 悬空指针校正
             bills.on_order_id = 0
             Bill.SetCurrentOrder(nil, nil)
             Bill.SaveBillsNow()
+        elseif active_before_first ~= nil then
+            Bill.SetCurrentOrder(nil, nil)
         end
         return
     end
@@ -273,10 +402,22 @@ function Bill.DealOnOrder()
         ReconcileOrder(bills, order_info)
     end
 
-    -- 对账后按DB剩余在途单重置指针(期间并发新下的单也会被这次查询覆盖到)
+    -- 对账后按DB剩余在途单重置指针: 区分查询失败(nil)、成功空表({})与查询期间状态变化(过时快照)
+    local active_before = Bill.GetCurrentOrder()
+    local active_state_before = active_before and active_before.state or nil
+    local book_before = (scripts.UserModel.GetBills() or bills).on_order_id
     local remains = Database.loadprocessingbillorders(context.addr_db_user, context.uid,
         moon.time() - RECONCILE_WINDOW_SEC)
-    if remains and #remains > 0 then
+    bills = scripts.UserModel.GetBills() or bills
+    local active_after = Bill.GetCurrentOrder()
+    local active_state_after = active_after and active_after.state or nil
+    if remains == nil
+        or active_before ~= active_after
+        or active_state_before ~= active_state_after
+        or book_before ~= bills.on_order_id then
+        return
+    end
+    if #remains > 0 then
         local latest = remains[#remains]
         bills.on_order_id = latest.orderid
         Bill.SetCurrentOrder(latest, nil)
@@ -360,8 +501,9 @@ function Bill.OnBillPaid(order_info)
         return false
     end
 
+    local target_orderid = order_info.orderid
     -- 单次调用 GetCurrentOrder, 走 CAS 通道, 拿到稳定引用
-    local cur_order_info = Bill.GetCurrentOrder(order_info.orderid)
+    local cur_order_info = Bill.GetCurrentOrder(target_orderid)
     if not cur_order_info
         or cur_order_info.state ~= BillDef.orderStatus.WAIT then
         return false
@@ -373,31 +515,27 @@ function Bill.OnBillPaid(order_info)
     -- 也只能通过 helper 改 Bill.on_order_info (CAS 校验 orderid), 不会
     -- 污染我们的状态语义.
     cur_order_info.state = BillDef.orderStatus.PAID
-    local ret = Bill.BillDeliver(cur_order_info, bill_cfg)
-    if ret == BillDef.orderStatus.DONE then
-        Bill.AddBillAmount(bills, cur_order_info, bill_cfg)
-        bills.on_order_id = 0
-        -- CAS 清: 只在还是我的时候才清
-        Bill.SetCurrentOrder(nil, order_info.orderid)
+    local _, delivered_now = Bill.BillDeliver(cur_order_info, bill_cfg)
+    if delivered_now then
+        -- 发币已确认后先清理匹配指针, 再由 AddBillAmount 统一落库, 使单次快照同时包含新累充与清零后的指针
+        local latest_bills = clear_matching_order_pointer(target_orderid, bills, false)
+        Bill.AddBillAmount(latest_bills, cur_order_info, bill_cfg)
     end
-    -- 失败分支: 不需要 else 恢复, 因为 cur_order_info.state 已经被
-    -- Bill.BillDeliver 写成 WAIT/原 state, 下次 OnBillFailed/Paid 还会
-    -- 通过 helper 看到 (CAS 校验 orderid 仍匹配).
+    -- 失败分支: 不清指针, 保留原单供后续对账或重试
 end
 
 function Bill.BillDeliver(order_info, bill_cfg)
     local old_state = order_info.state
-    if order_info.state ~= BillDef.orderStatus.WAIT
-        and order_info.state ~= BillDef.orderStatus.PAID then
-        return order_info.state
+    if old_state ~= BillDef.orderStatus.WAIT
+        and old_state ~= BillDef.orderStatus.PAID then
+        return order_info.state, false
     end
 
-    local ret = Database.updatebillorderstate(context.addr_db_user, order_info.orderid, order_info.state,
+    local ret = Database.updatebillorderstate(context.addr_db_user, order_info.orderid, old_state,
         BillDef.orderStatus.DONE, true)
-    if ret <= 0 then
-        return order_info.state
+    if not ret or ret <= 0 then
+        return order_info.state, false
     end
-    order_info.state = BillDef.orderStatus.DONE
 
     -- 发送充值道具到客户端
     local bag_change_log = {}
@@ -413,13 +551,19 @@ function Bill.BillDeliver(order_info, bill_cfg)
         scripts.Bag.RollBackWithChange(bag_change_log)
         moon.error("Bill.BillDeliver err_code_add = " .. err_code_add)
 
-        Database.updatebillorderstate(context.addr_db_user, order_info.orderid, order_info.state, old_state, true)
-        order_info.state = old_state
-        return order_info.state
+        local rollback_ret = Database.updatebillorderstate(context.addr_db_user, order_info.orderid,
+            BillDef.orderStatus.DONE, old_state, true)
+        if not rollback_ret or rollback_ret <= 0 then
+            moon.error(string.format("[Bill] BillDeliver rollback failed orderid=%s old_state=%s reason=rollback_cas_zero",
+                tostring(order_info.orderid), tostring(old_state)))
+        end
+        return order_info.state, false
     end
+    -- 发币明确成功后再推进共享对象为 DONE, 避免回滚挂起期间提前暴露 DONE
+    order_info.state = BillDef.orderStatus.DONE
     scripts.Bag.SaveAndLog(bag_change_log, ItemDef.ChangeReason.Bill)
 
-    return order_info.state
+    return order_info.state, true
 end
 
 function Bill.OnBillFailed(order_info)
@@ -428,15 +572,14 @@ function Bill.OnBillFailed(order_info)
         return false
     end
 
-    local cur_order_info = Bill.GetCurrentOrder(order_info.orderid)
-    if not cur_order_info then
+    local target_orderid = order_info.orderid
+    local cur_order_info = Bill.GetCurrentOrder(target_orderid)
+    if not cur_order_info or cur_order_info.state == BillDef.orderStatus.DONE then
         return false
     end
 
     cur_order_info.state = BillDef.orderStatus.FAIL
-    bills.on_order_id = 0
-    Bill.SetCurrentOrder(nil, order_info.orderid)
-    Bill.SaveBillsNow()
+    clear_matching_order_pointer(target_orderid, bills, true)
 end
 
 function Bill.BillFailed(order_info)
@@ -461,15 +604,14 @@ function Bill.OnBillRefund(order_info)
         return false
     end
 
-    local cur_order_info = Bill.GetCurrentOrder(order_info.orderid)
+    local target_orderid = order_info.orderid
+    local cur_order_info = Bill.GetCurrentOrder(target_orderid)
     if not cur_order_info then
         return false
     end
 
     cur_order_info.state = BillDef.orderStatus.REFUND
-    bills.on_order_id = 0
-    Bill.SetCurrentOrder(nil, order_info.orderid)
-    Bill.SaveBillsNow()
+    clear_matching_order_pointer(target_orderid, bills, true)
 end
 
 function Bill.BillRefund(order_info)
@@ -484,6 +626,8 @@ function Bill.BillRefund(order_info)
 end
 
 function Bill.QueryOrder(orderid, transid, bill_demo)
+    local expected_orderid = parse_exact_positive_int64(orderid)
+    local expected_transid = transid ~= nil and parse_exact_positive_int64(transid) or nil
     local order_form = {
         key = serverconf.STEAM_CONF.order_key,
         appid = serverconf.STEAM_CONF.appId,
@@ -495,7 +639,7 @@ function Bill.QueryOrder(orderid, transid, bill_demo)
     end
     local param_tbl = {}
     for k, v in pairs(order_form) do
-        table.insert(param_tbl, string.format("%s=%s", escape(k), escape(v)))
+        table.insert(param_tbl, string.format("%s=%s", escape(tostring(k)), escape(tostring(v))))
     end
     local param_str = table.concat(param_tbl, "&")
     local use_url = serverconf.STEAM_CONF.query_order_url
@@ -504,17 +648,52 @@ function Bill.QueryOrder(orderid, transid, bill_demo)
     end
     local get_url = use_url .. "?" .. param_str
     local ok, response = pcall(httpc.get, get_url)
-    if not ok or not response then
-        moon.error(string.format("Bill query_order http failed: %s", tostring(response)))
+    local decoded_ok, rsp_data, kind = decode_steam_response("QueryOrder", orderid, ok, response)
+    if not decoded_ok then
         return false, nil
     end
-    -- print_r(response)
-    moon.info("Bill query_order response: ", response)
-    local json_success, rsp_data = pcall(json.decode, response.body or "")
-    return json_success, rsp_data
+    if kind == "business_fail" then
+        return true, rsp_data
+    end
+
+    local params = rsp_data.response.params
+    local status = params.status
+    if type(status) ~= "string" or not VALID_STEAM_QUERY_STATUS[status] then
+        moon.error(string.format("[Bill] QueryOrder failed orderid=%s reason=invalid_or_unknown_status",
+            tostring(orderid)))
+        return false, nil
+    end
+
+    local resp_orderid = parse_exact_positive_int64(params.orderid)
+    if not expected_orderid or not resp_orderid or resp_orderid ~= expected_orderid then
+        moon.error(string.format("[Bill] QueryOrder failed orderid=%s reason=orderid_mismatch",
+            tostring(orderid)))
+        return false, nil
+    end
+
+    if transid ~= nil then
+        local resp_transid = parse_exact_positive_int64(params.transid)
+        if not expected_transid or not resp_transid or resp_transid ~= expected_transid then
+            moon.error(string.format("[Bill] QueryOrder failed orderid=%s reason=transid_mismatch",
+                tostring(orderid)))
+            return false, nil
+        end
+    end
+
+    moon.info(string.format("[Bill] QueryOrder ok orderid=%s status=%s", tostring(resp_orderid), status))
+    return true, rsp_data
 end
 
-function Bill.FinalizeOrder(orderid, bill_demo)
+function Bill.FinalizeOrder(orderid, bill_demo, known_transid)
+    local expected_orderid = parse_exact_positive_int64(orderid)
+    local expected_transid = known_transid ~= nil and parse_exact_positive_int64(known_transid) or nil
+    if not expected_transid and expected_orderid then
+        local cur = Bill.GetCurrentOrder(expected_orderid)
+        if cur and cur.transid ~= nil then
+            expected_transid = parse_exact_positive_int64(cur.transid)
+        end
+    end
+
     local order_form = {
         key = serverconf.STEAM_CONF.order_key,
         orderid = orderid,
@@ -528,21 +707,27 @@ function Bill.FinalizeOrder(orderid, bill_demo)
         use_url = serverconf.STEAM_CONF.sandbox_finish_order_url
     end
     local response_ok, response = pcall(httpc.post_form, use_url, order_form)
-    if not response_ok or not response then
-        moon.error(string.format("Bill FinalizeOrder http failed: %s", tostring(response)))
-        return false
-    end
-    -- print_r(response)
-    moon.info("Bill FinalizeOrder response: ", response)
-    local json_success, rsp_data = pcall(json.decode, response.body or "")
-    if not json_success then
-        moon.error(string.format("Bill FinalizeOrder json decode failed: %s", tostring(rsp_data)))
+    local decoded_ok, rsp_data, kind = decode_steam_response("FinalizeOrder", orderid, response_ok, response)
+    if not decoded_ok or kind ~= "ok" then
         return false
     end
 
-    if rsp_data.response.result == 'OK' then
-        return true
+    local params = rsp_data.response.params
+    local resp_orderid = parse_exact_positive_int64(params.orderid)
+    if not expected_orderid or not resp_orderid or resp_orderid ~= expected_orderid then
+        moon.error(string.format("[Bill] FinalizeOrder failed orderid=%s reason=orderid_mismatch",
+            tostring(orderid)))
+        return false
     end
+    local resp_transid = parse_exact_positive_int64(params.transid)
+    if not resp_transid or (expected_transid and resp_transid ~= expected_transid) then
+        moon.error(string.format("[Bill] FinalizeOrder failed orderid=%s reason=transid_mismatch",
+            tostring(orderid)))
+        return false
+    end
+
+    moon.info(string.format("[Bill] FinalizeOrder ok orderid=%s", tostring(resp_orderid)))
+    return true
 end
 
 function Bill.PBGetBillsReqCmd(req)
@@ -725,7 +910,7 @@ function Bill.PBApplyBillOrderReqCmd(req)
 
     local bills = scripts.UserModel.GetBills()
     if not bills then
-        return context.S2C(context.net_id, CmdCode.PBGetBillsRspCmd,
+        return context.S2C(context.net_id, CmdCode.PBApplyBillOrderRspCmd,
             { code = ErrorCode.ServerInternalError, error = "数据加载出错", uid = context.uid }, req.msg_context.stub_id)
     end
 
@@ -738,97 +923,113 @@ function Bill.PBApplyBillOrderReqCmd(req)
         }, req.msg_context.stub_id)
     end
 
-    if bills.on_order_id > 0 then
-        local cur_order_info = Bill.GetCurrentOrder(req.msg.on_order_id)
-        if not cur_order_info then
-            bills.on_order_id = 0
+    local mem_order_info = Bill.GetCurrentOrder()
+    if bills.on_order_id > 0 or mem_order_info then
+        if bills.on_order_id <= 0 or not mem_order_info or mem_order_info.orderid ~= bills.on_order_id then
+            local conflict_orderid = bills.on_order_id > 0 and bills.on_order_id or mem_order_info.orderid
+            return context.S2C(context.net_id, CmdCode.PBApplyBillOrderRspCmd, {
+                code = ErrorCode.OnOrder,
+                error = "当前有订单中",
+                uid = context.uid,
+                on_order_id = conflict_orderid,
+            }, req.msg_context.stub_id)
         end
 
+        local cur_order_info = mem_order_info
         if bills.on_order_id > 0 and cur_order_info then
-            -- local ret_status = cur_order_info.state
-            local json_success, rsp_data = Bill.QueryOrder(bills.on_order_id, cur_order_info.transid, cur_order_info.bill_demo)
-            if not json_success or not rsp_data then
+            local target_orderid = cur_order_info.orderid
+            local saved_with_clear = false
+            local json_success, rsp_data = Bill.QueryOrder(target_orderid, cur_order_info.transid, cur_order_info.bill_demo)
+            if not json_success or not rsp_data or rsp_data.response.result ~= 'OK' then
                 return context.S2C(context.net_id, CmdCode.PBApplyBillOrderRspCmd, {
                     code = ErrorCode.OrderParsingFailed,
                     error = "解析订单响应失败",
                     uid = context.uid,
-                    on_order_id = bills.on_order_id,
+                    on_order_id = target_orderid,
                 }, req.msg_context.stub_id)
             else
                 if rsp_data.response.result == 'OK' then
-                    if rsp_data.response.params.status == 'Init' then
-                        if rsp_data.response.params.timecreated then
-                            local created_ts = parse_steam_time_to_unix(rsp_data.response.params.timecreated)
-                            -- created_ts可能为nil(畸形时间串), 不判空会让整个处理器算术崩溃
-                            if created_ts and moon.time() - created_ts > 600 then
-                                -- 超时10分钟: 释放指针让玩家可下新单.
-                                -- 必须同时从billmgr名单摘除, 否则老单随后Succeeded时
-                                -- OnBillPaid会因指针已指向新单而miss, 玩家付了钱当场不到账
-                                bills.on_order_id = 0
-                                Bill.SetCurrentOrder(nil, cur_order_info.orderid)
-                                clusterd.send(3999, "billmgr", "Billmgr.DelBill", cur_order_info.orderid)
+                    local status = rsp_data.response.params.status
+                    if status == 'Init' then
+                        if cur_order_info.state == BillDef.orderStatus.WAIT
+                            and Bill.GetCurrentOrder(target_orderid) == cur_order_info then
+                            if rsp_data.response.params.timecreated then
+                                local created_ts = parse_steam_time_to_unix(rsp_data.response.params.timecreated)
+                                -- created_ts可能为nil(畸形时间串), 不判空会让整个处理器算术崩溃
+                                if created_ts and moon.time() - created_ts > 600 then
+                                    -- 超时10分钟: 释放指针让玩家可下新单.
+                                    -- 必须同时从billmgr名单摘除, 否则老单随后Succeeded时
+                                    -- OnBillPaid会因指针已指向新单而miss, 玩家付了钱当场不到账
+                                    clear_matching_order_pointer(target_orderid, bills, false)
+                                    clusterd.send(3999, "billmgr", "Billmgr.DelBill", target_orderid)
+                                end
                             end
                         end
-                        cur_order_info.state = BillDef.orderStatus.WAIT
-                    elseif rsp_data.response.params.status == 'Approved' then
-                        Bill.FinalizeOrder(cur_order_info.orderid, cur_order_info.bill_demo)
-
-                        cur_order_info.state = BillDef.orderStatus.WAIT
-                    elseif rsp_data.response.params.status == 'Succeeded' then
-                        clusterd.send(3999, "billmgr", "Billmgr.DelBill", bills.on_order_id)
-                        -- 发货必须按订单自己的商品配置取, 不能用本次请求的bill_cfg:
-                        -- 玩家卡着的Succeeded老单是A商品时, 本次申请B商品会把B的道具发给A的付款
-                        local order_cfg = GameCfg.RechargeStoreConfig[cur_order_info.bill_id]
-                        if not order_cfg then
-                            return context.S2C(context.net_id, CmdCode.PBApplyBillOrderRspCmd, {
-                                code = ErrorCode.BillIdInvalid,
-                                error = "充值ID错误",
-                                uid = context.uid,
-                                on_order_id = bills.on_order_id,
-                            }, req.msg_context.stub_id)
+                    elseif status == 'Approved' then
+                        if cur_order_info.state == BillDef.orderStatus.WAIT
+                            and Bill.GetCurrentOrder(target_orderid) == cur_order_info then
+                            Bill.FinalizeOrder(target_orderid, cur_order_info.bill_demo, cur_order_info.transid)
                         end
-                        Bill.BillDeliver(cur_order_info, order_cfg) -- 充值成功,发货
-                        if cur_order_info.state == BillDef.orderStatus.DONE then
-                            Bill.AddBillAmount(bills, cur_order_info, order_cfg)
+                    elseif status == 'Succeeded' then
+                        if not is_terminal_bill_state(cur_order_info.state) then
+                            clusterd.send(3999, "billmgr", "Billmgr.DelBill", target_orderid)
+                            -- 发货必须按订单自己的商品配置取, 不能用本次请求的bill_cfg:
+                            -- 玩家卡着的Succeeded老单是A商品时, 本次申请B商品会把B的道具发给A的付款
+                            local order_cfg = GameCfg.RechargeStoreConfig[cur_order_info.bill_id]
+                            if not order_cfg then
+                                return context.S2C(context.net_id, CmdCode.PBApplyBillOrderRspCmd, {
+                                    code = ErrorCode.BillIdInvalid,
+                                    error = "充值ID错误",
+                                    uid = context.uid,
+                                    on_order_id = target_orderid,
+                                }, req.msg_context.stub_id)
+                            end
+                            local _, delivered_now = Bill.BillDeliver(cur_order_info, order_cfg) -- 充值成功,发货
+                            if delivered_now then
+                                local latest_bills = clear_matching_order_pointer(target_orderid, bills, false)
+                                Bill.AddBillAmount(latest_bills, cur_order_info, order_cfg)
+                                saved_with_clear = true
+                            end
                         end
-                    elseif rsp_data.response.params.status == 'Failed' then
-                        clusterd.send(3999, "billmgr", "Billmgr.DelBill", bills.on_order_id)
-                        Bill.BillFailed(cur_order_info) -- 充值失败,记录失败
-                    elseif rsp_data.response.params.status == 'Refunded'
-                        or rsp_data.response.params.status == 'PartialRefund'
-                        or rsp_data.response.params.status == 'Chargedback'
-                        or rsp_data.response.params.status == 'RefundedSuspectedFraud'
-                        or rsp_data.response.params.status == 'RefundedFriendlyFraud' then
+                    elseif status == 'Failed' then
+                        if not is_terminal_bill_state(cur_order_info.state) then
+                            clusterd.send(3999, "billmgr", "Billmgr.DelBill", target_orderid)
+                            Bill.BillFailed(cur_order_info) -- 充值失败,记录失败
+                        end
+                    elseif status == 'Refunded'
+                        or status == 'PartialRefund'
+                        or status == 'Chargedback'
+                        or status == 'RefundedSuspectedFraud'
+                        or status == 'RefundedFriendlyFraud' then
                         -- 订单已退款
                         -- 购物车中的一个或多个物品已退款
                         -- 订单存在欺诈或争议
                         -- 因涉嫌欺诈,该订单已被 Valve 退款
                         -- 因被认定为友好欺诈,该订单已被 Valve 退款
-                        clusterd.send(3999, "billmgr", "Billmgr.DelBill", bills.on_order_id)
-                        Bill.BillRefund(cur_order_info) -- 充值退款,记录退款
+                        if cur_order_info.state ~= BillDef.orderStatus.REFUND then
+                            clusterd.send(3999, "billmgr", "Billmgr.DelBill", target_orderid)
+                            Bill.BillRefund(cur_order_info) -- 充值退款,记录退款
+                        end
                     else
-                        moon.error("PBCheckBillOrderReqCmd 未知订单状态: " .. rsp_data.response.params.status)
+                        moon.error("PBApplyBillOrderReqCmd 未知订单状态: " .. tostring(status))
                     end
                 end
             end
 
-            if cur_order_info.state == BillDef.orderStatus.DONE
-                or cur_order_info.state == BillDef.orderStatus.FAIL
-                or cur_order_info.state == BillDef.orderStatus.CLOSE
-                or cur_order_info.state == BillDef.orderStatus.REFUND then
-                bills.on_order_id = 0
-                -- CAS 清: 只在 on_order_info 还指向本订单时才清
-                Bill.SetCurrentOrder(nil, cur_order_info.orderid)
-                Bill.SaveBillsNow()
+            if not saved_with_clear and is_terminal_bill_state(cur_order_info.state) then
+                clear_matching_order_pointer(target_orderid, bills, true)
             end
         end
 
-        if bills.on_order_id > 0 then
+        bills = scripts.UserModel.GetBills() or bills
+        local post_mem_order = Bill.GetCurrentOrder()
+        if bills.on_order_id > 0 or post_mem_order then
+            local active_orderid = bills.on_order_id > 0 and bills.on_order_id or post_mem_order.orderid
             return context.S2C(context.net_id, CmdCode.PBApplyBillOrderRspCmd, {
                 code = ErrorCode.OnOrder,
                 error = "当前有订单中",
                 uid = context.uid,
-                on_order_id = bills.on_order_id,
+                on_order_id = active_orderid,
             }, req.msg_context.stub_id)
         end
     end
@@ -876,28 +1077,37 @@ function Bill.PBApplyBillOrderReqCmd(req)
         use_url = serverconf.STEAM_CONF.sandbox_create_order_url
     end
     local response_ok, response = pcall(httpc.post_form, use_url, order_form)
-    if not response_ok or not response then
-        moon.error(string.format("Bill create_order http failed: %s", tostring(response)))
-        return context.S2C(context.net_id, CmdCode.PBApplyBillOrderRspCmd, {
-            code = ErrorCode.OrderCreateFailed,
-            error = "支付服务暂时不可用,请稍后重试",
-            uid = context.uid,
-        }, req.msg_context.stub_id)
-    end
-    -- print_r(response)
-    moon.info("Bill create_order response: ", response)
-    local json_success, rsp_data = pcall(json.decode, response.body or "")
-    if not json_success then
+    local decoded_ok, rsp_data, kind = decode_steam_response("InitTxn", res, response_ok, response)
+    if not decoded_ok then
+        if kind == "http_error" then
+            return context.S2C(context.net_id, CmdCode.PBApplyBillOrderRspCmd, {
+                code = ErrorCode.OrderCreateFailed,
+                error = "支付服务暂时不可用,请稍后重试",
+                uid = context.uid,
+            }, req.msg_context.stub_id)
+        end
         return context.S2C(context.net_id, CmdCode.PBApplyBillOrderRspCmd, {
             code = ErrorCode.OrderParsingFailed,
             error = "解析订单响应失败",
             uid = context.uid,
         }, req.msg_context.stub_id)
     end
-    if rsp_data.response.result == 'OK' then
+    if kind == "ok" then
+        local resp_orderid = parse_exact_positive_int64(rsp_data.response.params.orderid)
+        local resp_transid = parse_exact_positive_int64(rsp_data.response.params.transid)
+        if not resp_orderid or resp_orderid ~= res or not resp_transid then
+            moon.error(string.format("[Bill] InitTxn failed orderid=%s reason=order_or_transid_invalid",
+                tostring(res)))
+            return context.S2C(context.net_id, CmdCode.PBApplyBillOrderRspCmd, {
+                code = ErrorCode.OrderParsingFailed,
+                error = "解析订单响应失败",
+                uid = context.uid,
+            }, req.msg_context.stub_id)
+        end
+        moon.info(string.format("[Bill] InitTxn ok orderid=%s", tostring(resp_orderid)))
         local order_info = {
-            orderid = tonumber(rsp_data.response.params.orderid),
-            transid = tonumber(rsp_data.response.params.transid),
+            orderid = resp_orderid,
+            transid = resp_transid,
             steamid = steamid,
             uid = context.uid,
             bill_id = req.msg.bill_id,
@@ -917,6 +1127,7 @@ function Bill.PBApplyBillOrderReqCmd(req)
             }, req.msg_context.stub_id)
         end
 
+        bills = scripts.UserModel.GetBills() or bills
         bills.on_order_id = order_info.orderid
         Bill.SetCurrentOrder(order_info, nil)   -- 首次写入, 无需 CAS
         clusterd.send(3999, "billmgr", "Billmgr.AddBill", order_info)
@@ -939,7 +1150,7 @@ end
 
 function Bill.PBCheckBillOrderReqCmd(req)
     -- 参数验证
-    if not req.msg.on_order_id then
+    if type(req.msg.on_order_id) ~= "number" or req.msg.on_order_id <= 0 then
         return context.S2C(context.net_id, CmdCode.PBCheckBillOrderRspCmd, {
             code = ErrorCode.ParamInvalid,
             error = "无效请求参数",
@@ -956,11 +1167,7 @@ function Bill.PBCheckBillOrderReqCmd(req)
     local cur_order_info = Bill.GetCurrentOrder(req.msg.on_order_id)
     if not cur_order_info
         or bills.on_order_id ~= req.msg.on_order_id then
-        -- on_order_info 与 bills.on_order_id 不一致时, 尝试同步回 bills
-        if cur_order_info and cur_order_info.orderid ~= bills.on_order_id then
-            bills.on_order_id = cur_order_info.orderid
-            Bill.SaveBillsNow()
-        end
+        -- 指针不一致时保守返回订单不存在, 避免旧内存指针覆盖可信新单
         return context.S2C(context.net_id, CmdCode.PBCheckBillOrderRspCmd, {
             code = ErrorCode.OrderNotFound,
             error = "订单不存在",
@@ -969,73 +1176,89 @@ function Bill.PBCheckBillOrderReqCmd(req)
         }, req.msg_context.stub_id)
     end
 
+    local target_orderid = cur_order_info.orderid
+    local saved_with_clear = false
     local ret_status = cur_order_info.state
-    local json_success, rsp_data = Bill.QueryOrder(bills.on_order_id, cur_order_info.transid, cur_order_info.bill_demo)
-    if not json_success or not rsp_data then
+    local json_success, rsp_data = Bill.QueryOrder(target_orderid, cur_order_info.transid, cur_order_info.bill_demo)
+    if not json_success or not rsp_data or rsp_data.response.result ~= 'OK' then
         return context.S2C(context.net_id, CmdCode.PBCheckBillOrderRspCmd, {
             code = ErrorCode.OrderParsingFailed,
             error = "解析订单响应失败",
             uid = context.uid,
-            on_order_id = req.msg.on_order_id,
+            on_order_id = target_orderid,
+            order_state = cur_order_info.state,
         }, req.msg_context.stub_id)
     else
+        ret_status = cur_order_info.state
         if rsp_data.response.result == 'OK' then
-            if rsp_data.response.params.status == 'Init' then
-                cur_order_info.state = BillDef.orderStatus.WAIT
+            local status = rsp_data.response.params.status
+            if status == 'Init' then
                 ret_status = cur_order_info.state
-            elseif rsp_data.response.params.status == 'Approved' then
-                Bill.FinalizeOrder(cur_order_info.orderid, cur_order_info.bill_demo)
-
-                cur_order_info.state = BillDef.orderStatus.WAIT
+            elseif status == 'Approved' then
+                if cur_order_info.state == BillDef.orderStatus.WAIT
+                    and Bill.GetCurrentOrder(target_orderid) == cur_order_info then
+                    Bill.FinalizeOrder(target_orderid, cur_order_info.bill_demo, cur_order_info.transid)
+                end
                 ret_status = cur_order_info.state
-            elseif rsp_data.response.params.status == 'Succeeded' then
-                clusterd.send(3999, "billmgr", "Billmgr.DelBill", bills.on_order_id)
-                local bill_cfg = GameCfg.RechargeStoreConfig[cur_order_info.bill_id]
-                if not bill_cfg then
-                    return context.S2C(context.net_id, CmdCode.PBCheckBillOrderRspCmd, {
-                        code = ErrorCode.BillIdInvalid,
-                        error = "充值ID错误",
-                        uid = context.uid,
-                        on_order_id = req.msg.on_order_id,
-                        order_state = ret_status,
-                    }, req.msg_context.stub_id)
+            elseif status == 'Succeeded' then
+                if not is_terminal_bill_state(cur_order_info.state) then
+                    clusterd.send(3999, "billmgr", "Billmgr.DelBill", target_orderid)
+                    local bill_cfg = GameCfg.RechargeStoreConfig[cur_order_info.bill_id]
+                    if not bill_cfg then
+                        return context.S2C(context.net_id, CmdCode.PBCheckBillOrderRspCmd, {
+                            code = ErrorCode.BillIdInvalid,
+                            error = "充值ID错误",
+                            uid = context.uid,
+                            on_order_id = target_orderid,
+                            order_state = ret_status,
+                        }, req.msg_context.stub_id)
+                    end
+                    local deliver_state, delivered_now = Bill.BillDeliver(cur_order_info, bill_cfg) -- 充值成功,发货
+                    ret_status = deliver_state
+                    if delivered_now then
+                        local latest_bills = clear_matching_order_pointer(target_orderid, bills, false)
+                        Bill.AddBillAmount(latest_bills, cur_order_info, bill_cfg)
+                        saved_with_clear = true
+                    end
+                else
+                    ret_status = cur_order_info.state
                 end
-                ret_status = Bill.BillDeliver(cur_order_info, bill_cfg) -- 充值成功,发货
-                if cur_order_info.state == BillDef.orderStatus.DONE then
-                    Bill.AddBillAmount(bills, cur_order_info, bill_cfg)
+            elseif status == 'Failed' then
+                if not is_terminal_bill_state(cur_order_info.state) then
+                    clusterd.send(3999, "billmgr", "Billmgr.DelBill", target_orderid)
+                    ret_status = Bill.BillFailed(cur_order_info) -- 充值失败,记录失败
+                else
+                    ret_status = cur_order_info.state
                 end
-            elseif rsp_data.response.params.status == 'Failed' then
-                clusterd.send(3999, "billmgr", "Billmgr.DelBill", bills.on_order_id)
-                ret_status = Bill.BillFailed(cur_order_info) -- 充值失败,记录失败
-            elseif rsp_data.response.params.status == 'Refunded'
-                or rsp_data.response.params.status == 'PartialRefund'
-                or rsp_data.response.params.status == 'Chargedback'
-                or rsp_data.response.params.status == 'RefundedSuspectedFraud'
-                or rsp_data.response.params.status == 'RefundedFriendlyFraud' then
+            elseif status == 'Refunded'
+                or status == 'PartialRefund'
+                or status == 'Chargedback'
+                or status == 'RefundedSuspectedFraud'
+                or status == 'RefundedFriendlyFraud' then
                 -- 订单已退款
                 -- 购物车中的一个或多个物品已退款
                 -- 订单存在欺诈或争议
                 -- 因涉嫌欺诈,该订单已被 Valve 退款
                 -- 因被认定为友好欺诈,该订单已被 Valve 退款
-                clusterd.send(3999, "billmgr", "Billmgr.DelBill", bills.on_order_id)
-                ret_status = Bill.BillRefund(cur_order_info) -- 充值退款,记录退款
+                if cur_order_info.state ~= BillDef.orderStatus.REFUND then
+                    clusterd.send(3999, "billmgr", "Billmgr.DelBill", target_orderid)
+                    ret_status = Bill.BillRefund(cur_order_info) -- 充值退款,记录退款
+                else
+                    ret_status = cur_order_info.state
+                end
             else
-                moon.error("PBCheckBillOrderReqCmd 未知订单状态: " .. rsp_data.response.params.status)
+                moon.error("PBCheckBillOrderReqCmd 未知订单状态: " .. tostring(status))
             end
         end
     end
 
-    if cur_order_info.state == BillDef.orderStatus.DONE
-        or cur_order_info.state == BillDef.orderStatus.FAIL
-        or cur_order_info.state == BillDef.orderStatus.CLOSE
-        or cur_order_info.state == BillDef.orderStatus.REFUND then
-        bills.on_order_id = 0
-        -- CAS 清: 只在 on_order_info 还指向本订单时才清
-        Bill.SetCurrentOrder(nil, cur_order_info.orderid)
-        Bill.SaveBillsNow()
+    if is_terminal_bill_state(cur_order_info.state) then
+        if not saved_with_clear then
+            clear_matching_order_pointer(target_orderid, bills, true)
+        end
     else
         -- CAS 恢复: 只在还没被其他协程改写时才写回
-        Bill.SetCurrentOrder(cur_order_info, cur_order_info.orderid)
+        Bill.SetCurrentOrder(cur_order_info, target_orderid)
     end
 
     return context.S2C(context.net_id, CmdCode.PBCheckBillOrderRspCmd, {
