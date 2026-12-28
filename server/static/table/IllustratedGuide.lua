@@ -1288,5 +1288,11 @@ return {
 [650003] = { id=650003,unlock_cost={[44553]=2},unlock_lv=4394 },
 [650004] = { id=650004,unlock_cost={[44554]=4},unlock_lv=13936 },
 [650005] = { id=650005,unlock_cost={[44555]=6},unlock_lv=35445 },
-[650006] = { id=650006,unlock_cost={[44568]=8},unlock_lv=48129 }
+[650006] = { id=650006,unlock_cost={[44568]=8},unlock_lv=48129 },
+[640001] = { id=640001,unlock_cost={[1]=1000},unlock_lv=0 },
+[640002] = { id=640002,unlock_cost={[1]=2000},unlock_lv=452 },
+[640003] = { id=640003,unlock_cost={[44503]=2},unlock_lv=6196 },
+[640004] = { id=640004,unlock_cost={[44504]=4},unlock_lv=15921 },
+[640005] = { id=640005,unlock_cost={[44505]=6},unlock_lv=48129 },
+[640006] = { id=640006,unlock_cost={[44561]=8},unlock_lv=62113 }
 }
