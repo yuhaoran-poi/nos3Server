@@ -12,6 +12,7 @@ local GameCfg = common.GameCfg
 local ErrorCode = common.ErrorCode
 local CmdCode = common.CmdCode
 local ProtoEnum = require("tools.ProtoEnum")
+local UserAttrLogic = require("common.logic.UserAttrLogic")
 local ItemDefine = require("common.logic.ItemDefine")
 local BagDef = require("common.def.BagDef")
 local ItemDef = require("common.def.ItemDef")
@@ -77,60 +78,48 @@ local function merge_items(dst, src)
     end
 end
 
--- 发放常规道具与唯一坐骑道具(背包满或含唯一坐骑时走邮件安全兜底)
-local function grant_invite_rewards(normal_map, unique_map)
-    local sent_by_mail = 0
-    local all_normal = {}
-    merge_items(all_normal, normal_map)
+-- 预构造并校验奖励物品与仓库空间(兼容常规道具与 UniqueItem 飞剑坐骑 500027)
+local function prepare_invite_rewards(normal_map, unique_map)
+    local all_items = {}
+    merge_items(all_items, normal_map)
+    merge_items(all_items, unique_map)
 
-    if next(all_normal) ~= nil then
-        local box_list = {}
-        for item_id, cnt in pairs(all_normal) do
-            box_list[item_id] = { id = item_id, count = cnt, pos = 0 }
-        end
-        local stack_items, unstack_items, deal_coins = {}, {}, {}
-        local ok = ItemDefine.GetItemDataFromIdCount(box_list, {}, stack_items, unstack_items, deal_coins)
-        if not ok then
-            moon.error(string.format("[InviteFriend] GetItemDataFromIdCount err uid=%s items=%s",
-                tostring(context.uid), json.encode(all_normal)))
-            return ErrorCode.ServerInternalError, 0
-        end
-
-        local check_code = scripts.Bag.CheckEmptyEnough(BagDef.BagType.Cangku, box_list, 0)
-        if check_code == ErrorCode.None then
-            local bag_change_log = {}
-            local add_code = scripts.Bag.AddItems(BagDef.BagType.Cangku, stack_items, unstack_items, bag_change_log)
-            if add_code == ErrorCode.None then
-                scripts.Bag.SaveAndLog(bag_change_log, ItemDef.ChangeReason.ActivityReward or ItemDef.ChangeReason.WeekRotationReward)
-            else
-                scripts.Bag.RollBackWithChange(bag_change_log)
-                -- 兜底走邮件
-                sent_by_mail = 1
-                if scripts.Mail and scripts.Mail.RecvImmediateMail then
-                    scripts.Mail.RecvImmediateMail(0, all_normal, {}, {}, {}, true)
-                end
-            end
-        else
-            -- 仓库满自动转邮件发放
-            sent_by_mail = 1
-            if scripts.Mail and scripts.Mail.RecvImmediateMail then
-                scripts.Mail.RecvImmediateMail(0, all_normal, {}, {}, {}, true)
-            end
-        end
+    if next(all_items) == nil then
+        return ErrorCode.None, {}, {}, {}
     end
 
-    -- 唯一道具/飞剑坐骑(500027): 走专属发放/邮件附件确保安全到账
-    if unique_map and next(unique_map) ~= nil then
-        sent_by_mail = 1
-        if scripts.Mail and scripts.Mail.RecvImmediateMail then
-            scripts.Mail.RecvImmediateMail(0, unique_map, {}, {}, {}, true)
-        else
-            moon.warn(string.format("[InviteFriend] unique reward mail fallback missing uid=%s unique=%s",
-                tostring(context.uid), json.encode(unique_map)))
-        end
+    local box_list = {}
+    for item_id, cnt in pairs(all_items) do
+        box_list[item_id] = { id = item_id, count = cnt, pos = 0 }
+    end
+    local stack_items, unstack_items, deal_coins = {}, {}, {}
+    local ok = ItemDefine.GetItemDataFromIdCount(box_list, {}, stack_items, unstack_items, deal_coins)
+    if not ok then
+        moon.error(string.format("[InviteFriend] GetItemDataFromIdCount err uid=%s items=%s",
+            tostring(context.uid), json.encode(all_items)))
+        return ErrorCode.ServerInternalError, nil, nil, nil
     end
 
-    return ErrorCode.None, sent_by_mail
+    local check_code = scripts.Bag.CheckEmptyEnough(BagDef.BagType.Cangku, box_list, 0)
+    if check_code ~= ErrorCode.None then
+        return check_code, nil, nil, nil
+    end
+
+    return ErrorCode.None, stack_items, unstack_items, deal_coins
+end
+
+local function grant_prepared_rewards(stack_items, unstack_items)
+    if next(stack_items) == nil and next(unstack_items) == nil then
+        return ErrorCode.None
+    end
+    local bag_change_log = {}
+    local add_code = scripts.Bag.AddItems(BagDef.BagType.Cangku, stack_items, unstack_items, bag_change_log)
+    if add_code ~= ErrorCode.None then
+        scripts.Bag.RollBackWithChange(bag_change_log)
+        return add_code
+    end
+    scripts.Bag.SaveAndLog(bag_change_log, ItemDef.ChangeReason.ActivityReward or ItemDef.ChangeReason.WeekRotationReward)
+    return ErrorCode.None
 end
 
 function InviteFriend.Online()
@@ -177,12 +166,17 @@ function InviteFriend.PBBindInviterReqCmd(req)
 
     local my_name, my_level, my_reg_ts = query_self_basic()
 
-    -- 查询目标邀请人是否存在并获取其昵称
-    local inviter_name = ""
-    local ok_q, target_attr = pcall(clusterd.call, 3999, "usermgr", "Usermgr.QueryUserAttrByUid", inviter_uid, { ProtoEnum.UserAttrType.nick_name })
-    if ok_q and type(target_attr) == "table" and target_attr[ProtoEnum.UserAttrType.nick_name] then
-        inviter_name = target_attr[ProtoEnum.UserAttrType.nick_name]
+    -- 查询目标邀请人是否存在并获取其昵称(使用工程标准 UserAttrLogic.QueryOtherUserAttr)
+    local target_attr = UserAttrLogic.QueryOtherUserAttr(context, inviter_uid, {
+        ProtoEnum.UserAttrType.uid,
+        ProtoEnum.UserAttrType.nick_name,
+    })
+    if not target_attr or not target_attr.uid or target_attr.uid == 0 then
+        rsp.code = ErrorCode.ParamInvalid
+        rsp.error = "该邀请码对应的玩家不存在"
+        return context.S2C(context.net_id, CmdCode.PBBindInviterRspCmd, rsp, req.msg_context.stub_id)
     end
+    local inviter_name = target_attr.nick_name or ""
 
     local ok, code, err_msg, view = pcall(
         clusterd.call, 3999, "invitemgr", "Invitemgr.BindInviter",
@@ -348,7 +342,15 @@ function InviteFriend.PBClaimInviteRewardReqCmd(req)
         merge_items(unique_rewards, rcfg.unique_rewards)
     end
 
-    -- 先在中心节点原子提交已领记录, 防止并发重领
+    -- 1) 先预构造物品并校验仓库空间(仓库满则直接拒绝, 不扣减进度、不吞飞剑坐骑)
+    local prep_code, stack_items, unstack_items = prepare_invite_rewards(normal_rewards, unique_rewards)
+    if prep_code ~= ErrorCode.None then
+        rsp.code = prep_code
+        rsp.error = (prep_code == ErrorCode.ServerInternalError) and "奖励发放异常" or "仓库空间不足，请清理后再领取"
+        return context.S2C(context.net_id, CmdCode.PBClaimInviteRewardRspCmd, rsp, req.msg_context.stub_id)
+    end
+
+    -- 2) 在中心节点原子提交已领记录, 防止并发重领
     local ok_c, code, err_msg, new_view = pcall(clusterd.call, 3999, "invitemgr", "Invitemgr.CommitClaim", context.uid, ops)
     if not ok_c or code ~= ErrorCode.None then
         rsp.code = ok_c and code or ErrorCode.ServerInternalError
@@ -356,13 +358,14 @@ function InviteFriend.PBClaimInviteRewardReqCmd(req)
         return context.S2C(context.net_id, CmdCode.PBClaimInviteRewardRspCmd, rsp, req.msg_context.stub_id)
     end
 
-    local grant_code, sent_by_mail = grant_invite_rewards(normal_rewards, unique_rewards)
+    -- 3) 正式发奖入库(含常规道具与 UniqueItem 飞剑坐骑 500027)
+    local grant_code = grant_prepared_rewards(stack_items, unstack_items)
     if grant_code ~= ErrorCode.None then
         moon.error(string.format("[InviteFriend] grant failed after commit uid=%s code=%s", tostring(context.uid), tostring(grant_code)))
     end
 
     rsp.granted_score = ops.add_score or 0
-    rsp.sent_by_mail = sent_by_mail
+    rsp.sent_by_mail = 0
     rsp.info = new_view
     return context.S2C(context.net_id, CmdCode.PBClaimInviteRewardRspCmd, rsp, req.msg_context.stub_id)
 end

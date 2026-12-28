@@ -223,10 +223,7 @@ local function build_view(uid)
 end
 
 local function notify_online_user(target_uid, view)
-    local ok, online = pcall(clusterd.call, 3999, "usermgr", "Usermgr.GetUserOnlineInfo", target_uid)
-    if ok and type(online) == "table" and online.nid and online.addr_user and online.addr_user > 0 then
-        clusterd.send(online.nid, online.addr_user, "InviteFriend.OnInviteStatePush", view)
-    end
+    clusterd.send(3999, "usermgr", "Usermgr.SendToUser", target_uid, "InviteFriend.OnInviteStatePush", view)
 end
 
 function Invitemgr.GetPlayerInviteView(uid)
