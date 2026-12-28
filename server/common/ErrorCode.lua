@@ -235,6 +235,84 @@ local ErrorCode = {
     GuildCannotExpelPresident = 1028,
     --- 解释公会失败
     GuildDismissFailed = 1029,
+    --- 宗门名长度或字符不合法
+    GuildNameInvalid = 1030,
+    --- 宗门名或宗徽字含敏感词
+    GuildNameSensitive = 1031,
+    --- 宗门名已被占用
+    GuildNameAlreadyExist = 1032,
+    --- 处于24小时入宗冷却期
+    GuildJoinCooldown = 1033,
+    --- 账户等级不足（需>=10级）
+    GuildAccountLvTooLow = 1034,
+    --- 长老已满3人
+    GuildElderLimitReached = 1035,
+    --- 今日移除弟子次数已达上限（3/3）
+    GuildExpelDailyLimit = 1036,
+    --- 超过24小时恢复期限或记录不存在
+    GuildRestoreExpired = 1037,
+    --- 本周主动转让次数已用完
+    GuildTransferWeeklyLimit = 1038,
+    --- 目标成员近7天未登录
+    GuildTransferTargetInactive = 1039,
+    --- 今日更换宗徽字次数已用完
+    GuildBadgeDailyLimit = 1040,
+    --- 解散二次确认宗门名不匹配
+    GuildDismissNameMismatch = 1041,
+    --- 经验与10%缓冲均已满，请先升级山门大殿
+    GuildExpFullBlockDonate = 1042,
+    --- 当前级经验未满，无法升级
+    GuildExpNotFull = 1043,
+    --- 宗门资金不足，无法升级
+    GuildFundNotEnough = 1044,
+    --- 今日捐献次数已用完（5/5）
+    GuildDonateDailyLimit = 1045,
+    --- 技能已达当前宗门/藏经阁等级上限
+    GuildSkillCapByGuildLv = 1046,
+    --- 今日宗门讨伐挑战次数已用完（5/5）
+    GuildBossDailyAttemptLimit = 1047,
+    --- 队内含非同宗成员或次数已用完成员
+    GuildBossMemberMismatch = 1048,
+    --- 收件箱异常或邀请已过期
+    GuildInviteInboxFull = 1049,
+    --- 山门大殿等级不足，无法升级该子建筑
+    GuildBuildingNeedMainLv = 1050,
+    --- 仅宗主或获授Bit3建筑权的长老可升级
+    GuildBuildingNoRight = 1051,
+    --- 该建筑已达满级
+    GuildBuildingMaxLevel = 1052,
+    --- 宗门公告含敏感词或超长
+    GuildNoticeSensitive = 1053,
+    --- 今日免费重随次数已用完（1/1）
+    GuildMissionRerollLimit = 1054,
+    --- 已完成或已领奖的差事不可重随
+    GuildMissionRerollInvalid = 1055,
+    --- 该商品暂未开放
+    GuildShopNotEnabled = 1056,
+    --- 百宝阁等级不足，尚未解锁该商品
+    GuildShopBuildingLocked = 1057,
+    --- 该商品已达限购上限
+    GuildShopQuotaExceeded = 1058,
+    --- 贡献点或战场功勋不足
+    GuildShopCoinNotEnough = 1059,
+    --- 镇妖台等级或本周破盾管数未达标
+    GuildBossMilestoneLocked = 1060,
+    --- 本周该档里程碑宝箱已领取
+    GuildBossMilestoneClaimed = 1061,
+    --- 本周须至少在本宗参与1次有效讨伐才可领取
+    GuildBossMilestoneNoJoin = 1062,
+    --- 九州灵脉战场仅在周末20:00-21:30开放
+    GuildWarNotOpenTime = 1063,
+    --- 宗门周活跃人数不足（最低需10人）
+    GuildWarActiveNotEnough = 1064,
+    --- 本周计奖场次已用完（可继续娱乐加赛）
+    GuildWarWeeklyRewardUsed = 1065,
+    --- 该货币/绑定门票已达携带上限（如7/7）
+    GuildShopCoinCapReached = 1066,
+    --- 宗门处于三宗战场匹配或开战中，禁止解散
+    GuildDismissBlockedInWar = 1067,
+    --- 长老仅可升级宗主标记的优先修建建筑
+    GuildBuildingNotPriority = 1068,
 
     ---主城相关错误码
     --- 主城不存在

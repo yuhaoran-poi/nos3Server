@@ -169,7 +169,7 @@ local function run(node_conf)
         print("receive shutdown")
         -- 通知guildmgr agent下线
         local cluster = require("cluster")
-        local ret = cluster.call(3999, "guildmgr", "Guildmgr.AgentOffline", tonumber(arg[1]) )
+        local ret = cluster.call(3999, "guildmgr", "GuildMgr.AgentOffline", tonumber(arg[1]) )
         if not ret then
             moon.error("report node offline failed")
         end

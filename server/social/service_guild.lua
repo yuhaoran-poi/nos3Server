@@ -20,7 +20,10 @@ command.hotfix = function(names)
 end
 
 moon.shutdown(function()
-    print("guild %d shutdown", context.guild_id)
+    if context.scripts and context.scripts.Guild and context.scripts.Guild.Shutdown then
+        pcall(context.scripts.Guild.Shutdown)
+    end
+    print(string.format("guild %d shutdown", context.guild_id or 0))
 end)
 
 ---垃圾收集器间歇率控制着收集器需要在开启新的循环前要等待多久。

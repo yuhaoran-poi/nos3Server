@@ -1,129 +1,517 @@
 local LuaExt = require "common.LuaExt"
-local ItemDef = require "common.def.ItemDef"
+local GameCfg = require "common.GameCfg"
+local CommonCfgDef = require "common.def.CommonCfgDef"
+
 local GuildDef = {}
 
+-- 固定纪元: 2026-01-05 06:00:00 UTC+8 (周一)
+GuildDef.EPOCH_MONDAY_06 = 1767564000
+GuildDef.UTC8_OFFSET = 8 * 3600
+GuildDef.DAY_SECONDS = 86400
+GuildDef.WEEK_SECONDS = 7 * 86400
+GuildDef.RESET_HOUR = 6
 
--- 公会成员信息
+-- 默认基础常量（优先读取 CommonConfig.xlsx 中 Guild_* 条目，此处仅作兜底）
+GuildDef.DEFAULT_CONST = {
+    CreateAccountLv           = 10,
+    CreateCostCoinId          = 3,
+    CreateCostNum             = 10000,
+    RenameCostNum             = 3000,
+    BadgeModifyCostNum        = 1000,
+    NameMinLen                = 2,
+    NameMaxLen                = 8,
+    ApplyExpireSec            = 259200,
+    MaxSelfApplyCnt           = 5,
+    MaxGuildApplyCnt          = 50,
+    InviteExpireSec           = 604800,
+    InviteInboxMax            = 50,
+    TransferExpireSec         = 604800,
+    TransferWeeklyLimit       = 1,
+    TransferTargetActiveDays  = 7,
+    JoinCooldownSec           = 86400,
+    ViceMaxLv49               = 1,
+    ViceMaxLv50               = 2,
+    ViceDailyExpelLimit       = 5,
+    DailyExpContribCap        = 1500,
+    MaxElderCount             = 3,
+    ElderDailyExpelLimit      = 3,
+    OfflineAutoTransferDays   = 7,
+    OfflineSuccessorActiveDays= 3,
+    DailyResetHour            = 6,
+    WeeklyResetWeekday        = 1,
+    WeeklyResetHour           = 6,
+    DailyDonateMatLimit       = 5,
+    DailyDonateCoinLimit      = 5,
+    BuildAssistCutBp          = 500,
+    BuildAssistMaxCnt         = 20,
+    GuildBossDurationSec      = 300,
+    GuildBossMaxTeamMembers   = 5,
+    ExpOverflowMaxBp          = 1000,
+    DailyMissionFreeReroll    = 1,
+    BossDailyMaxAttempts      = 0,  -- V11.2: 0=不限次挑战(仅增量计总伤,档位每日各领1次)
+    BossMinStaySec            = 60,
+    BossConsolationContrib    = 5,
+    ReserveNamePrefix         = "违规宗门",
+    GuildWarOpenWindow        = "20:00-21:30",
+}
+
+-- 兼容旧键名映射 -> CommonConfig Guild_*
+local LEGACY_KEY_ALIAS = {
+    GuildBossDurationSec        = "Guild_BossDurationSec",
+    GuildBossMaxTeamMembers     = "Guild_BossMaxTeamMembers",
+    GuildBossDailyMaxAttempts   = "Guild_BossDailyMaxAttempts",
+    GuildBossMinStaySec         = "Guild_BossMinStaySec",
+    GuildBossConsolationContrib = "Guild_BossConsolationContrib",
+    GuildWarDurationSec         = "Guild_WarDurationSec",
+    GuildWarWeeklyRewardLimit   = "Guild_WarWeeklyRewardLimit",
+    GuildWarUnderdogGapBp       = "Guild_WarUnderdogGapBp",
+    GuildWarUnderdogChipBonusBp = "Guild_WarUnderdogChipBonusBp",
+    GuildWarInitChips           = "Guild_WarInitChips",
+    GuildWarExecuteChannelMs    = "Guild_WarExecuteChannelMs",
+    GuildWarKillRepeatCdSec     = "Guild_WarKillRepeatCdSec",
+    GuildWarBackfillLockSec     = "Guild_WarBackfillLockSec",
+    GuildWarCampAfkWarnSec      = "Guild_WarCampAfkWarnSec",
+    GuildWarCampAfkKickSec      = "Guild_WarCampAfkKickSec",
+    GuildWarMinRewardChips      = "Guild_WarMinRewardChips",
+    GuildWarOrderMirrorBp       = "Guild_WarOrderMirrorBp",
+    BossTeamShieldStepBp        = "Guild_BossTeamShieldStepBp",
+}
+
+local function lookup_common_cfg(name)
+    local key = LEGACY_KEY_ALIAS[name] or ("Guild_" .. name)
+    if CommonCfgDef and CommonCfgDef.getConf then
+        local row = CommonCfgDef.getConf(key)
+        if row then
+            return row
+        end
+    end
+    local tbl = GameCfg and GameCfg.CommonConfig
+    if tbl then
+        for _, row in pairs(tbl) do
+            if type(row) == "table" and row.name == key then
+                return row
+            end
+        end
+    end
+    return nil
+end
+
+---@param name string
+---@param default_val? integer
+---@return integer
+function GuildDef.GetBaseConst(name, default_val)
+    local row = lookup_common_cfg(name)
+    if row and row.value ~= nil then
+        return row.value
+    end
+    if default_val ~= nil then
+        return default_val
+    end
+    return GuildDef.DEFAULT_CONST[name] or 0
+end
+
+---@param name string
+---@return table|nil
+function GuildDef.GetBaseMapConst(name)
+    local row = lookup_common_cfg(name)
+    if row and type(row.items) == "table" then
+        return row.items
+    end
+    return nil
+end
+
+---@param name string
+---@param default_str? string
+---@return string
+function GuildDef.GetBaseStrConst(name, default_str)
+    if default_str ~= nil then
+        return default_str
+    end
+    return tostring(GuildDef.DEFAULT_CONST[name] or "")
+end
+
+--- 获取以 UTC+8 每日 06:00 为界线的 day_id (YYYYMMDD)
+---@param ts? integer
+---@return integer
+function GuildDef.GetDayId(ts)
+    local t = (ts or os.time()) + GuildDef.UTC8_OFFSET - GuildDef.RESET_HOUR * 3600
+    local dt = os.date("!*t", t)
+    return dt.year * 10000 + dt.month * 100 + dt.day
+end
+
+--- 获取以 UTC+8 每周一 06:00 为界线的 week_id (周一 06:00 UTC+8 的 unix 时间戳)
+---@param ts? integer
+---@return integer
+function GuildDef.GetWeekId(ts)
+    local now = ts or os.time()
+    local shifted = now + GuildDef.UTC8_OFFSET - GuildDef.RESET_HOUR * 3600
+    local dt = os.date("!*t", shifted)
+    local days_since_mon = (dt.wday + 5) % 7
+    local mon_shifted = shifted - days_since_mon * GuildDef.DAY_SECONDS
+        - dt.hour * 3600 - dt.min * 60 - dt.sec
+    return mon_shifted - GuildDef.UTC8_OFFSET + GuildDef.RESET_HOUR * 3600
+end
+
+--- 获取从固定纪元起的周序号
+---@param ts? integer
+---@return integer
+function GuildDef.GetWeekSeq(ts)
+    local week_id = GuildDef.GetWeekId(ts)
+    return math.floor((week_id - GuildDef.EPOCH_MONDAY_06) / GuildDef.WEEK_SECONDS)
+end
+
+--- 兼容旧接口：按周序号返回 1..6 品类组；正式逻辑使用单宗每日轮换 daily_donate_cat_id
+---@param ts? integer
+---@return integer
+function GuildDef.GetDonateRotationGroup(ts)
+    local seq = GuildDef.GetWeekSeq(ts)
+    return (seq % 6) + 1
+end
+
+--- 获取当周宗门讨伐双词条 ID (elem: 101..106, combo: 201..204)
+---@param ts? integer
+---@return integer, integer, integer
+function GuildDef.GetBossWeekAffixes(ts)
+    local week_id = GuildDef.GetWeekId(ts)
+    local seq = GuildDef.GetWeekSeq(ts)
+    local elem_id = 101 + (seq % 6)
+    local combo_id = 201 + (seq % 4)
+    return week_id, elem_id, combo_id
+end
+
+--- V11.2: 获取当日轮换鬼王配置 (select_box_id = 354055..354060)
+---@param ts? integer
+---@return table|nil
+function GuildDef.GetTodayBossRotation(ts)
+    local tbl = GameCfg and GameCfg.GuildBossRotationConfig
+    if not tbl then
+        return nil
+    end
+    local enabled_list = {}
+    for _, row in pairs(tbl) do
+        if type(row) == "table" and (row.enabled or 0) == 1 then
+            enabled_list[#enabled_list + 1] = row
+        end
+    end
+    if #enabled_list == 0 then
+        return nil
+    end
+    table.sort(enabled_list, function(a, b)
+        return (a.rotation_idx or a.id or 0) < (b.rotation_idx or b.id or 0)
+    end)
+    local now = ts or os.time()
+    local shifted = now + GuildDef.UTC8_OFFSET - GuildDef.RESET_HOUR * 3600
+    local epoch_shifted = GuildDef.EPOCH_MONDAY_06 + GuildDef.UTC8_OFFSET - GuildDef.RESET_HOUR * 3600
+    local day_seq = math.max(0, math.floor((shifted - epoch_shifted) / GuildDef.DAY_SECONDS))
+    return enabled_list[(day_seq % #enabled_list) + 1]
+end
+
+--- 获取建筑配置行 (id = building_id * 1000 + level)
+---@param building_id integer
+---@param lv integer
+---@return table|nil
+function GuildDef.GetBuildingCfg(building_id, lv)
+    local tbl = GameCfg.GuildBuildingConfig
+    if not tbl then
+        return nil
+    end
+    return tbl[building_id * 1000 + lv]
+end
+
+--- V11.2: 取消所有建筑建造倒计时（满额即刻生效）
+---@param building_id integer
+---@param lv integer
+---@return integer
+function GuildDef.GetBuildingDurationSec(building_id, lv)
+    return 0
+end
+
+--- V11.2: 获取宗门等级升级所需经验 (贡献 1:1 转化, Lv.1~20 累计 ~178万)
+---@param guild_lv integer
+---@return integer
+function GuildDef.GetGuildExpNeed(guild_lv)
+    local lv = math.max(1, math.min(20, guild_lv or 1))
+    return math.floor(7500 * (1.22 ^ (lv - 1)) + 0.5)
+end
+
+--- 获取山门大殿对应人数上限 (V11.2: Lv.1~20, 30~200人)
+---@param main_lv integer
+---@return integer
+function GuildDef.GetMainHallMaxMembers(main_lv)
+    local lv = math.max(1, math.min(20, main_lv or 1))
+    local cfg = GuildDef.GetBuildingCfg(1, lv)
+    if cfg and cfg.param1 and cfg.param1 > 0 then
+        return cfg.param1
+    end
+    return math.floor(30 + (lv - 1) * 170 / 19 + 0.5)
+end
+
+--- V11.2: 获取副宗主人数上限 (山门大殿 Lv.1~9=1人, Lv.10~20=2人)
+---@param main_lv integer
+---@return integer
+function GuildDef.GetMaxViceCount(main_lv)
+    if (main_lv or 1) >= 10 then
+        return GuildDef.GetBaseConst("ViceMaxLv50", 2)
+    end
+    return GuildDef.GetBaseConst("ViceMaxLv49", 1)
+end
+
+--- 获取建筑等级上限 (V11.2: 五座殿宇统一 Lv.1~20)
+---@param building_id integer
+---@return integer
+function GuildDef.GetBuildingMaxLevel(building_id)
+    return 20
+end
+
+--- V9.0: 判断成员是否拥有指定权限位 (支持副宗主=4 默认全开6位，长老=2 按掩码)
+---@param member table|nil
+---@param right_bit integer
+---@return boolean
+function GuildDef.HasRight(member, right_bit)
+    if not member then
+        return false
+    end
+    if member.duty_id == 1 then -- eGD_President
+        return true
+    end
+    if member.duty_id == 4 then -- eGD_VicePresident (默认全6位 63)
+        local mask = member.duty_rights
+        if mask == nil then mask = 63 end
+        return (mask & right_bit) ~= 0
+    end
+    if member.duty_id == 2 then -- eGD_Elder
+        return ((member.duty_rights or 0) & right_bit) ~= 0
+    end
+    return false
+end
+
+--- 宗门成员信息默认结构
 local defaultPBGuildMemberData = {
-    uid = 0,                  --玩家uID
-    nickname = "",            --玩家昵称
-    duty_id = 0,              --玩家职务Id
-    contribute = 0,           --玩家贡献
-    week_contribute = 0,      --玩家本周贡献
-    online = false,           --玩家在线状态 true 在线 false 不在线
-    last_get_salary_time = 0, --上一次获取工资的时间戳
-    join_time = 0,            --加入公会时间
-    dkp = 0,                  --个人的DKP值
-    b_spoils_mgr = false,     --是否战利品管理员
-    last_send_spoil = 0,      --上次发放战利品的时间戳
+    uid = 0,
+    nickname = "",
+    account_level = 1,
+    duty_id = 3,
+    duty_rights = 0,
+    duty_appoint_ts = 0,
+    join_ts = 0,
+    last_login_ts = 0,
+    online = false,
+    week_contribute = 0,
+    daily_expel_used = 0,
+    daily_expel_reset = 0,
+    total_contribute = 0,
+    head_icon = 0,
+    head_frame = 0,
 }
 
--- 公会记录信息
+--- 宗门主体数据默认结构
 local defaultPBGuildInfoDB = {
-    guild_id = 0,                  --公会id
-    name = "",                     --公会名
-    level = 1,                     --公会等级
-    president_id = 0,              --公会长ID
-    president_name = "",           --公会长名称
-    build_time = 0,                --创建时间
-    exp = 0,                       --公会经验
-    contribute = 0,                --公会贡献值
-    activeness = 0,                --公会活跃度
-    status = 0,                    --公会状态（正常，冻结或者销毁）
-    master_ids = {},               --公会管理员列表
-    members = {},                  --玩家列表
-    member_count = 0,              --公会成员人数（当前）
-    member_num_level = 1,          --成员人数等级(第几等级）
-    member_max_num = 10,           --最大成员人数
-    accouncenment = "",            --公会公告
-    apply_list = {},               --公会申请列表
-    freeze_time = 0,               --冻结开始时间
-    apply_count = 0,               --公会申请数量
-    destory_time = 0,              --销毁时间
-    duty_list = {},                --职位列表
-    announcenment_modify_time = 0, --公告上次修改时间
-    season_activeness = 0,         --本赛季活跃度
-    join_con = {},                 --公会加入条件
-    name_modify_time = 0,          --公会名字上次修改时间
-    spoilsmgr_ids = {},            --公会战利品管理员
-    recommend_endtime = 0,         --公会推荐到期时间
-    item_headid = 0,               --公会头像ID
-    item_frameid = 0,              --公会头像框ID
-    open_juanzeng = 0,             --打开捐赠
+    guild_id = 0,
+    show_uid = 0,
+    name = "",
+    badge_char = "",
+    level = 1,
+    exp = 0,
+    fund = 0,
+    president_uid = 0,
+    build_ts = 0,
+    status = 1, -- eGS_Normal
+    week_id = 0,
+    week_activeness = 0,
+    week_active_uids = {},
+    members = {},
+    apply_list = {},
+    restore_list = {},
+    last_badge_modify_day = 0,
+    last_transfer_week_id = 0,
+    pending_transfer = nil,
+    exp_overflow = 0,
+    notice = "",
+    buildings = { [1] = 1, [2] = 1, [3] = 1, [4] = 1, [5] = 1 },
+    boss_week = {
+        week_id = 0,
+        elem_affix_id = 101,
+        combo_affix_id = 201,
+        guild_week_breaks = 0,
+        guild_week_score = 0,
+        week_join_uids = {},
+    },
+    reserve_fund = 0,
+    priority_building_id = 1,
+    member_max_num = 30,
+    join_mode = 0,
+    min_level = 10,
+    badge_frame_id = 0,
+    unlocked_badge_frames = {},
+    upgrading_building_id = 0,
+    upgrade_end_ts = 0,
+    upgrade_total_sec = 0,
+    upgrade_assist_uids = {},
+    daily_donate_cat_id = 1,
+    daily_donate_day_id = 0,
+    donate_cycle_order = {},
 }
- 
- 
+
 local defaultPBGuildShopDB = {
-    guild_id = 0,          --公会id
-    shop_item_list = {},   --商品列表
-    last_refresh_time = 0, --上次刷新时间
+    guild_id = 0,
+    last_refresh_time = 0,
 }
- 
- 
+
 local defaultPBGuildBagDB = {
-    guild_id = 0,       --公会id
-    bag_item_list = {}, --背包物品列表
+    guild_id = 0,
+    bag_item_list = {},
 }
- 
- 
- 
+
 local defaultPBGuildRecordInfo = {
-    record_type = 0,             --记录类型
-    nickname = "",               --目标玩家昵称
-    record_time = 0,             --记录时间
-    duty_name = "",              --只在 eRT_DUTY_CHANGE 有用（表示职位名称) 
-    guild_level = 0,             --只在 eRT_GUILD_LV_UP 有用（表示职位名称) 
-    guild_name = "",             --只在 eRT_CHANGE_GUILD_NAME 有用（表示职位名称)
-    target_uid = 0,              --目标玩家UID
-    duty_id = 0,                 --只在 eRT_DUTY_CHANGE 有用 （表示职位ID)
-    gkd_change_num = 0,          --eRT_GuildGKD变化记录,
-    gkd_cur_num = 0,             --eRT_GuildGKD GKD当前值
-    gkd_desc = "",               --eRT_GuildGKD 备注
-    item_id = 0,                 --只在ERT_JUANZENG时使用
-    gubi_num = 0,                --只在ERT_JUANZENG时使用，古币数量
-    contribute = 0,              --贡献值
-    spoils_item = {},            --只在战利品发放时使用，物品id
-    season_point = 0,            --只在ERT_SEASON_POINT时使用
-    op_mgr_name = "",            --发放管理员名字
-    rechage_num = 0,             --玩家充值的灵石数量
-    operater_uid = 0,            --操作玩家UID
+    record_type = 0,
+    op_uid = 0,
+    op_name = "",
+    target_uid = 0,
+    target_name = "",
+    param1 = 0,
+    param2 = 0,
+    detail = "",
+    record_time = 0,
 }
- 
+
 local defaultPBGuildRecordDB = {
-    guild_id = 0,     --公会id
-    record_list = {}, --记录列表
+    guild_id = 0,
+    record_list = {},
 }
- 
 
+local defaultPBUserGuildExtDB = {
+    uid = 0,
+    skill_data = { skill_levels = {} },
+    last_daily_reset_ts = 0,
+    donate_mat_cnt = 0,
+    donate_coin_cnt = 0,
+    boss_entered_today = 0,
+    boss_best_score_today = 0,
+    join_cooldown_until = 0,
+    week_bind_id = 0,
+    week_bind_guild_id = 0,
+    invites = {},
+    daily_missions = {},
+    daily_reroll_used = 0,
+    boss_milestone_mask = 0,
+    last_weekly_reset_ts = 0,
+    shop_daily_buy = {},
+    shop_weekly_buy = {},
+    shop_forever_buy = {},
+    boss_attempts_today = 0,
+    boss_claimed_tier_today = 0,
+    boss_best_breaks_today = 0,
+    boss_joined_this_week = false,
+    week_personal_active = 0,
+    week_chest_mask = 0,
+}
 
---- @return PBGuildInfoDB
+---@return PBGuildInfoDB
 function GuildDef.newPBGuildInfoDB()
-    return LuaExt.const(table.copy(defaultPBGuildInfoDB))
+    return LuaExt.const(table.copy(defaultPBGuildInfoDB, true))
 end
---- @return PBGuildShopDB
+
+---@return PBGuildShopDB
 function GuildDef.newPBGuildShopDB()
-    return LuaExt.const(table.copy(defaultPBGuildShopDB))
+    return LuaExt.const(table.copy(defaultPBGuildShopDB, true))
 end
 
---- @return PBGuildBagDB
+---@return PBGuildBagDB
 function GuildDef.newPBGuildBagDB()
-    return LuaExt.const(table.copy(defaultPBGuildBagDB))
+    return LuaExt.const(table.copy(defaultPBGuildBagDB, true))
 end
 
---- @return PBGuildRecordInfo
+---@return PBGuildRecordInfo
 function GuildDef.newPBGuildRecordInfo()
-    return LuaExt.const(table.copy(defaultPBGuildRecordInfo))
+    return LuaExt.const(table.copy(defaultPBGuildRecordInfo, true))
 end
---- @return PBGuildRecordDB
+
+---@return PBGuildRecordDB
 function GuildDef.newPBGuildRecordDB()
-    return LuaExt.const(table.copy(defaultPBGuildRecordDB))
+    return LuaExt.const(table.copy(defaultPBGuildRecordDB, true))
 end
 
---- @return PBGuildMemberData
+---@return PBGuildMemberData
 function GuildDef.newPBGuildMemberData()
-    return LuaExt.const(table.copy(defaultPBGuildMemberData))
+    return LuaExt.const(table.copy(defaultPBGuildMemberData, true))
 end
 
- 
+---@param uid? integer
+---@return PBUserGuildExtDB
+function GuildDef.newPBUserGuildExtDB(uid)
+    local ext = LuaExt.const(table.copy(defaultPBUserGuildExtDB, true))
+    if uid then
+        ext.uid = uid
+    end
+    return ext
+end
+
+--- 确保从旧 DB 加载的 PBGuildInfoDB 补全 V9.0 新增字段
+---@param info table
+---@param now_ts? integer
+function GuildDef.EnsureGuildInfoDefaults(info, now_ts)
+    local now = now_ts or os.time()
+    info.buildings = info.buildings or {}
+    for b = 1, 5 do
+        if not info.buildings[b] or info.buildings[b] < 1 then
+            info.buildings[b] = (b == 1 and info.level and info.level >= 1) and info.level or 1
+        end
+    end
+    info.level = info.buildings[1]
+    if not info.member_max_num or info.member_max_num < 30 then
+        info.member_max_num = GuildDef.GetMainHallMaxMembers(info.level)
+    end
+    info.exp = info.exp or 0
+    info.exp_overflow = info.exp_overflow or 0
+    info.fund = info.fund or 0
+    info.reserve_fund = info.reserve_fund or 0
+    info.notice = info.notice or ""
+    info.members = info.members or {}
+    for _, m in pairs(info.members) do
+        m.total_contribute = m.total_contribute or m.week_contribute or 0
+        m.head_icon = m.head_icon or 0
+        m.head_frame = m.head_frame or 0
+    end
+    info.apply_list = info.apply_list or {}
+    info.restore_list = info.restore_list or {}
+    info.week_active_uids = info.week_active_uids or {}
+    info.week_activeness = info.week_activeness or 0
+    info.week_id = info.week_id or GuildDef.GetWeekId(now)
+    -- V9.0 字段补全
+    info.join_mode = info.join_mode or 0
+    info.min_level = info.min_level or GuildDef.GetBaseConst("CreateAccountLv", 10)
+    info.badge_frame_id = info.badge_frame_id or 0
+    info.unlocked_badge_frames = info.unlocked_badge_frames or {}
+    info.upgrading_building_id = info.upgrading_building_id or 0
+    info.upgrade_end_ts = info.upgrade_end_ts or 0
+    info.upgrade_total_sec = info.upgrade_total_sec or 0
+    info.upgrade_assist_uids = info.upgrade_assist_uids or {}
+    info.daily_donate_cat_id = info.daily_donate_cat_id or 1
+    info.daily_donate_day_id = info.daily_donate_day_id or 0
+    info.donate_cycle_order = info.donate_cycle_order or {}
+
+    local cur_week_id, elem_id, combo_id = GuildDef.GetBossWeekAffixes(now)
+    if not info.boss_week then
+        info.boss_week = {
+            week_id = cur_week_id,
+            elem_affix_id = elem_id,
+            combo_affix_id = combo_id,
+            guild_week_breaks = 0,
+            guild_week_score = 0,
+            week_join_uids = {},
+        }
+    else
+        info.boss_week.week_join_uids = info.boss_week.week_join_uids or {}
+        if info.boss_week.week_id ~= cur_week_id then
+            info.boss_week.week_id = cur_week_id
+            info.boss_week.elem_affix_id = elem_id
+            info.boss_week.combo_affix_id = combo_id
+            info.boss_week.guild_week_breaks = 0
+            info.boss_week.guild_week_score = 0
+            info.boss_week.week_join_uids = {}
+        end
+    end
+    return info
+end
 
 return GuildDef

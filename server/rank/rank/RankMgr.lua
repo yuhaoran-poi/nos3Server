@@ -6,6 +6,9 @@ local Database = common.Database
 
 local RankLogic = require("common.logic.RankLogic")
 local RankDef = require("common.def.RankDef")
+local GuildDef = require("common.def.GuildDef")
+local CmdEnum = common.CmdEnum
+local redisd = require("redisd")
 local GameCfg = common.GameCfg
 
 ---@type rank_context
@@ -36,6 +39,292 @@ local lastRefreshDay = moon.time()
 
 -- 周/月刷新标记在Redis中的持久化key
 local RANK_REFRESH_MARK_KEY = "rank:refresh_mark"
+-- 宗门鬼王讨伐周榜 (RankBoard 801, 周一 06:00 UTC+8)
+local GUILD_BOSS_RANK_ZSET_KEY = "rank:guild_boss_week"
+local GUILD_BOSS_RANK_META_KEY = "rank:guild_boss_week_meta"
+local GUILD_BOSS_REFRESH_MARK_KEY = "rank:guild_refresh_mark"
+
+local GUILD_WAR_RANK_ZSET_KEY = "rank:guild_war_season"
+local GUILD_WAR_RANK_META_KEY = "rank:guild_war_season_meta"
+local guild_war_board = {} -- [guild_id] = { guild_id, name, badge_char, points, win_cnt, match_cnt, updated_ts }
+
+local guild_boss_board = {} -- [guild_id] = { guild_id, show_uid, name, badge_char, total_score, join_num, reach_ts }
+local lastGuildBossWeekId = 0
+
+local function sortGuildBossBoard()
+    local arr = {}
+    for _, item in pairs(guild_boss_board) do
+        arr[#arr + 1] = item
+    end
+    table.sort(arr, function(a, b)
+        if (a.total_score or 0) ~= (b.total_score or 0) then
+            return (a.total_score or 0) > (b.total_score or 0)
+        end
+        if (a.join_num or 0) ~= (b.join_num or 0) then
+            return (a.join_num or 0) > (b.join_num or 0)
+        end
+        if (a.reach_ts or 0) ~= (b.reach_ts or 0) then
+            return (a.reach_ts or 0) < (b.reach_ts or 0)
+        end
+        return (a.guild_id or 0) < (b.guild_id or 0)
+    end)
+    for i, item in ipairs(arr) do
+        item.rank = i
+    end
+    return arr
+end
+
+local function loadGuildBossState()
+    guild_boss_board = {}
+    local addr_db = moon.queryservice("db_server")
+    if addr_db and addr_db > 0 then
+        local ok, mark_str = pcall(Database.loadserverdata_with_key, addr_db, GUILD_BOSS_REFRESH_MARK_KEY)
+        if ok and mark_str and mark_str ~= "" then
+            lastGuildBossWeekId = tonumber(mark_str) or GuildDef.GetWeekId()
+        else
+            lastGuildBossWeekId = GuildDef.GetWeekId()
+            pcall(Database.saveserverdata_with_key, addr_db, GUILD_BOSS_REFRESH_MARK_KEY, tostring(lastGuildBossWeekId))
+        end
+    else
+        lastGuildBossWeekId = GuildDef.GetWeekId()
+    end
+
+    if context.addr_db_redis and context.addr_db_redis > 0 then
+        local ok, raw = pcall(redisd.call, context.addr_db_redis, "HGETALL", GUILD_BOSS_RANK_META_KEY)
+        if ok and type(raw) == "table" then
+            for i = 1, #raw, 2 do
+                local gid = tonumber(raw[i])
+                local dec_ok, item = pcall(json.decode, raw[i + 1])
+                if gid and dec_ok and type(item) == "table" then
+                    guild_boss_board[gid] = item
+                end
+            end
+        end
+    end
+end
+
+local function saveGuildBossRefreshMark(week_id)
+    local addr_db = moon.queryservice("db_server")
+    if addr_db and addr_db > 0 then
+        pcall(Database.saveserverdata_with_key, addr_db, GUILD_BOSS_REFRESH_MARK_KEY, tostring(week_id))
+    end
+end
+
+local function getGuildBossRewardTier(rank, total_count)
+    local pool = GameCfg.RankingListRewardPool
+    if not pool then
+        return nil
+    end
+    local total = math.max(1, tonumber(total_count) or 100)
+    local pct = (rank / total) * 100.0
+    local idx
+    -- V11.2: 宗门讨伐周榜(RankBoard 1701)按全服百分比档位结算 (前1% / 前5% / 前15% / 前30% / 参与)
+    if rank == 1 or pct <= 1.0 then
+        idx = 11
+    elseif pct <= 5.0 then
+        idx = 12
+    elseif pct <= 15.0 then
+        idx = 13
+    elseif pct <= 30.0 then
+        idx = 14
+    else
+        idx = 15
+    end
+    local row = pool[idx]
+    if not row or not row.reward then
+        return nil
+    end
+    return {
+        reward_contribute = row.reward[26] or 0,
+        reward_lingbi = row.reward[1] or 0,
+        pool_id = idx,
+    }
+end
+
+function RankMgr.SettleGuildBossWeekRank()
+    local cur_week = GuildDef.GetWeekId()
+    if lastGuildBossWeekId == 0 then
+        lastGuildBossWeekId = cur_week
+        saveGuildBossRefreshMark(cur_week)
+        return
+    end
+    if cur_week <= lastGuildBossWeekId then
+        return
+    end
+
+    local sorted = sortGuildBossBoard()
+    moon.info(string.format("[RankMgr] SettleGuildBossWeekRank old_week=%d new_week=%d count=%d",
+        lastGuildBossWeekId, cur_week, #sorted))
+
+    -- 先更新周哨兵再异步分批发奖与清榜，防重启重复发奖
+    lastGuildBossWeekId = cur_week
+    saveGuildBossRefreshMark(cur_week)
+    guild_boss_board = {}
+
+    if context.addr_db_redis and context.addr_db_redis > 0 then
+        pcall(redisd.send, context.addr_db_redis, "DEL", GUILD_BOSS_RANK_ZSET_KEY)
+        pcall(redisd.send, context.addr_db_redis, "DEL", GUILD_BOSS_RANK_META_KEY)
+    end
+
+    if #sorted > 0 then
+        local cluster = require("cluster")
+        moon.async(function()
+            local batch_size = 200
+            for i = 1, #sorted, batch_size do
+                for j = i, math.min(#sorted, i + batch_size - 1) do
+                    local entry = sorted[j]
+                    local tier = getGuildBossRewardTier(entry.rank or j, #sorted)
+                    if tier and entry.guild_id and entry.guild_id > 0 then
+                        pcall(cluster.send, CmdEnum.FixedNodeId.MANAGER, "guildmgr", "GuildMgr.OnBossWeekRankSettled", {
+                            guild_id = entry.guild_id,
+                            rank = entry.rank or j,
+                            reward_contribute = tier.reward_contribute or 0,
+                            reward_lingbi = tier.reward_lingbi or 0,
+                            template_id = 2000030,
+                        })
+                    end
+                end
+                if i + batch_size <= #sorted then
+                    moon.sleep(50)
+                end
+            end
+        end)
+    end
+end
+
+function RankMgr.UpdateGuildBossRank(msg)
+    if type(msg) ~= "table" or not msg.guild_id or msg.guild_id <= 0 then
+        return { code = ErrorCode.None }
+    end
+    RankMgr.SettleGuildBossWeekRank()
+
+    local gid = msg.guild_id
+    local old = guild_boss_board[gid]
+    local new_score = msg.total_score or 0
+    local entry = {
+        guild_id = gid,
+        show_uid = msg.show_uid or (old and old.show_uid) or 0,
+        name = msg.name or (old and old.name) or "",
+        badge_char = msg.badge_char or (old and old.badge_char) or "",
+        total_score = math.max((old and old.total_score) or 0, new_score),
+        join_num = math.max((old and old.join_num) or 0, msg.join_num or 0),
+        reach_ts = (not old or new_score > (old.total_score or 0)) and (msg.reach_ts or moon.time()) or (old.reach_ts or moon.time()),
+    }
+    guild_boss_board[gid] = entry
+
+    if context.addr_db_redis and context.addr_db_redis > 0 then
+        pcall(redisd.send, context.addr_db_redis, "ZADD", GUILD_BOSS_RANK_ZSET_KEY, tostring(entry.total_score), tostring(gid))
+        pcall(redisd.send, context.addr_db_redis, "HSET", GUILD_BOSS_RANK_META_KEY, tostring(gid), json.encode(entry))
+    end
+    return { code = ErrorCode.None }
+end
+
+function RankMgr.GetGuildBossRank(guild_id)
+    RankMgr.SettleGuildBossWeekRank()
+    local sorted = sortGuildBossBoard()
+    local top3 = {}
+    local self_item = nil
+    for i = 1, #sorted do
+        local e = sorted[i]
+        local item = {
+            rank = i,
+            guild_id = e.guild_id or 0,
+            show_uid = e.show_uid or 0,
+            name = e.name or "",
+            badge_char = e.badge_char or "",
+            total_score = e.total_score or 0,
+            join_num = e.join_num or 0,
+            reach_ts = e.reach_ts or 0,
+        }
+        if i <= 3 then
+            top3[#top3 + 1] = item
+        end
+        if guild_id and guild_id > 0 and e.guild_id == guild_id then
+            self_item = item
+        end
+    end
+    return { code = ErrorCode.None, top3 = top3, self_item = self_item }
+end
+
+-- ============================================================================
+-- 二期 RankBoard 901: 九州灵脉三宗战场赛季榜
+-- ============================================================================
+function RankMgr.UpdateGuildWarRank(msg)
+    if type(msg) ~= "table" or not msg.guild_id or msg.guild_id <= 0 then
+        return { code = ErrorCode.None }
+    end
+    local gid = msg.guild_id
+    local old = guild_war_board[gid]
+    local delta_pts = tonumber(msg.delta_pts) or 0
+    local entry = {
+        guild_id = gid,
+        name = (msg.name and msg.name ~= "") and msg.name or (old and old.name) or "",
+        badge_char = (msg.badge_char and msg.badge_char ~= "") and msg.badge_char or (old and old.badge_char) or "",
+        points = ((old and old.points) or 0) + delta_pts,
+        win_cnt = ((old and old.win_cnt) or 0) + (msg.is_win and 1 or 0),
+        match_cnt = ((old and old.match_cnt) or 0) + 1,
+        updated_ts = moon.time(),
+    }
+    guild_war_board[gid] = entry
+    if context.addr_db_redis and context.addr_db_redis > 0 then
+        pcall(redisd.send, context.addr_db_redis, "ZADD", GUILD_WAR_RANK_ZSET_KEY, tostring(entry.points), tostring(gid))
+        pcall(redisd.send, context.addr_db_redis, "HSET", GUILD_WAR_RANK_META_KEY, tostring(gid), json.encode(entry))
+    end
+    return { code = ErrorCode.None }
+end
+
+function RankMgr.GetGuildWarRank(guild_id)
+    local list = {}
+    for _, item in pairs(guild_war_board) do
+        list[#list + 1] = item
+    end
+    table.sort(list, function(a, b)
+        if (a.points or 0) ~= (b.points or 0) then
+            return (a.points or 0) > (b.points or 0)
+        end
+        if (a.win_cnt or 0) ~= (b.win_cnt or 0) then
+            return (a.win_cnt or 0) > (b.win_cnt or 0)
+        end
+        return (a.guild_id or 0) < (b.guild_id or 0)
+    end)
+    local top10 = {}
+    local self_item = nil
+    for i = 1, #list do
+        local e = list[i]
+        local row = {
+            rank = i,
+            guild_id = e.guild_id or 0,
+            name = e.name or "",
+            badge_char = e.badge_char or "",
+            points = e.points or 0,
+            win_cnt = e.win_cnt or 0,
+            match_cnt = e.match_cnt or 0,
+        }
+        if i <= 10 then
+            top10[#top10 + 1] = row
+        end
+        if guild_id and guild_id > 0 and e.guild_id == guild_id then
+            self_item = row
+        end
+    end
+    return { code = ErrorCode.None, list = top10, self_item = self_item }
+end
+
+local function loadGuildWarState()
+    guild_war_board = {}
+    if context.addr_db_redis and context.addr_db_redis > 0 then
+        local ok, raw = pcall(redisd.call, context.addr_db_redis, "HGETALL", GUILD_WAR_RANK_META_KEY)
+        if ok and type(raw) == "table" then
+            for i = 1, #raw, 2 do
+                local gid = tonumber(raw[i])
+                local dec_ok, item = pcall(json.decode, raw[i + 1])
+                if gid and dec_ok and type(item) == "table" then
+                    guild_war_board[gid] = item
+                end
+            end
+        end
+    end
+end
 
 -- 从Redis恢复周/月刷新标记
 local function loadRefreshMark()
@@ -85,6 +374,10 @@ function RankMgr.Init()
     lastRefreshWeek = tonumber(mark and mark.week) or moon.time()
     moon.info(string.format("[RankMgr] Refresh mark restored: week=%s",
         tostring(lastRefreshWeek)))
+
+    loadGuildBossState()
+    loadGuildWarState()
+    RankMgr.SettleGuildBossWeekRank()
 
     RankMgr.setupRefreshTasks()
     RankMgr.setupSyncTasks()
@@ -182,10 +475,11 @@ end
 -- 导致每个周日凌晨误判跨周提前刷新(玩家周日凌晨即可领上期奖励, 且周一会再刷一次,
 -- 周日成绩进不了任何可领期)。改为按"所在自然周的周一0点时间戳"比较, 只有真正跨周(周一0点后)才触发。
 local function isNewWeek(lastTime)
-    -- 计算ts所在自然周的周一0点时间戳(本地时区, os.time自动进借位负day)
+    -- 按 UTC+8 自然周周一 00:00 计算，确保 UTC Linux 容器也在北京时间周一零点刷新
+    local TZ_OFFSET = 8 * 3600
     local function weekStart(ts)
-        local t = os.date("*t", ts)
-        local daysSinceMonday = (t.wday - 2 + 7) % 7 -- 周一=0, 周二=1, ..., 周六=5, 周日=6
+        local t = os.date("!*t", ts + TZ_OFFSET)
+        local daysSinceMonday = (t.wday - 2 + 7) % 7 -- 周一=0, ..., 周日=6
         t.day = t.day - daysSinceMonday
         t.hour, t.min, t.sec = 0, 0, 0
         return os.time(t)
@@ -237,6 +531,7 @@ function RankMgr.setupRefreshTasks()
                 lastRefreshWeek = moon.time()
                 saveRefreshMark()
             end
+            RankMgr.SettleGuildBossWeekRank()
         end
     end)
 end

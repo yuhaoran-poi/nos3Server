@@ -1,0 +1,40 @@
+---@class GuildDonateConfig_cfg
+---@field public id integer @主键ID
+---@field public tier integer @档位(0微诚/1虔心/2弘道/3镇宗)
+---@field public donate_type integer @类型(1材料/2灵币)
+---@field public rotation_group integer @品类组(1纸布/2浆液/3草木/4杂物/5金石/6尸料,灵币0)
+---@field public coin_cost integer @灵币消耗
+---@field public item_recipe table @材料配方(id:cnt)
+---@field public add_contribute integer @个人贡献点
+---@field public add_guild_exp integer @宗门经验
+---@field public add_guild_fund integer @宗门资金
+return {
+[100] = { id=100,tier=0,donate_type=1,rotation_group=1,coin_cost=0,item_recipe={[43014]=1,[43015]=1,[43016]=1,[43017]=1,[43018]=1},add_contribute=10,add_guild_exp=0,add_guild_fund=10 },
+[101] = { id=101,tier=1,donate_type=1,rotation_group=1,coin_cost=0,item_recipe={[43014]=2,[43015]=2,[43016]=2,[43017]=2,[43018]=2},add_contribute=20,add_guild_exp=0,add_guild_fund=20 },
+[102] = { id=102,tier=2,donate_type=1,rotation_group=1,coin_cost=0,item_recipe={[43019]=1,[43020]=1,[43021]=1,[43022]=1},add_contribute=50,add_guild_exp=0,add_guild_fund=50 },
+[103] = { id=103,tier=3,donate_type=1,rotation_group=1,coin_cost=0,item_recipe={[43019]=2,[43020]=2,[43021]=2,[43022]=2},add_contribute=100,add_guild_exp=0,add_guild_fund=100 },
+[110] = { id=110,tier=0,donate_type=1,rotation_group=2,coin_cost=0,item_recipe={[43040]=1,[43041]=1,[43042]=1,[43043]=1,[43044]=1},add_contribute=10,add_guild_exp=0,add_guild_fund=10 },
+[111] = { id=111,tier=1,donate_type=1,rotation_group=2,coin_cost=0,item_recipe={[43040]=2,[43041]=2,[43042]=2,[43043]=2,[43044]=2},add_contribute=20,add_guild_exp=0,add_guild_fund=20 },
+[112] = { id=112,tier=2,donate_type=1,rotation_group=2,coin_cost=0,item_recipe={[43045]=1,[43046]=1,[43047]=1,[43048]=1},add_contribute=50,add_guild_exp=0,add_guild_fund=50 },
+[113] = { id=113,tier=3,donate_type=1,rotation_group=2,coin_cost=0,item_recipe={[43045]=2,[43046]=2,[43047]=2,[43048]=2},add_contribute=100,add_guild_exp=0,add_guild_fund=100 },
+[120] = { id=120,tier=0,donate_type=1,rotation_group=3,coin_cost=0,item_recipe={[43066]=1,[43067]=1,[43068]=1,[43069]=1,[43070]=1},add_contribute=10,add_guild_exp=0,add_guild_fund=10 },
+[121] = { id=121,tier=1,donate_type=1,rotation_group=3,coin_cost=0,item_recipe={[43066]=2,[43067]=2,[43068]=2,[43069]=2,[43070]=2},add_contribute=20,add_guild_exp=0,add_guild_fund=20 },
+[122] = { id=122,tier=2,donate_type=1,rotation_group=3,coin_cost=0,item_recipe={[43071]=1,[43072]=1,[43073]=1,[43074]=1},add_contribute=50,add_guild_exp=0,add_guild_fund=50 },
+[123] = { id=123,tier=3,donate_type=1,rotation_group=3,coin_cost=0,item_recipe={[43071]=2,[43072]=2,[43073]=2,[43074]=2},add_contribute=100,add_guild_exp=0,add_guild_fund=100 },
+[130] = { id=130,tier=0,donate_type=1,rotation_group=4,coin_cost=0,item_recipe={[43092]=1,[43093]=1,[43094]=1,[43095]=1,[43096]=1},add_contribute=10,add_guild_exp=0,add_guild_fund=10 },
+[131] = { id=131,tier=1,donate_type=1,rotation_group=4,coin_cost=0,item_recipe={[43092]=2,[43093]=2,[43094]=2,[43095]=2,[43096]=2},add_contribute=20,add_guild_exp=0,add_guild_fund=20 },
+[132] = { id=132,tier=2,donate_type=1,rotation_group=4,coin_cost=0,item_recipe={[43097]=1,[43098]=1,[43099]=1,[43100]=1},add_contribute=50,add_guild_exp=0,add_guild_fund=50 },
+[133] = { id=133,tier=3,donate_type=1,rotation_group=4,coin_cost=0,item_recipe={[43097]=2,[43098]=2,[43099]=2,[43100]=2},add_contribute=100,add_guild_exp=0,add_guild_fund=100 },
+[140] = { id=140,tier=0,donate_type=1,rotation_group=5,coin_cost=0,item_recipe={[43118]=1,[43119]=1,[43120]=1,[43121]=1,[43122]=1},add_contribute=10,add_guild_exp=0,add_guild_fund=10 },
+[141] = { id=141,tier=1,donate_type=1,rotation_group=5,coin_cost=0,item_recipe={[43118]=2,[43119]=2,[43120]=2,[43121]=2,[43122]=2},add_contribute=20,add_guild_exp=0,add_guild_fund=20 },
+[142] = { id=142,tier=2,donate_type=1,rotation_group=5,coin_cost=0,item_recipe={[43123]=1,[43124]=1,[43125]=1,[43126]=1},add_contribute=50,add_guild_exp=0,add_guild_fund=50 },
+[143] = { id=143,tier=3,donate_type=1,rotation_group=5,coin_cost=0,item_recipe={[43123]=2,[43124]=2,[43125]=2,[43126]=2},add_contribute=100,add_guild_exp=0,add_guild_fund=100 },
+[150] = { id=150,tier=0,donate_type=1,rotation_group=6,coin_cost=0,item_recipe={[43144]=1,[43145]=1,[43146]=1,[43147]=1,[43148]=1},add_contribute=10,add_guild_exp=0,add_guild_fund=10 },
+[151] = { id=151,tier=1,donate_type=1,rotation_group=6,coin_cost=0,item_recipe={[43144]=2,[43145]=2,[43146]=2,[43147]=2,[43148]=2},add_contribute=20,add_guild_exp=0,add_guild_fund=20 },
+[152] = { id=152,tier=2,donate_type=1,rotation_group=6,coin_cost=0,item_recipe={[43149]=1,[43150]=1,[43151]=1,[43152]=1},add_contribute=50,add_guild_exp=0,add_guild_fund=50 },
+[153] = { id=153,tier=3,donate_type=1,rotation_group=6,coin_cost=0,item_recipe={[43149]=2,[43150]=2,[43151]=2,[43152]=2},add_contribute=100,add_guild_exp=0,add_guild_fund=100 },
+[200] = { id=200,tier=0,donate_type=2,rotation_group=0,coin_cost=50000,item_recipe={},add_contribute=5,add_guild_exp=0,add_guild_fund=5 },
+[201] = { id=201,tier=1,donate_type=2,rotation_group=0,coin_cost=200000,item_recipe={},add_contribute=20,add_guild_exp=0,add_guild_fund=20 },
+[202] = { id=202,tier=2,donate_type=2,rotation_group=0,coin_cost=500000,item_recipe={},add_contribute=50,add_guild_exp=0,add_guild_fund=50 },
+[203] = { id=203,tier=3,donate_type=2,rotation_group=0,coin_cost=1000000,item_recipe={},add_contribute=100,add_guild_exp=0,add_guild_fund=100 }
+}

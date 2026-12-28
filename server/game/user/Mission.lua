@@ -1978,6 +1978,10 @@ end
 -- 完成项由 enqueue_followups 入队其连锁条件/解锁, 最后只 SaveAndSync 一次.
 -- 与 Mission.TriggerCondition 行为等价, 供阅读/对比用.
 function Mission.TriggerCondition(condition_id, params, change_cnt)
+    -- 同步推进宗门每日差事进度 (容错隔离)
+    if scripts.GuildProxy and scripts.GuildProxy.OnGuildMissionProgress then
+        pcall(scripts.GuildProxy.OnGuildMissionProgress, condition_id, change_cnt or 1, params)
+    end
     local mission_info = scripts.UserModel.GetMissionInfo()
     if not mission_info then
         moon.warn(string.format("uid=%d [MissionTrigger] TriggerCondition cond=%d 未取到任务数据, 直接返回",
@@ -2266,6 +2270,14 @@ function Mission.TriggerCondition(condition_id, params, change_cnt)
 end
 
 function Mission.TriggerConditionList(condition_list, change_log, need_sync)
+    -- 同步推进宗门每日差事进度 (容错隔离)
+    if condition_list and scripts.GuildProxy and scripts.GuildProxy.OnGuildMissionProgress then
+        for _, cond in ipairs(condition_list) do
+            if cond and cond.condition_id then
+                pcall(scripts.GuildProxy.OnGuildMissionProgress, cond.condition_id, cond.change_cnt or 1, cond.params)
+            end
+        end
+    end
     local mission_info = scripts.UserModel.GetMissionInfo()
     if not mission_info then
         return

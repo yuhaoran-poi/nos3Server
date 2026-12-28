@@ -6,6 +6,7 @@ import "bag.proto";
 import "role.proto";
 import "gods.proto";
 import "aweitem.proto";
+import "guild.proto";
 
 message PBGameChangeRoleInfo
 {
@@ -81,6 +82,10 @@ message PBGameSettle
     map<int32, int32> game_consume_items = 36; // 局内消耗的道具(局内道具id -> 数量, 局内id局外无配置, 仅用于任务埋点88)
     map<int32, int32> ghost_king_kills = 37;   // 局内击杀鬼王统计(鬼王id -> 击杀次数, 竞速榜按鬼王分榜用)
     repeated int32 mode_tags = 38;             // 本局生效的词条ID列表(开局时实际生效的词条, 未开词条为空; 竞速榜难度分=ΣAllTag.tagscore)
+    int64 guild_boss_team_dmg = 40;            // 宗门讨伐全队总直伤
+    int64 guild_boss_score = 41;               // 宗门讨伐个人有效得分
+    int32 guild_boss_break_cnt = 42;           // 宗门讨伐本局破盾管数
+    int32 guild_boss_stay_sec = 43;            // 宗门讨伐有效参战时长(秒)
 }
 
 // 玩家进入主城
@@ -382,4 +387,43 @@ message PBDsTestGameSettleRspCmd
     int64 uid       = 4;
     PBGameSettle player_settle  = 5;    //结算数据
     string settle_str = 6;  // 结算字符串
+}
+
+// DS获取玩家11条宗门永久技能快照
+message PBGetDsUserGuildSkillReqCmd
+{
+    int32 dsid      = 1;
+    int64 quest_uid = 2;
+}
+
+message PBGetDsUserGuildSkillRspCmd
+{
+    int32 code                      = 1;
+    string error                    = 2;
+    int32 dsid                      = 3;
+    int64 quest_uid                 = 4;
+    PBUserGuildSkillData skill_data = 5;
+}
+
+// DS获取宗门讨伐当周双词条与建筑加成
+message PBGetDsGuildBossBuffReqCmd
+{
+    int32 dsid     = 1;
+    int64 roomid   = 2;
+    int64 guild_id = 3;
+}
+
+message PBGetDsGuildBossBuffRspCmd
+{
+    int32 code              = 1;
+    string error            = 2;
+    int32 dsid              = 3;
+    int64 guild_id          = 4;
+    int32 week_id           = 5;
+    int32 elem_affix_id     = 6;
+    int32 combo_affix_id    = 7;
+    int32 demon_tower_lv    = 8;
+    int32 spirit_altar_lv   = 9;
+    int32 break_bonus_bp    = 10;
+    int32 revive_speedup_ms = 11;
 }

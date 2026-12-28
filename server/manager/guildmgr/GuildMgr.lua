@@ -6,41 +6,51 @@ local Database = common.Database
 local ErrorCode = common.ErrorCode
 local LuaExt = common.LuaExt
 local cluster = require("cluster")
-local uuid = require("uuid")
-local queue = require "moon.queue"
+local queue = require("moon.queue")
+local GuildDef = require("common.def.GuildDef")
+local WordFilter = require("common.logic.WordFilter")
+
 ---@type guildmgr_context
 local context = ...
-local scripts = context.scripts
-
 
 local lock = queue()
+local guild_summary_map = {} -- [guild_id] = PBGuildSimpleInfo table
+
 ---@class GuildMgr
 local GuildMgr = {}
 
 function GuildMgr.Init()
+    guild_summary_map = Database.GuildGetAllSummaries(context.addr_db_redis) or {}
     return true
 end
+
 function GuildMgr.Start()
-    -- 启动一个协程加载所有公会 直到成功
-    moon.async(function()  
+    -- 启动协程定时刷新本周鬼王讨伐词条到 Redis
+    moon.async(function()
+        while true do
+            local week_id, elem_id, combo_id = GuildDef.GetBossWeekAffixes()
+            Database.GuildSetBossAffixWeek(context.addr_db_redis, week_id, elem_id, combo_id)
+            moon.sleep(60000)
+        end
+    end)
+
+    -- 启动协程加载所有宗门，直到成功
+    moon.async(function()
         while true do
             local ok = GuildMgr.LoadGuilds()
             if ok then
                 break
             end
-            moon.sleep(3000) -- 等待3秒后重试
+            moon.sleep(3000)
         end
     end)
 
-    
     return true
 end
 
- 
--- 从c_guild表读取所有公会id,根据负载均衡算法选择节点，并将其分配给该节点
+--- 从 c_guild 表读取所有宗门 id，分配到负载最低的 social 节点
 function GuildMgr.LoadGuilds()
     local scope <close> = lock()
-    -- 判断是否已经加载过
     if context.load_guild_start then
         moon.warn("LoadGuilds already started")
         return true
@@ -54,42 +64,38 @@ function GuildMgr.LoadGuilds()
         moon.warn("All guilds already loaded")
         return true
     end
-    -- 判断node_agents数量是否小于（公会数量/1000,向上取整），如果是则返回错误
     local node_count = table.size(context.node_guilds)
-    if node_count < math.ceil(#guild_ids / 1000) then
-        moon.warn("Node count is less than guild count / 1000 node_count:", node_count, "guild_count:", #guild_ids)
+    local guild_count = table.size(guild_ids)
+    if node_count < math.ceil(guild_count / 1000) then
+        moon.warn("Node count is less than guild count / 1000 node_count:", node_count, "guild_count:", guild_count)
         return false
     end
-    local ret = LuaPanda and LuaPanda.BP and LuaPanda.BP()
     for _, guild_id in pairs(guild_ids) do
-        
         local node = GuildMgr.FindLeastLoadedNode()
-        if  node then
+        if node then
             context.guilds[guild_id] = {
                 guild_id = guild_id,
                 guild_node = node,
                 addr_guild = 0,
-                status = 0, -- 0: loading, 1: online, 2: offline, 3: error, 4: database error_message
+                status = 0, -- 0: loading, 1: online
             }
             context.node_guilds[node][guild_id] = true
-            -- 通知agent服务加载公会
             cluster.send(node, "agent", "Agent.LoadGuild", guild_id)
         else
             moon.error("LoadGuild failed:", guild_id)
             return false
         end
     end
-    moon.info("LoadGuilds success")
+    moon.info("LoadGuilds success, count:", guild_count)
     context.load_guild_start = true
     return true
 end
 
--- 查找node_guilds表中公会数量最少的节点
 function GuildMgr.FindLeastLoadedNode()
     local min_node = nil
     local min_count = math.huge
     for nid, guild_ids in pairs(context.node_guilds) do
-        local count = #guild_ids
+        local count = table.size(guild_ids)
         if count < min_count then
             min_count = count
             min_node = nid
@@ -98,11 +104,12 @@ function GuildMgr.FindLeastLoadedNode()
     return min_node
 end
 
---- 处理公会加载完成通知
---- @param node_id integer 节点ID
+--- 处理宗门加载完成通知，并重建成员索引与摘要
 ---@param guild_id integer
 ---@param addr_guild integer
-function GuildMgr.GuildLoad(guild_id, addr_guild)
+---@param summary? table
+---@param member_uids? integer[]
+function GuildMgr.GuildLoad(guild_id, addr_guild, summary, member_uids)
     local guild = context.guilds[guild_id]
     if not guild then
         moon.error("Guild not found:", guild_id)
@@ -110,10 +117,26 @@ function GuildMgr.GuildLoad(guild_id, addr_guild)
     end
     guild.addr_guild = addr_guild
     guild.status = 1
-    -- 判断所有公会是否加载完成
+
+    if summary then
+        guild_summary_map[guild_id] = summary
+        if summary.status == 1 then
+            Database.GuildSetSummary(context.addr_db_redis, guild_id, summary)
+        else
+            Database.GuildDelSummary(context.addr_db_redis, guild_id)
+        end
+    end
+
+    if member_uids then
+        for _, uid in ipairs(member_uids) do
+            context.uid_to_guild[uid] = guild_id
+            Database.GuildSetUidMap(context.addr_db_redis, uid, guild_id)
+        end
+    end
+
     local all_loaded = true
-    for _, guild in pairs(context.guilds) do
-        if guild.status ~= 1 then
+    for _, g in pairs(context.guilds) do
+        if g.status ~= 1 then
             all_loaded = false
             break
         end
@@ -123,62 +146,250 @@ function GuildMgr.GuildLoad(guild_id, addr_guild)
         moon.info("All guilds loaded")
     end
     moon.info("Guild loaded:", guild_id)
-     
 end
 
+--- 原子 CAS：绑定玩家到宗门（防多宗并发审批重复入宗）
+---@param uid integer
+---@param guild_id integer
+---@return table
+function GuildMgr.TryBindUserGuild(uid, guild_id)
+    local scope <close> = lock()
+    local cur = context.uid_to_guild[uid] or 0
+    if cur ~= 0 and cur ~= guild_id then
+        return { code = ErrorCode.GuildAlreadyInGuild, guild_id = cur }
+    end
+    context.uid_to_guild[uid] = guild_id
+    Database.GuildSetUidMap(context.addr_db_redis, uid, guild_id)
+    return { code = ErrorCode.None, guild_id = guild_id }
+end
+
+--- 原子解绑玩家与宗门
+---@param uid integer
+---@param expected_guild_id? integer
+---@return table
+function GuildMgr.UnbindUserGuild(uid, expected_guild_id)
+    local scope <close> = lock()
+    local cur = context.uid_to_guild[uid] or 0
+    if expected_guild_id and expected_guild_id ~= 0 and cur ~= expected_guild_id then
+        return { code = ErrorCode.None, skipped = true }
+    end
+    context.uid_to_guild[uid] = nil
+    Database.GuildDelUidMap(context.addr_db_redis, uid)
+    return { code = ErrorCode.None }
+end
+
+---@param uid integer
+---@return integer
+function GuildMgr.GetUserGuildId(uid)
+    return context.uid_to_guild[uid] or 0
+end
+
+--- 同步单个宗门的成员索引（如 Guild.Load 后补全）
+---@param guild_id integer
+---@param member_uids integer[]
+function GuildMgr.SyncGuildMembersIndex(guild_id, member_uids)
+    local scope <close> = lock()
+    for _, uid in ipairs(member_uids or {}) do
+        context.uid_to_guild[uid] = guild_id
+        Database.GuildSetUidMap(context.addr_db_redis, uid, guild_id)
+    end
+    return { code = ErrorCode.None }
+end
+
+--- 更新宗门摘要缓存与 Redis
+---@param summary table
+function GuildMgr.UpdateGuildSummary(summary)
+    if not summary or not summary.guild_id then
+        return { code = ErrorCode.None }
+    end
+    local gid = summary.guild_id
+    guild_summary_map[gid] = summary
+    if summary.status == 1 then
+        Database.GuildSetSummary(context.addr_db_redis, gid, summary)
+    else
+        Database.GuildDelSummary(context.addr_db_redis, gid)
+    end
+    return { code = ErrorCode.None }
+end
+
+--- 宗门解散回调：清理索引、摘要、成员映射并释放唯一名
+---@param guild_id integer
+---@param member_uids integer[]
+function GuildMgr.OnGuildDismissed(guild_id, member_uids)
+    local scope <close> = lock()
+    local guild = context.guilds[guild_id]
+    if guild and guild.guild_node and context.node_guilds[guild.guild_node] then
+        context.node_guilds[guild.guild_node][guild_id] = nil
+    end
+    context.guilds[guild_id] = nil
+    guild_summary_map[guild_id] = nil
+    Database.GuildDelSummary(context.addr_db_redis, guild_id)
+
+    for _, uid in ipairs(member_uids or {}) do
+        if context.uid_to_guild[uid] == guild_id then
+            context.uid_to_guild[uid] = nil
+            Database.GuildDelUidMap(context.addr_db_redis, uid)
+        end
+    end
+
+    local addr_namemgr = moon.queryservice("guildnamemgr")
+    if addr_namemgr and addr_namemgr > 0 then
+        moon.call("lua", addr_namemgr, "GuildNameMgr.Release", guild_id)
+    end
+    moon.info("Guild dismissed:", guild_id)
+    return { code = ErrorCode.None }
+end
+
+--- 创建宗门（含唯一名预占 + 原子绑定 + 失败逆向回滚）
 ---@param creator_uid integer
 ---@param guild_name string
----@return  {}
-function GuildMgr.CreateGuild(creator_uid, guild_name)
-    -- 检查用户是否已有公会
-    if context.uid_to_guild[creator_uid] then
-        return { code = ErrorCode.GuildAlreadyInGuild }
+---@param badge_char string
+---@return table
+function GuildMgr.CreateGuild(creator_uid, guild_name, badge_char)
+    local badge_ok, badge_reason = WordFilter.ValidateBadgeChar(badge_char)
+    if not badge_ok then
+        return {
+            code = (badge_reason == "sensitive") and ErrorCode.GuildNameSensitive or ErrorCode.GuildNameInvalid,
+            error = badge_reason,
+        }
     end
-    
-    -- 生成唯一公会ID
-    -- local guild_id = uuid.next()
+
     local guild_id = common.UniqueId.next()
-    -- 查找node_guilds表中公会数量最少的节点
-    local min_node =  GuildMgr.FindLeastLoadedNode()
+    local bind_res = GuildMgr.TryBindUserGuild(creator_uid, guild_id)
+    if bind_res.code ~= ErrorCode.None then
+        return bind_res
+    end
+
+    local min_node = GuildMgr.FindLeastLoadedNode()
     if not min_node then
-        return { code = ErrorCode.AgentNotAvailable }
+        GuildMgr.UnbindUserGuild(creator_uid, guild_id)
+        return { code = ErrorCode.AgentNotAvailable, error = "no social node available" }
     end
- 
-     
-    -- 调用agent服务创建公会
-    local res, err = cluster.call(min_node, "agent", "Agent.CreateGuild", guild_id, guild_name,creator_uid)
-    if not res then
-        print("CreateGuild failed:", err)
-        return { code = ErrorCode.AgentCreateFailed,error = err}
+
+    local addr_namemgr = moon.queryservice("guildnamemgr")
+    if not addr_namemgr or addr_namemgr == 0 then
+        GuildMgr.UnbindUserGuild(creator_uid, guild_id)
+        return { code = ErrorCode.ServerInternalError, error = "guildnamemgr not ready" }
     end
-    if res.code ~= ErrorCode.None then
-        return { code = res.code } -- 返回错误码，不继续执行后续操作，直接retur
+
+    local name_res, name_err = moon.call("lua", addr_namemgr, "GuildNameMgr.Reserve", guild_id, guild_name)
+    if not name_res or name_res.code ~= ErrorCode.None then
+        GuildMgr.UnbindUserGuild(creator_uid, guild_id)
+        return {
+            code = (name_res and name_res.code) or ErrorCode.ServerInternalError,
+            error = (name_res and name_res.error) or tostring(name_err),
+        }
     end
-    -- 记录公会ID到节点的映射
+    local show_uid = name_res.show_uid
+
+    local res, err = cluster.call(min_node, "agent", "Agent.CreateGuild",
+        guild_id, show_uid, guild_name, badge_char, creator_uid)
+    if not res or res.code ~= ErrorCode.None then
+        -- 逆向回滚唯一名与玩家绑定
+        moon.call("lua", addr_namemgr, "GuildNameMgr.Release", guild_id)
+        GuildMgr.UnbindUserGuild(creator_uid, guild_id)
+        moon.error("CreateGuild agent failed:", tostring(err or (res and res.error)))
+        return {
+            code = (res and res.code) or ErrorCode.AgentCreateFailed,
+            error = (res and res.error) or tostring(err),
+        }
+    end
+
     context.node_guilds[min_node][guild_id] = res.addr_guild
-    
-    
     context.guilds[guild_id] = {
         guild_id = guild_id,
         creator_uid = creator_uid,
         guild_name = guild_name,
+        show_uid = show_uid,
+        badge_char = badge_char,
         guild_node = min_node,
         addr_guild = res.addr_guild,
+        status = 1,
     }
-    context.uid_to_guild[creator_uid] = guild_id
-    
-    return { code = ErrorCode.None, guild_id = guild_id,guild_name = guild_name ,addr_guild = res.addr_guild ,guild_node = min_node}
+    if res.summary then
+        guild_summary_map[guild_id] = res.summary
+        Database.GuildSetSummary(context.addr_db_redis, guild_id, res.summary)
+    end
+
+    return {
+        code = ErrorCode.None,
+        guild_id = guild_id,
+        show_uid = show_uid,
+        guild_name = guild_name,
+        badge_char = badge_char,
+        addr_guild = res.addr_guild,
+        guild_node = min_node,
+        info = res.summary,
+    }
 end
 
+--- 搜索/推荐宗门列表（分页）
+---@param keyword? string
+---@param page? integer
+---@param page_size? integer
+---@return table
+function GuildMgr.SearchGuilds(keyword, page, page_size)
+    page = math.max(1, tonumber(page) or 1)
+    page_size = math.max(1, math.min(50, tonumber(page_size) or 20))
+    keyword = (type(keyword) == "string") and keyword:match("^%s*(.-)%s*$") or ""
+    local lower_kw = string.lower(keyword)
+    local kw_num = tonumber(keyword)
 
+    local matched = {}
+    for _, summary in pairs(guild_summary_map) do
+        if summary and summary.status == 1 then
+            local ok = false
+            if keyword == "" then
+                ok = true
+            elseif kw_num and summary.show_uid == kw_num then
+                ok = true
+            elseif summary.name and string.find(string.lower(summary.name), lower_kw, 1, true) then
+                ok = true
+            end
+            if ok then
+                matched[#matched + 1] = summary
+            end
+        end
+    end
 
+    table.sort(matched, function(a, b)
+        if (a.level or 1) ~= (b.level or 1) then
+            return (a.level or 1) > (b.level or 1)
+        end
+        if (a.week_activeness or 0) ~= (b.week_activeness or 0) then
+            return (a.week_activeness or 0) > (b.week_activeness or 0)
+        end
+        return (a.guild_id or 0) < (b.guild_id or 0)
+    end)
+
+    local total = #matched
+    local start_idx = (page - 1) * page_size + 1
+    local end_idx = math.min(total, start_idx + page_size - 1)
+    local result = {}
+    for i = start_idx, end_idx do
+        result[#result + 1] = matched[i]
+    end
+    return { code = ErrorCode.None, list = result, total = total }
+end
+
+--- 获取当周宗门鬼王讨伐词条
+---@return table
+function GuildMgr.GetGuildBossAffixWeek()
+    local week_id, elem_id, combo_id = GuildDef.GetBossWeekAffixes()
+    Database.GuildSetBossAffixWeek(context.addr_db_redis, week_id, elem_id, combo_id)
+    return {
+        week_id = week_id,
+        elem_affix_id = elem_id,
+        combo_affix_id = combo_id,
+    }
+end
 
 ---@param nid integer 节点ID
 ---@param addr_agent integer agent服务地址
 ---@return boolean
 function GuildMgr.AgentOnline(nid, addr_agent)
     context.node_agents[nid] = addr_agent
-    context.node_guilds[nid] = {}
+    context.node_guilds[nid] = context.node_guilds[nid] or {}
     moon.info("Agent online:", nid, addr_agent)
     return true
 end
@@ -192,18 +403,30 @@ function GuildMgr.AgentOffline(nid)
     return true
 end
 
+--- 周榜结算回调（由 RankMgr.SettleGuildBossWeekRank 异步投递，转发对应宗门服务发奖）
+---@param msg table
+function GuildMgr.OnBossWeekRankSettled(msg)
+    if type(msg) ~= "table" or not msg.guild_id then
+        return
+    end
+    local guild = context.guilds[msg.guild_id]
+    if guild and guild.guild_node and guild.addr_guild and guild.addr_guild > 0 then
+        cluster.send(guild.guild_node, guild.addr_guild, "Guild.DispatchBossRankMail",
+            msg.rank or 0, msg.reward_contribute or 0, msg.reward_lingbi or 0, msg.template_id or 2000030)
+    end
+end
+
 ---@param guild_id integer
----@return {code:integer, guild_node:integer, addr_guild:integer}
+---@return {code:integer, guild_node?:integer, addr_guild?:integer}
 function GuildMgr.GetGuildNodeAndAddr(guild_id)
     local guild = context.guilds[guild_id]
-    if not guild then
+    if not guild or guild.status == 2 then
         return { code = ErrorCode.GuildNotExist }
     end
-    
-    return { 
-        code = ErrorCode.None, 
-        guild_node = guild.guild_node, 
-        addr_guild = guild.addr_guild 
+    return {
+        code = ErrorCode.None,
+        guild_node = guild.guild_node,
+        addr_guild = guild.addr_guild,
     }
 end
 

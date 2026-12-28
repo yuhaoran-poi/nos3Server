@@ -32,5 +32,8 @@ return {
 [604] = { id=604,category=3,sub_id=625032,window=2,merge=1 },
 [605] = { id=605,category=3,sub_id=625025,window=2,merge=1 },
 [606] = { id=606,category=3,sub_id=625024,window=2,merge=1 },
-[607] = { id=607,category=3,sub_id=625018,window=2,merge=1 }
+[607] = { id=607,category=3,sub_id=625018,window=2,merge=1 },
+[801] = { id=801,category=5,sub_id=0,window=1,merge=2 },
+[901] = { id=901,category=6,sub_id=0,window=2,merge=2 },
+[1701] = { id=1701,category=10,sub_id=0,window=1,merge=2 }
 }

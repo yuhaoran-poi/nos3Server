@@ -419,5 +419,7 @@ return {
 [1232009] = { id=1232009,type=11,color=4,belong=1000001 },
 [1232035] = { id=1232035,type=11,color=4,belong=1000002 },
 [1232043] = { id=1232043,type=11,color=4,belong=1000002 },
-[1242016] = { id=1242016,type=12,color=2,belong=1000003 }
+[1242016] = { id=1242016,type=12,color=2,belong=1000003 },
+[1015522] = { id=1015522,type=20,color=4,belong=0 },
+[1016645] = { id=1016645,type=21,color=4,belong=0 }
 }

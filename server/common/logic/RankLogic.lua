@@ -21,7 +21,14 @@ local function get_board_cfg(rank_type)
 end
 
 local function is_board_enabled(rank_type)
-    return get_board_cfg(rank_type) ~= nil
+    local cfg = get_board_cfg(rank_type)
+    if not cfg then
+        return false
+    end
+    if cfg.category == RankDef.Category.GUILD_WAR then
+        return false -- 二期三宗战场赛季榜一期关闭
+    end
+    return true
 end
 
 -- [2026-12 修复]Redis JSON恢复的键类型归一: JSON object键必为字符串, decode后"5"/"33891"与
@@ -1155,6 +1162,9 @@ function RankLogic.GetBoardReward(category, uid, window)
     local reward_id = RankLogic.GetBoardRewardIdByRank(best.player_data.rank)
     if not reward_id then
         return ErrorCode.RankRewardNotExist
+    end
+    if category == RankDef.Category.GUILD_BOSS then
+        reward_id = reward_id + 10
     end
     local reward_pool_cfg = GameCfg.RankingListRewardPool[reward_id]
     if not reward_pool_cfg then

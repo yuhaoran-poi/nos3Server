@@ -17,6 +17,8 @@ message PBApplyFriendData
 	int32 title			= 6;    //称号
     int64 guild_id		= 7;    //公会id
 	string guild_name	= 8;    //公会名
+	string guild_badge_char     = 9;  // V11.2: 宗印单字
+	int32  guild_badge_frame_id = 10; // V11.2: 宗印边框ID
 }
 
 message PBFriendGroupData

@@ -27,6 +27,11 @@ message PBChatMsgInfo
     bytes msg_attach    = 8;             //消息附加
     int64 send_time = 9;                //发送时间
 	int64 to_uid    = 10;                //接收者uid	
+	int64  guild_id             = 11;    // V11.2: 所属宗门ID
+	string guild_name           = 12;    // V11.2: 所属宗门名
+	string guild_badge_char     = 13;    // V11.2: 宗印单字
+	int32  guild_badge_frame_id = 14;    // V11.2: 宗印边框ID
+	int32  guild_duty           = 15;    // V11.2: 宗门职务
 }
 
 // 客户端聊天消息发送命令

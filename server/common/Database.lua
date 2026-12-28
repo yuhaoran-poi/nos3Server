@@ -728,10 +728,174 @@ function _M.load_guildrecord(addr, guild_id)
     return nil
 end
 
+local function sql_escape(s)
+    if type(s) ~= "string" then
+        return ""
+    end
+    return (s:gsub("\\", "\\\\"):gsub("'", "\\'"))
+end
+
+function _M.ensure_guild_tables(addr)
+    local stmts = {
+        [[CREATE TABLE IF NOT EXISTS mgame.c_guild (
+            guildId BIGINT NOT NULL,
+            value MEDIUMBLOB NOT NULL,
+            json JSON DEFAULT NULL,
+            PRIMARY KEY (guildId)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 ROW_FORMAT=DYNAMIC;]],
+        [[CREATE TABLE IF NOT EXISTS mgame.c_guild_shop (
+            guildId BIGINT NOT NULL,
+            value MEDIUMBLOB NOT NULL,
+            json JSON DEFAULT NULL,
+            PRIMARY KEY (guildId)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 ROW_FORMAT=DYNAMIC;]],
+        [[CREATE TABLE IF NOT EXISTS mgame.c_guild_bag (
+            guildId BIGINT NOT NULL,
+            value MEDIUMBLOB NOT NULL,
+            json JSON DEFAULT NULL,
+            PRIMARY KEY (guildId)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 ROW_FORMAT=DYNAMIC;]],
+        [[CREATE TABLE IF NOT EXISTS mgame.c_guild_record (
+            guildId BIGINT NOT NULL,
+            value MEDIUMBLOB NOT NULL,
+            json JSON DEFAULT NULL,
+            PRIMARY KEY (guildId)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 ROW_FORMAT=DYNAMIC;]],
+        [[CREATE TABLE IF NOT EXISTS mgame.guild_name_index (
+            guild_id BIGINT NOT NULL,
+            show_uid INT NOT NULL,
+            guild_name VARCHAR(32) NOT NULL,
+            created_ts BIGINT NOT NULL DEFAULT 0,
+            PRIMARY KEY (guild_id),
+            UNIQUE KEY uk_show_uid (show_uid),
+            UNIQUE KEY uk_guild_name (guild_name)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;]],
+        [[CREATE TABLE IF NOT EXISTS mgame.user_guild_ext (
+            uid BIGINT NOT NULL,
+            value MEDIUMBLOB NOT NULL,
+            json JSON DEFAULT NULL,
+            updated_ts BIGINT NOT NULL DEFAULT 0,
+            PRIMARY KEY (uid)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 ROW_FORMAT=DYNAMIC;]],
+    }
+    for _, sql in ipairs(stmts) do
+        local ok, err = moon.call("lua", addr, sql)
+        if not ok or (type(ok) == "table" and ok.badresult) then
+            moon.error("ensure_guild_tables failed:", tostring(err or (ok and ok.message)))
+            return false, err or (ok and ok.message)
+        end
+    end
+    return true
+end
+
+function _M.ensure_guild_war_tables(addr_game, addr_log)
+    local game_sql = [[CREATE TABLE IF NOT EXISTS mgame.guild_war_season (
+        season_id  INT    NOT NULL,
+        guild_id   BIGINT NOT NULL,
+        tier       INT    NOT NULL DEFAULT 1,
+        points     INT    NOT NULL DEFAULT 0,
+        win_cnt    INT    NOT NULL DEFAULT 0,
+        match_cnt  INT    NOT NULL DEFAULT 0,
+        updated_ts BIGINT NOT NULL,
+        PRIMARY KEY (season_id, guild_id),
+        KEY idx_season_tier_pts (season_id, tier, points DESC)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;]]
+
+    local log_sql = [[CREATE TABLE IF NOT EXISTS mlog.guild_war_match_log (
+        match_id      BIGINT NOT NULL,
+        scale_id      INT    NOT NULL,
+        start_ts      BIGINT NOT NULL,
+        end_ts        BIGINT NOT NULL,
+        factions_json JSON   NOT NULL,
+        mvp_json      JSON   NOT NULL,
+        PRIMARY KEY (match_id),
+        KEY idx_start_ts (start_ts)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;]]
+
+    if addr_game and addr_game > 0 then
+        local ok, err = moon.call("lua", addr_game, game_sql)
+        if not ok or (type(ok) == "table" and ok.badresult) then
+            moon.error("ensure_guild_war_tables(game) failed:", tostring(err or (ok and ok.message)))
+            return false, err or (ok and ok.message)
+        end
+    end
+    local target_log = (addr_log and addr_log > 0) and addr_log or addr_game
+    if target_log and target_log > 0 then
+        local ok, err = moon.call("lua", target_log, log_sql)
+        if not ok or (type(ok) == "table" and ok.badresult) then
+            moon.error("ensure_guild_war_tables(log) failed:", tostring(err or (ok and ok.message)))
+            return false, err or (ok and ok.message)
+        end
+    end
+    return true
+end
+
+function _M.load_guild_war_season(addr_game, season_id)
+    local out = {}
+    if not addr_game or addr_game <= 0 then
+        return out
+    end
+    local cmd = string.format([[
+        SELECT season_id, guild_id, tier, points, win_cnt, match_cnt, updated_ts
+        FROM mgame.guild_war_season WHERE season_id = %d;
+    ]], tonumber(season_id) or 1)
+    local res, err = moon.call("lua", addr_game, cmd)
+    if res and type(res) == "table" and not res.badresult then
+        for _, row in ipairs(res) do
+            local gid = tonumber(row.guild_id)
+            if gid and gid > 0 then
+                out[gid] = {
+                    season_id = tonumber(row.season_id) or (tonumber(season_id) or 1),
+                    guild_id = gid,
+                    tier = tonumber(row.tier) or 1,
+                    points = tonumber(row.points) or 0,
+                    win_cnt = tonumber(row.win_cnt) or 0,
+                    match_cnt = tonumber(row.match_cnt) or 0,
+                    updated_ts = tonumber(row.updated_ts) or 0,
+                }
+            end
+        end
+        return out
+    end
+    print("load_guild_war_season failed", season_id, err)
+    return out
+end
+
+function _M.upsert_guild_war_season(addr_game, season_id, guild_id, tier, points, win_cnt, match_cnt, updated_ts)
+    if not addr_game or addr_game <= 0 then
+        return false
+    end
+    local cmd = string.format([[
+        INSERT INTO mgame.guild_war_season (season_id, guild_id, tier, points, win_cnt, match_cnt, updated_ts)
+        VALUES (%d, %d, %d, %d, %d, %d, %d)
+        ON DUPLICATE KEY UPDATE
+            tier = VALUES(tier),
+            points = VALUES(points),
+            win_cnt = VALUES(win_cnt),
+            match_cnt = VALUES(match_cnt),
+            updated_ts = VALUES(updated_ts);
+    ]], tonumber(season_id) or 1, tonumber(guild_id) or 0, tonumber(tier) or 1,
+        tonumber(points) or 0, tonumber(win_cnt) or 0, tonumber(match_cnt) or 0, tonumber(updated_ts) or 0)
+    return moon.call("lua", addr_game, cmd)
+end
+
+function _M.insert_guild_war_match_log(addr_log, match_id, scale_id, start_ts, end_ts, factions_json, mvp_json)
+    if not addr_log or addr_log <= 0 then
+        return false
+    end
+    local f_esc = sql_escape(type(factions_json) == "string" and factions_json or jencode(factions_json or {}))
+    local m_esc = sql_escape(type(mvp_json) == "string" and mvp_json or jencode(mvp_json or {}))
+    local cmd = string.format([[
+        INSERT IGNORE INTO mlog.guild_war_match_log (match_id, scale_id, start_ts, end_ts, factions_json, mvp_json)
+        VALUES (%d, %d, %d, %d, '%s', '%s');
+    ]], tonumber(match_id) or 0, tonumber(scale_id) or 1, tonumber(start_ts) or 0, tonumber(end_ts) or 0, f_esc, m_esc)
+    return moon.call("lua", addr_log, cmd)
+end
+
 function _M.save_guildinfo(addr, guild_id, data)
     assert(data)
 
-    local data_str = jencode(data)
+    local data_str = sql_escape(jencode(data))
     local _, pbdata = protocol.encodewithname("PBGuildInfoDB", data)
     local pbvalue = crypt.base64encode(pbdata)
     local cmd = string.format([[
@@ -745,7 +909,7 @@ end
 function _M.save_guildshop(addr, guild_id, data)
     assert(data)
 
-    local data_str = jencode(data)
+    local data_str = sql_escape(jencode(data))
     local _, pbdata = protocol.encodewithname("PBGuildShopDB", data)
     local pbvalue = crypt.base64encode(pbdata)
     local cmd = string.format([[
@@ -759,7 +923,7 @@ end
 function _M.save_guildbag(addr, guild_id, data)
     assert(data)
 
-    local data_str = jencode(data)
+    local data_str = sql_escape(jencode(data))
     local _, pbdata = protocol.encodewithname("PBGuildBagDB", data)
     local pbvalue = crypt.base64encode(pbdata)
     local cmd = string.format([[
@@ -773,7 +937,7 @@ end
 function _M.save_guildrecord(addr, guild_id, data)
     assert(data)
 
-    local data_str = jencode(data)
+    local data_str = sql_escape(jencode(data))
     local _, pbdata = protocol.encodewithname("PBGuildRecordDB", data)
     local pbvalue = crypt.base64encode(pbdata)
     local cmd = string.format([[
@@ -5374,6 +5538,191 @@ function _M.delsteamdlc(addr, uid, dlc_appid)
         return false
     end
     return true
+end
+
+-- ============================================================================
+-- 宗门系统 V4.0 一期数据库 & Redis 辅助接口
+-- ============================================================================
+
+function _M.load_user_guild_ext(addr, uid)
+    local cmd = string.format([[
+        SELECT value FROM mgame.user_guild_ext WHERE uid = %d;
+    ]], uid)
+    local res, err = moon.call("lua", addr, cmd)
+    if err or not res or res.badresult then
+        return nil, err or (res and res.message)
+    end
+    if #res > 0 and res[1].value and res[1].value ~= "" then
+        local pbdata = crypt.base64decode(res[1].value)
+        local ok, tmp_data = pcall(function()
+            local _, d = protocol.decodewithname("PBUserGuildExtDB", pbdata)
+            return d
+        end)
+        if ok and tmp_data then
+            return tmp_data, nil
+        end
+    end
+    return nil, nil
+end
+
+function _M.save_user_guild_ext(addr, uid, data)
+    assert(data)
+    local data_str = sql_escape(jencode(data))
+    local _, pbdata = protocol.encodewithname("PBUserGuildExtDB", data)
+    local pbvalue = crypt.base64encode(pbdata)
+    local now_ts = moon.time()
+    local cmd = string.format([[
+        INSERT INTO mgame.user_guild_ext (uid, value, json, updated_ts)
+        VALUES (%d, '%s', '%s', %d)
+        ON DUPLICATE KEY UPDATE value = '%s', json = '%s', updated_ts = %d;
+    ]], uid, pbvalue, data_str, now_ts, pbvalue, data_str, now_ts)
+    return moon.call("lua", addr, cmd)
+end
+
+function _M.load_all_guild_name_index(addr)
+    local cmd = [[
+        SELECT guild_id, show_uid, guild_name FROM mgame.guild_name_index;
+    ]]
+    local res, err = moon.call("lua", addr, cmd)
+    if err or not res or res.badresult then
+        moon.error("load_all_guild_name_index failed:", tostring(err or (res and res.message)))
+        return {}
+    end
+    return res
+end
+
+function _M.insert_guild_name_index(addr, guild_id, show_uid, guild_name)
+    local cmd = string.format([[
+        INSERT INTO mgame.guild_name_index (guild_id, show_uid, guild_name, created_ts)
+        VALUES (%d, %d, '%s', %d);
+    ]], guild_id, show_uid, sql_escape(guild_name), moon.time())
+    local res, err = moon.call("lua", addr, cmd)
+    if err or not res or res.badresult then
+        return false, err or (res and res.message)
+    end
+    return true
+end
+
+function _M.update_guild_name_index(addr, guild_id, new_name)
+    local cmd = string.format([[
+        UPDATE mgame.guild_name_index SET guild_name = '%s' WHERE guild_id = %d;
+    ]], sql_escape(new_name), guild_id)
+    local res, err = moon.call("lua", addr, cmd)
+    if err or not res or res.badresult then
+        return false, err or (res and res.message)
+    end
+    return true
+end
+
+function _M.delete_guild_name_index(addr, guild_id)
+    local cmd = string.format([[
+        DELETE FROM mgame.guild_name_index WHERE guild_id = %d;
+    ]], guild_id)
+    local res, err = moon.call("lua", addr, cmd)
+    if err or not res or res.badresult then
+        return false, err or (res and res.message)
+    end
+    return true
+end
+
+function _M.insert_guild_op_log(addr, guild_id, op_uid, target_uid, action_type, detail_str)
+    if not addr or addr == 0 then
+        return
+    end
+    local safe_detail = sql_escape(tostring(detail_str or ""):sub(1, 500))
+    local cmd = string.format([[
+        INSERT INTO mlog.guild_op_log (guild_id, op_uid, target_uid, action_type, detail, ts)
+        VALUES (%d, %d, %d, %d, '%s', %d);
+    ]], guild_id or 0, op_uid or 0, target_uid or 0, action_type or 0, safe_detail, moon.time())
+    moon.async(function()
+        pcall(moon.call, "lua", addr, cmd)
+    end)
+end
+
+-- Redis 索引与缓存
+function _M.GuildSetNameMap(addr_redis, guild_name, guild_id)
+    if not addr_redis or addr_redis == 0 then return end
+    redis_send(addr_redis, "HSET", "guild:name_to_id", guild_name, tostring(guild_id))
+end
+
+function _M.GuildDelNameMap(addr_redis, guild_name)
+    if not addr_redis or addr_redis == 0 or not guild_name then return end
+    redis_send(addr_redis, "HDEL", "guild:name_to_id", guild_name)
+end
+
+function _M.GuildSetShowUidMap(addr_redis, show_uid, guild_id)
+    if not addr_redis or addr_redis == 0 then return end
+    redis_send(addr_redis, "HSET", "guild:showuid_to_id", tostring(show_uid), tostring(guild_id))
+end
+
+function _M.GuildDelShowUidMap(addr_redis, show_uid)
+    if not addr_redis or addr_redis == 0 or not show_uid then return end
+    redis_send(addr_redis, "HDEL", "guild:showuid_to_id", tostring(show_uid))
+end
+
+function _M.GuildSetUidMap(addr_redis, uid, guild_id)
+    if not addr_redis or addr_redis == 0 then return end
+    redis_send(addr_redis, "HSET", "guild:uid_to_guild", tostring(uid), tostring(guild_id))
+end
+
+function _M.GuildDelUidMap(addr_redis, uid)
+    if not addr_redis or addr_redis == 0 then return end
+    redis_send(addr_redis, "HDEL", "guild:uid_to_guild", tostring(uid))
+end
+
+function _M.GuildGetUidMap(addr_redis, uid)
+    if not addr_redis or addr_redis == 0 then return 0 end
+    local res, err = redis_call(addr_redis, "HGET", "guild:uid_to_guild", tostring(uid))
+    if res and not err then
+        return tonumber(res) or 0
+    end
+    return 0
+end
+
+function _M.GuildSetSummary(addr_redis, guild_id, summary_tbl)
+    if not addr_redis or addr_redis == 0 or not summary_tbl then return end
+    redis_send(addr_redis, "HSET", "guild:summary_list", tostring(guild_id), jencode(summary_tbl))
+end
+
+function _M.GuildDelSummary(addr_redis, guild_id)
+    if not addr_redis or addr_redis == 0 then return end
+    redis_send(addr_redis, "HDEL", "guild:summary_list", tostring(guild_id))
+end
+
+function _M.GuildGetAllSummaries(addr_redis)
+    if not addr_redis or addr_redis == 0 then return {} end
+    local res, err = redis_call(addr_redis, "HGETALL", "guild:summary_list")
+    if not res or err then return {} end
+    local list = {}
+    for i = 1, #res, 2 do
+        local gid = tonumber(res[i])
+        local ok, obj = pcall(jdecode, res[i + 1])
+        if gid and ok and obj then
+            list[gid] = obj
+        end
+    end
+    return list
+end
+
+function _M.GuildSetRestore(addr_redis, guild_id, target_uid, snapshot_tbl)
+    if not addr_redis or addr_redis == 0 then return end
+    local key = "guild:removed_restore:" .. tostring(guild_id)
+    redis_send(addr_redis, "HSET", key, tostring(target_uid), jencode(snapshot_tbl))
+    redis_send(addr_redis, "EXPIRE", key, 86400)
+end
+
+function _M.GuildDelRestore(addr_redis, guild_id, target_uid)
+    if not addr_redis or addr_redis == 0 then return end
+    local key = "guild:removed_restore:" .. tostring(guild_id)
+    redis_send(addr_redis, "HDEL", key, tostring(target_uid))
+end
+
+function _M.GuildSetBossAffixWeek(addr_redis, week_id, elem_affix_id, combo_affix_id)
+    if not addr_redis or addr_redis == 0 then return end
+    redis_send(addr_redis, "HSET", "guild:boss_affix_week",
+        "week_id", tostring(week_id),
+        "elem_affix_id", tostring(elem_affix_id),
+        "combo_affix_id", tostring(combo_affix_id))
 end
 
 return _M

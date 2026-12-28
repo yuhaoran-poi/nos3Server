@@ -25,6 +25,8 @@ RankDef.Category = {
     SPEED = 1,      -- 鬼王竞速
     GOLD = 2,       -- 摸金
     ANTIQUE = 3,    -- 古董
+    GUILD_BOSS = 5, -- 宗门讨伐周榜 (RankBoard 801/1701)
+    GUILD_WAR = 6,  -- 三宗战场赛季榜 (RankBoard 901, 二期预留)
 }
 -- 成绩合并方式
 RankDef.MergeType = {

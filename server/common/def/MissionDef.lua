@@ -106,6 +106,12 @@ local MissionDef = {
         TEAM_KILL_MONSTER_CNT = 91,      -- 组队击杀X类型Y怪物数量（param1怪物类型0不限; param2怪物id 0不限; 仅队伍人数>=2统计）
         TEAM_BATTLE_CHAPTER_CNT = 92,    -- 组队完成X章节Y难度次数（param_arr章节0=任意; param1难度0=任意; 以结算成功为准, 仅队伍人数>=2统计）
         TEAM_SUCCESS_LEAVE_CNT = 93,     -- 组队成功撤离次数（仅队伍人数>=2统计）
+        GUILD_TEAM_BATTLE_CNT = 94,      -- 同宗同房完成对局次数
+        GUILD_DONATE_CNT = 95,           -- 宗门捐献次数
+        GUILD_BOSS_CNT = 96,             -- 宗门鬼王讨伐次数
+        GUILD_CHAT_SPEAK_CNT = 97,       -- V9.0: 在[宗门]频道发言次数
+        GUILD_BOSS_BREAK_SHIELD_CNT = 98,-- V9.0: 鬼王讨伐累计破盾管数
+        GUILD_BUILD_ASSIST_CNT = 99,     -- V9.0: 为宗门建筑免费助力次数
 	},
     ActivityMissionType = {
         GHOST_GATE = 1,          -- 鬼门关·幽冥试炼（赛季制，通关任务）

@@ -1411,6 +1411,10 @@ function Roommgr.CreateRoom(req)
     room.room_data.chapter = req.msg.chapter
     room.room_data.difficulty = req.msg.difficulty
     room.room_data.describe = req.msg.describe
+    room.room_data.guild_id = req.msg.guild_id or 0
+    if room.room_data.chapter == 4001 and (room.room_data.guild_id == 0) then
+        room.room_data.guild_id = (req.self_info and req.self_info.guild_id) or 0
+    end
     room.room_data.master_id = uid
     room.master_id = uid
     room.master_name = req.self_info.nick_name
@@ -1568,6 +1572,13 @@ function Roommgr.ApplyToRoom(req)
     if room.room_data.state ~= 0 then
         return { code = ErrorCode.RoomInGame, error = "房间正在游戏中", roomid = req.msg.roomid }
     end
+    -- 宗门专属房/鬼王讨伐房 (guild_id > 0): 拒绝非同宗成员加入 (1048)
+    if room.room_data.guild_id and room.room_data.guild_id > 0 then
+        local joiner_gid = (req.apply_info and req.apply_info.guild_id) or 0
+        if joiner_gid ~= room.room_data.guild_id then
+            return { code = ErrorCode.GuildBossMemberMismatch, error = "非同宗成员无法加入宗门专属房间" }
+        end
+    end
     if table.size(room.players) >= maxplayers then
         return { code = ErrorCode.RoomFull, error = "房间已满", roomid = req.msg.roomid }
     end
@@ -1640,6 +1651,13 @@ function Roommgr.DealApply(req)
             return { code = ErrorCode.RoomAlreadyInRoom, error = "玩家已在其他房间" }
         end
 
+        -- 宗门专属房/鬼王讨伐房 (guild_id > 0): 拒绝非同宗成员加入 (1048)
+        if room.room_data.guild_id and room.room_data.guild_id > 0 then
+            local joiner_gid = (apply_data.apply_info and apply_data.apply_info.guild_id) or 0
+            if joiner_gid ~= room.room_data.guild_id then
+                return { code = ErrorCode.GuildBossMemberMismatch, error = "非同宗成员无法加入宗门专属房间" }
+            end
+        end
         -- 检查房间是否已满
         if table.size(room.players) >= maxplayers then
             return { code = ErrorCode.RoomFull, error = "房间已满" }
@@ -1765,6 +1783,14 @@ function Roommgr.EnterRoom(req)
     -- 检查密码
     if room.room_data.needpwd == 1 and room.room_data.pwd ~= req.msg.pwd then
         return { code = ErrorCode.RoomPwdError, error = "密码错误" }
+    end
+
+    -- 宗门专属房/鬼王讨伐房 (guild_id > 0): 拒绝非同宗成员加入 (1048)
+    if room.room_data.guild_id and room.room_data.guild_id > 0 then
+        local joiner_gid = (req.mem_info and req.mem_info.guild_id) or 0
+        if joiner_gid ~= room.room_data.guild_id then
+            return { code = ErrorCode.GuildBossMemberMismatch, error = "非同宗成员无法加入宗门专属房间" }
+        end
     end
 
     if table.size(room.players) >= maxplayers then
@@ -2465,6 +2491,13 @@ function Roommgr.DealInvite(req)
 
     -- 处理邀请
     if req.msg.deal_op == 1 then -- 同意邀请
+        -- 宗门专属房/鬼王讨伐房 (guild_id > 0): 拒绝非同宗成员加入 (1048)
+        if room.room_data.guild_id and room.room_data.guild_id > 0 then
+            local joiner_gid = (req.invite_info and req.invite_info.guild_id) or 0
+            if joiner_gid ~= room.room_data.guild_id then
+                return { code = ErrorCode.GuildBossMemberMismatch, error = "非同宗成员无法加入宗门专属房间" }
+            end
+        end
         if table.size(room.players) >= maxplayers then
             return { code = ErrorCode.RoomFull, error = "房间已满" }
         end

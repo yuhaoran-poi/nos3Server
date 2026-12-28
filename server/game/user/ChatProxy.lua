@@ -192,10 +192,14 @@ function ChatProxy.PBChatReqCmd(req)
 
     moon.debug(string.format("PBChatReqCmd uid:%d channel:%d to_uid:%s msg_len:%d attach_len:%d",
         context.uid or 0, channel_type or 0, tostring(to_uid), #msg_content, msg_attach and #msg_attach or 0))
+    local chat_display_name = user_attr.nick_name or ""
+    if (user_attr.guild_id or 0) > 0 and user_attr.guild_badge_char and user_attr.guild_badge_char ~= "" then
+        chat_display_name = string.format("[%s] %s", user_attr.guild_badge_char, chat_display_name)
+    end
     local PBChatMsgInfo = {
         channel_type = channel_type,
         uid = context.uid,
-        name = user_attr.nick_name,
+        name = chat_display_name,
         head_icon = user_attr.head_icon,
         head_frame = user_attr.head_frame,
         title = user_attr.title,
@@ -203,6 +207,11 @@ function ChatProxy.PBChatReqCmd(req)
         msg_attach = msg_attach,
         send_time = moon.time(),
         to_uid = to_uid,
+        guild_id = user_attr.guild_id or 0,
+        guild_name = user_attr.guild_name or "",
+        guild_badge_char = user_attr.guild_badge_char or "",
+        guild_duty = user_attr.guild_duty or 0,
+        guild_badge_frame_id = user_attr.guild_badge_frame_id or 0,
     }
     -- 检查频道类型
     if channel_type == ChatEnum.EChannelType.CHANNEL_TYPE_PRIVATE then --私聊
@@ -385,6 +394,9 @@ function ChatProxy.PBChatReqCmd(req)
             ChatLogic.SendMsgToRecruit(to_msg)
         else
             ChatLogic.SendMsgToChannel(channel_addr, to_msg)
+            if channel_type == ChatEnum.EChannelType.CHANNEL_TYPE_GUILD and scripts.GuildProxy and scripts.GuildProxy.OnGuildMissionProgress then
+                pcall(scripts.GuildProxy.OnGuildMissionProgress, 97, 1)
+            end
         end
     end
 

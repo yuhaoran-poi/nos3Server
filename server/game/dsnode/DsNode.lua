@@ -907,4 +907,103 @@ function DsNode.PBDsTestGameSettleReqCmd(req)
     return context.S2D(context.net_id, CmdCode.PBDsTestGameSettleRspCmd, ret, req.msg_context.stub_id)
 end
 
+-- 二期: 九州灵脉三宗战场 (10v10v10) DS 幂等战局结算上报 -> guildwarmgr
+function DsNode.PBDsGuildWarSettleReqCmd(req)
+    local msg = req.msg or {}
+    local match_id = msg.match_id or 0
+    if match_id <= 0 then
+        return context.S2D(context.net_id, CmdCode.PBDsGuildWarSettleRspCmd, {
+            code = ErrorCode.ParamInvalid or 1,
+            error = "invalid match_id",
+        }, req.msg_context.stub_id)
+    end
+    local ok, res = pcall(clusterd.call, 3999, "guildwarmgr", "OnDsMatchSettle", msg)
+    if not ok or not res then
+        return context.S2D(context.net_id, CmdCode.PBDsGuildWarSettleRspCmd, {
+            code = ErrorCode.ServerInternalError or 1,
+            error = tostring(res or "guildwarmgr settle rpc failed"),
+        }, req.msg_context.stub_id)
+    end
+    return context.S2D(context.net_id, CmdCode.PBDsGuildWarSettleRspCmd, {
+        code = res.code or ErrorCode.None,
+        error = res.error or "",
+    }, req.msg_context.stub_id)
+end
+
+-- DS获取玩家宗门技能快照
+function DsNode.PBGetDsUserGuildSkillReqCmd(req)
+    local dsid = (req.msg and req.msg.dsid) or 0
+    local quest_uid = (req.msg and req.msg.quest_uid) or 0
+    if quest_uid == 0 then
+        return context.S2D(context.net_id, CmdCode.PBGetDsUserGuildSkillRspCmd, {
+            code = ErrorCode.CityVerifyFailed,
+            error = "param error",
+            dsid = dsid,
+            quest_uid = quest_uid,
+        }, req.msg_context.stub_id)
+    end
+    local skill_data, err = context.call_user(quest_uid, "GuildProxy.GetGuildSkillData")
+    if not skill_data then
+        return context.S2D(context.net_id, CmdCode.PBGetDsUserGuildSkillRspCmd, {
+            code = ErrorCode.None,
+            error = tostring(err or ""),
+            dsid = dsid,
+            quest_uid = quest_uid,
+            skill_data = { skill_levels = {} },
+        }, req.msg_context.stub_id)
+    end
+    return context.S2D(context.net_id, CmdCode.PBGetDsUserGuildSkillRspCmd, {
+        code = ErrorCode.None,
+        error = "",
+        dsid = dsid,
+        quest_uid = quest_uid,
+        skill_data = skill_data,
+    }, req.msg_context.stub_id)
+end
+
+-- DS获取宗门讨伐当周双词条与建筑加成
+function DsNode.PBGetDsGuildBossBuffReqCmd(req)
+    local dsid = (req.msg and req.msg.dsid) or 0
+    local guild_id = (req.msg and req.msg.guild_id) or 0
+    if guild_id == 0 then
+        return context.S2D(context.net_id, CmdCode.PBGetDsGuildBossBuffRspCmd, {
+            code = ErrorCode.GuildNotExist,
+            error = "guild_id=0",
+            dsid = dsid,
+            guild_id = guild_id,
+        }, req.msg_context.stub_id)
+    end
+    local node_res, node_err = clusterd.call(3999, "guildmgr", "GuildMgr.GetGuildNodeAndAddr", guild_id)
+    if not node_res or node_res.code ~= ErrorCode.None or not node_res.addr_guild or node_res.addr_guild == 0 then
+        return context.S2D(context.net_id, CmdCode.PBGetDsGuildBossBuffRspCmd, {
+            code = (node_res and node_res.code) or ErrorCode.GuildNotExist,
+            error = tostring(node_err or ""),
+            dsid = dsid,
+            guild_id = guild_id,
+        }, req.msg_context.stub_id)
+    end
+    local buff_res, buff_err = clusterd.call(node_res.guild_node, node_res.addr_guild, "Guild.GetBossBuffInfo")
+    if not buff_res or buff_res.code ~= ErrorCode.None then
+        return context.S2D(context.net_id, CmdCode.PBGetDsGuildBossBuffRspCmd, {
+            code = (buff_res and buff_res.code) or ErrorCode.ServerInternalError,
+            error = tostring(buff_err or ""),
+            dsid = dsid,
+            guild_id = guild_id,
+        }, req.msg_context.stub_id)
+    end
+    return context.S2D(context.net_id, CmdCode.PBGetDsGuildBossBuffRspCmd, {
+        code = ErrorCode.None,
+        error = "",
+        dsid = dsid,
+        guild_id = guild_id,
+        week_id = buff_res.week_id or 0,
+        elem_affix_id = buff_res.elem_affix_id or 101,
+        combo_affix_id = buff_res.combo_affix_id or 201,
+        demon_tower_lv = buff_res.demon_tower_lv or 1,
+        spirit_altar_lv = buff_res.spirit_altar_lv or 1,
+        break_bonus_bp = buff_res.break_bonus_bp or 100,
+        revive_speedup_ms = buff_res.revive_speedup_ms or 200,
+    }, req.msg_context.stub_id)
+end
+
 return DsNode

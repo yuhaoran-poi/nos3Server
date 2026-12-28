@@ -32,6 +32,7 @@ local RoomDef = {
         GHOST_GATE_MODE = 2,
         BOSS_MODE = 3,
         TOWER_MODE = 4,
+        GUILD_BOSS_MODE = 5,
     },
 }
 
@@ -106,6 +107,8 @@ function RoomDef.GetModeIdFromChapterId(chapter_id)
         return RoomDef.GameMode.BOSS_MODE
     elseif chapter_id >= 3001 and chapter_id <= 4000 then
         return RoomDef.GameMode.TOWER_MODE
+    elseif chapter_id >= 4001 and chapter_id <= 5000 then
+        return RoomDef.GameMode.GUILD_BOSS_MODE
     else
         return 0
     end

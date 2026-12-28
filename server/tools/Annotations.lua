@@ -688,6 +688,11 @@
 ---@field public msg_attach string @消息附加
 ---@field public send_time integer @发送时间
 ---@field public to_uid integer @接收者uid
+---@field public guild_id integer @V11.2: 所属宗门ID
+---@field public guild_name string @V11.2: 所属宗门名
+---@field public guild_badge_char string @V11.2: 宗印单字
+---@field public guild_badge_frame_id integer @V11.2: 宗印边框ID
+---@field public guild_duty integer @V11.2: 宗门职务
 
 
 ---@class PBChatReqCmd
@@ -874,6 +879,10 @@
 ---@field public game_consume_items table<integer, integer> @局内消耗的道具(局内道具id -> 数量, 局内id局外无配置, 仅用于任务埋点88)
 ---@field public ghost_king_kills table<integer, integer> @局内击杀鬼王统计(鬼王id -> 击杀次数, 竞速榜按鬼王分榜用)
 ---@field public mode_tags integer[] @本局生效的词条ID列表(开局时实际生效的词条, 未开词条为空; 竞速榜难度分=ΣAllTag.tagscore)
+---@field public guild_boss_team_dmg integer @宗门讨伐全队总直伤
+---@field public guild_boss_score integer @宗门讨伐个人有效得分
+---@field public guild_boss_break_cnt integer @宗门讨伐本局破盾管数
+---@field public guild_boss_stay_sec integer @宗门讨伐有效参战时长(秒)
 
 
 ---@class PBEnterCityReqCmd
@@ -1114,6 +1123,39 @@
 ---@field public settle_str string @结算字符串
 
 
+---@class PBGetDsUserGuildSkillReqCmd
+---@field public dsid integer
+---@field public quest_uid integer
+
+
+---@class PBGetDsUserGuildSkillRspCmd
+---@field public code integer
+---@field public error string
+---@field public dsid integer
+---@field public quest_uid integer
+---@field public skill_data PBUserGuildSkillData
+
+
+---@class PBGetDsGuildBossBuffReqCmd
+---@field public dsid integer
+---@field public roomid integer
+---@field public guild_id integer
+
+
+---@class PBGetDsGuildBossBuffRspCmd
+---@field public code integer
+---@field public error string
+---@field public dsid integer
+---@field public guild_id integer
+---@field public week_id integer
+---@field public elem_affix_id integer
+---@field public combo_affix_id integer
+---@field public demon_tower_lv integer
+---@field public spirit_altar_lv integer
+---@field public break_bonus_bp integer
+---@field public revive_speedup_ms integer
+
+
 ---@class PBFriendData
 ---@field public uid integer
 ---@field public notes string @备注
@@ -1128,6 +1170,8 @@
 ---@field public title integer @称号
 ---@field public guild_id integer @公会id
 ---@field public guild_name string @公会名
+---@field public guild_badge_char string @V11.2: 宗印单字
+---@field public guild_badge_frame_id integer @V11.2: 宗印边框ID
 
 
 ---@class PBFriendGroupData
@@ -1587,761 +1631,496 @@
 ---@field public grade_data PBGradeData
 
 
----@class PBGuildItemData
----@field public grid_id integer @背包格子ID
----@field public item_uid integer @物品实例ID
----@field public item_id integer @配置文件ID
----@field public item_num integer @数量
-
-
----@class PBGuildItemListData
----@field public item_list PBGuildItemData[]
-
-
----@class PBGuildApplyUserBaseInfo
----@field public playerSimpleInfo PBUserAttr
----@field public apply_time integer @申请时间
-
-
----@class PBGuildUserApplyList
----@field public apply_list PBGuildApplyUserBaseInfo[]
+---@class PBGuildSimpleInfo
+---@field public guild_id integer
+---@field public show_uid integer @6位纯数字显示UID
+---@field public name string @2-8字全服唯一
+---@field public badge_char string @1个汉字
+---@field public level integer @山门大殿等级
+---@field public member_count integer
+---@field public member_max_count integer
+---@field public online_count integer
+---@field public week_activeness integer @本周活跃度(捐献+日常)
+---@field public week_active_num integer @本周活跃人数(去重)
+---@field public president_name string
+---@field public status integer
+---@field public notice string
+---@field public join_mode integer @V9.0: 0需审批 1自由加入 2关闭招新
+---@field public min_level integer @V9.0: 最低入宗等级
+---@field public badge_frame_id integer @V9.0: 0默认水墨方印, 1+活动/周榜特殊边框
+---@field public recruit_notice string @V11.2: 对外招新公告(最多40字, 大厅悬浮展示)
 
 
 ---@class PBGuildMemberData
----@field public uid integer @玩家uID
----@field public nickname string @玩家昵称
----@field public duty_id integer @玩家职务Id
----@field public contribute integer @玩家贡献
----@field public week_contribute integer @玩家本周贡献
----@field public online boolean @玩家在线状态 true 在线 false 不在线
----@field public last_get_salary_time integer @上一次获取工资的时间戳
----@field public join_time integer @加入公会时间
----@field public dkp integer @个人的DKP值
----@field public b_spoils_mgr boolean @是否战利品管理员
----@field public last_send_spoil integer @上次发放战利品的时间戳
+---@field public uid integer
+---@field public nickname string
+---@field public account_level integer
+---@field public duty_id integer @enPBGuildDuty
+---@field public duty_rights integer @长老权限位掩码
+---@field public duty_appoint_ts integer @任长老时间
+---@field public join_ts integer
+---@field public last_login_ts integer
+---@field public online boolean
+---@field public week_contribute integer @本周贡献(用于离线移交顺位)
+---@field public daily_expel_used integer @长老/副宗主当日已移除次数
+---@field public daily_expel_reset integer @当日06:00重置day_id
+---@field public total_contribute integer @V9.0: 历史累计贡献
+---@field public head_icon integer @V9.0: 玩家头像ID
+---@field public head_frame integer @V9.0: 玩家头像框ID
 
 
----@class PBGuildUserData
----@field public uid integer @玩家uID
----@field public guild_data PBGuildMemberData @玩家公会的数据
+---@class PBGuildApplyInfo
+---@field public uid integer
+---@field public nickname string
+---@field public account_level integer
+---@field public apply_ts integer
+---@field public expire_ts integer
+
+
+---@class PBGuildInviteInfo
+---@field public guild_id integer
+---@field public show_uid integer
+---@field public guild_name string
+---@field public badge_char string
+---@field public guild_level integer
+---@field public inviter_uid integer
+---@field public inviter_name string
+---@field public invite_ts integer
+---@field public expire_ts integer
+
+
+---@class PBGuildRemovedRestoreInfo
+---@field public uid integer
+---@field public nickname string
+---@field public removed_ts integer
+---@field public expire_ts integer @+24h
+---@field public prev_week_contrib integer
+---@field public prev_week_boss_dmg integer
+---@field public prev_week_id integer
+
+
+---@class PBGuildTransferPending
+---@field public target_uid integer
+---@field public start_ts integer
+---@field public expire_ts integer
+
+
+---@class PBGuildBossWeekState
+---@field public week_id integer
+---@field public elem_affix_id integer @GuildBossAffixConfig.id (101..106)
+---@field public combo_affix_id integer @GuildBossAffixConfig.id (201..204)
+---@field public guild_week_breaks integer @本周全宗累计破盾管数
+---@field public guild_week_score integer @本周全宗累计讨伐分
+---@field public week_join_uids table<integer, boolean> @本周参与去重成员
+
+
+---@class PBGuildShopItemView
+---@field public cfg_id integer
+---@field public real_price integer
+---@field public bought_cnt integer
+---@field public max_quota integer @含百宝阁 Lv10/20 扩容后上限
+---@field public unlocked boolean
+
+
+---@class PBGuildInfoDB
+---@field public guild_id integer
+---@field public show_uid integer
+---@field public name string
+---@field public badge_char string
+---@field public level integer @同步山门大殿等级
+---@field public exp integer @当前级独立经验
+---@field public fund integer @宗门资金余额
+---@field public president_uid integer
+---@field public build_ts integer
+---@field public status integer
+---@field public week_id integer @归属周标识(周一06:00)
+---@field public week_activeness integer
+---@field public week_active_uids table<integer, boolean>
+---@field public members table<integer, PBGuildMemberData>
+---@field public apply_list PBGuildApplyInfo[]
+---@field public restore_list PBGuildRemovedRestoreInfo[] @DEPRECATED V9.0: 保留字段号兼容旧DB
+---@field public last_badge_modify_day integer @DEPRECATED V9.0: 改用灵石收费
+---@field public last_transfer_week_id integer
+---@field public pending_transfer PBGuildTransferPending
+---@field public exp_overflow integer @满100%后的溢出缓冲 (上限10%)
+---@field public notice string @宗门公告
+---@field public buildings table<integer, integer> @building_id(1..5) -> level
+---@field public boss_week PBGuildBossWeekState
+---@field public reserve_fund integer @Q11-A: 5栋建筑全满后多余资金转入宗门储备金
+---@field public priority_building_id integer @DEPRECATED V9.0: 保留字段号兼容旧DB
+---@field public member_max_num integer @当前人数上限(同步山门大殿param1)
+---@field public join_mode integer @V9.0: 0需审批 1自由加入 2关闭招新
+---@field public min_level integer @V9.0: 最低入宗等级
+---@field public badge_frame_id integer @V9.0: 宗印边框ID
+---@field public unlocked_badge_frames integer[] @V9.0: 已解锁特殊宗印边框
+---@field public upgrading_building_id integer @V9.0: 0空闲, 1..5正在修建
+---@field public upgrade_end_ts integer @V9.0: 建造完成unix时间戳
+---@field public upgrade_total_sec integer @V9.0: 本次建造总耗时秒
+---@field public upgrade_assist_uids integer[] @V9.0: 本次建造已助力成员UID
+---@field public daily_donate_cat_id integer @V9.0: 当日本宗材料捐献品类(1..6)
+---@field public daily_donate_day_id integer @V9.0: 捐献品类刷新day_id
+---@field public donate_cycle_order integer[] @V9.0: 本轮6品类无放回洗牌序列
+---@field public recruit_notice string @V11.2: 对外招新公告(最多40字)
+---@field public supply_stipend_tier integer @V11.2: 每日供奉公库加饷档位(0关/1中饷/2盛饷/3盛宴)
+---@field public divination_day_id integer @V11.2: 天机卦榜刷新day_id
+---@field public divination_resonance_pts integer @V11.2: 全宗今日气运共鸣分
+
+
+---@class PBUserGuildSkillData
+---@field public skill_levels table<integer, integer> @skill_id(1..11) -> level(0..100)
+
+
+---@class PBGuildDailyMissionItem
+---@field public mission_id integer
+---@field public cur_value integer
+---@field public target_val integer
+---@field public state integer @0未完成 1可领奖 2已领奖
+
+
+---@class PBUserGuildExtDB
+---@field public uid integer
+---@field public skill_data PBUserGuildSkillData
+---@field public last_daily_reset_ts integer
+---@field public donate_mat_cnt integer
+---@field public donate_coin_cnt integer
+---@field public boss_entered_today integer
+---@field public boss_best_score_today integer
+---@field public join_cooldown_until integer
+---@field public week_bind_id integer @当周归属周标识
+---@field public week_bind_guild_id integer @当周贡献/讨伐绑定归属宗门
+---@field public invites PBGuildInviteInfo[]
+---@field public daily_missions PBGuildDailyMissionItem[]
+---@field public daily_reroll_used integer @当日已重随差事次数
+---@field public boss_milestone_mask integer @本周已领里程碑位掩码 (bit0..3)
+---@field public last_weekly_reset_ts integer @上次周一06:00重置时间戳
+---@field public shop_daily_buy table<integer, integer> @cfg_id -> 当日已购
+---@field public shop_weekly_buy table<integer, integer> @cfg_id -> 本周已购
+---@field public shop_forever_buy table<integer, integer> @cfg_id -> 永久已购
+---@field public boss_attempts_today integer @Q21-A: 当日已用讨伐次数 (0..5)
+---@field public boss_claimed_tier_today integer @Q21-A: 当日已领取最高档位 (0..4)
+---@field public boss_best_breaks_today integer @Q21-A: 当日单场最高破盾管数
+---@field public boss_joined_this_week boolean @Q23-A: 本周是否在本宗有效讨伐过
+---@field public week_personal_active integer @V9.0: 本周个人宗门活跃度(驱动PeriodAward type=3)
+---@field public week_chest_mask integer @V9.0: 本周已领宗门活跃宝箱位掩码(bit0..3)
+---@field public daily_exp_contrib_used integer @V11.2: 当日已转化宗门经验的贡献额度(上限1500)
+---@field public team_assist_cnt_today integer @V11.2: 当日已领聚义堂组队协战次数
+---@field public divination_free_used integer @V11.2: 当日已用免费求签次数
+---@field public divination_paid_used integer @V11.2: 当日已用焚香重卜次数
+---@field public divination_resonance_mask integer @V11.2: 当日已领全宗气运共鸣档位掩码(bit0..2)
+---@field public supply_claimed_today boolean @V11.2: 当日是否已领每日供奉(防重登重复领)
+
+
+---@class PBGuildBossRankItem
+---@field public rank integer
+---@field public guild_id integer
+---@field public show_uid integer
+---@field public name string
+---@field public badge_char string
+---@field public total_score integer
+---@field public join_num integer
+---@field public reach_ts integer
 
 
 ---@class PBGuildRecordInfo
 ---@field public record_type integer
----@field public nickname string @目标玩家昵称
+---@field public op_uid integer
+---@field public op_name string
+---@field public target_uid integer
+---@field public target_name string
+---@field public param1 integer
+---@field public param2 integer
+---@field public detail string
 ---@field public record_time integer
----@field public duty_name string @只在 eRT_DUTY_CHANGE 有用（表示职位名称)
----@field public guild_level integer @只在 eRT_GUILD_LV_UP 有用
----@field public guild_name string @只在 eRT_CHANGE_GUILD_NAME 有用
----@field public target_uid integer @目标玩家UID
----@field public duty_id integer @只在 eRT_DUTY_CHANGE 有用 （表示职位ID)
----@field public gkd_change_num integer @eRT_GuildGKD变化记录 ,
----@field public gkd_cur_num integer @eRT_GuildGKD GKD当前值
----@field public gkd_desc string @eRT_GuildGKD 备注
----@field public item_id integer @只在ERT_JUANZENG时使用
----@field public gubi_num integer @只在ERT_JUANZENG时使用，古币数量
----@field public contribute integer @贡献值
----@field public spoils_item PBItemData[] @只在战利品发放时使用，物品id
----@field public season_point integer @只在ERT_SEASON_POINT时使用
----@field public op_mgr_name string @发放管理员名字
----@field public rechage_num integer @玩家充值的灵石数量
----@field public operater_uid integer @操作玩家UID
-
-
----@class PBGuildDutyInfo
----@field public duty_id integer
----@field public duty_name string
----@field public duty_right integer @按位读取
----@field public duty_level integer @职位等级
-
-
----@class PBGuidJoinCon
----@field public can_join boolean @允许加入
----@field public min_rank integer @最低段位（品阶<<16+品级）
----@field public min_level integer @最低等级
----@field public notice string @宣传语
----@field public join_check boolean @加入工会需要审核
-
-
----@class PBGuildSimpleInfo
----@field public node_name string @所属节点名称
----@field public guild_id integer @公会uid
----@field public name string @公会名
----@field public level integer @公会等级
----@field public president_id integer @公会长ID
----@field public president_name string @公会长名称
----@field public build_time integer @创建时间
----@field public exp integer @公会经验
----@field public contribute integer @公会贡献值
----@field public activeness integer @公会活跃度
----@field public status integer @公会状态（正常，冻结或者销毁）
----@field public accouncenment string @公会公告
----@field public member_count integer @公会成员人数（当前）
----@field public member_max_count integer @公会人数上限
----@field public join_con PBGuidJoinCon @公会加入条件
----@field public recommend_endtime integer @公会推荐到期时间
----@field public item_headid integer @公会头像ID
----@field public item_frameid integer @公会头像框ID
-
-
----@class PBGuildSimpleList
----@field public guild_list PBGuildSimpleInfo[] @公会列表
-
-
----@class PBGuildMemberList
----@field public member_list PBGuildUserData[] @成员列表
-
-
----@class PBGuildDutyList
----@field public duty_list PBGuildDutyInfo[] @职位列表
-
-
----@class PBGuildRewardInfo
----@field public reward_id integer @奖励物品ID
----@field public reward_num integer @奖励数量
-
-
----@class PBGuildRewardList
----@field public rewards PBGuildRewardInfo[] @奖励列表
-
-
----@class PBGuildTaskInfo
----@field public task_id integer @任务配置表ID
----@field public start_time integer @接受任务时间
----@field public cur_num integer @当前完成数量（任务进度）
----@field public state integer @任务状态。0表示未接受，1表示已接受未完成，2表示已完成未领奖，3表示已领奖。
-
-
----@class PBGuildTaskList
----@field public items PBGuildTaskInfo[] @
-
-
----@class PBGuildShopItemPrice
----@field public priclog_type integer
----@field public price_count integer
-
-
----@class PBGuildShopItemInfo
----@field public s_id integer @唯一ID
----@field public item_price PBGuildShopItemPrice @价格
----@field public buy_count integer @已购买的数量
----@field public item_id integer @物品id
----@field public pre_time integer @上次刷新时间
-
-
----@class PBGuildShopItemInfoList
----@field public items PBGuildShopItemInfo[]
-
-
----@class PBGuildInfoDB
----@field public guild_id integer @公会uid
----@field public name string @公会名
----@field public level integer @公会等级
----@field public president_id integer @公会长ID
----@field public president_name string @公会长名称
----@field public build_time integer @创建时间
----@field public exp integer @公会经验
----@field public contribute integer @公会贡献值
----@field public activeness integer @公会活跃度
----@field public status integer @公会状态（正常，冻结或者销毁）
----@field public master_ids integer[] @公会管理员列表
----@field public members table<integer, PBGuildMemberData> @玩家列表
----@field public member_count integer @公会成员人数（当前）
----@field public member_num_level integer @成员人数等级(第几等级）
----@field public member_max_num integer @最大成员人数
----@field public accouncenment string @公会公告
----@field public apply_list PBGuildUserApplyList @公会申请列表
----@field public freeze_time integer @冻结开始时间
----@field public apply_count integer @公会申请数量
----@field public destory_time integer @销毁时间
----@field public duty_list PBGuildDutyList @职位列表
----@field public announcenment_modify_time integer @公告上次修改时间
----@field public season_activeness integer @本赛季活跃度
----@field public join_con PBGuidJoinCon @公会加入条件
----@field public name_modify_time integer @公会名字上次修改时间
----@field public spoilsmgr_ids integer[] @公会战利品管理员
----@field public recommend_endtime integer @公会推荐到期时间
----@field public item_headid integer @公会头像ID
----@field public item_frameid integer @公会头像框ID
----@field public open_juanzeng boolean @打开捐赠
-
-
----@class PBGuildShopDB
----@field public guild_id integer @公会uid
----@field public shop_item_list PBGuildShopItemInfoList @商店物品信息
----@field public last_refresh_time integer @上次刷新时间
-
-
----@class PBGuildBagDB
----@field public guild_id integer @公会uid
----@field public bag_item_list PBItemData[] @公会仓库（包含货币、普通物品、皮肤等）
 
 
 ---@class PBGuildRecordDB
----@field public guild_id integer @公会uid
----@field public record_list PBGuildRecordInfo[] @记录列表
-
-
----@class PBGuildUserGuildFullData
----@field public guild_info PBGuildInfoDB
----@field public self_guild_data PBGuildMemberData @玩家自己的信息
-
-
----@class PBGuildInviteRecordInfo
----@field public invite_uid integer
----@field public invite_name string
----@field public invite_guild_simple PBGuildSimpleInfo
-
-
----@class PBGuildInviteList
----@field public invites PBGuildInviteRecordInfo[]
-
-
----@class PBGuildSpoilsItem
----@field public item_id integer @道具ID为配置文件中的ID 使用分段来区分道具类型 [货币/普通道具/皮肤]
----@field public item_count integer
-
-
----@class PBGuildSpoilsItemList
----@field public item_list PBGuildSpoilsItem[]
-
-
----@class PBUserApplyInfo
 ---@field public guild_id integer
----@field public apply_time integer
+---@field public record_list PBGuildRecordInfo[]
 
 
----@class PBUserGuildApplyList
----@field public apply_list PBUserApplyInfo[] @已申请的公会列表
+---@class PBGuildShopDB
+---@field public guild_id integer
+---@field public last_refresh_time integer
 
 
----@class PBGuildAddItems2BagCmd
----@field public guild_id integer @公会ID
----@field public items PBItemData[] @添加物品列表
----@field public add_or_del boolean @加操作还是减操作
+---@class PBGuildBagDB
+---@field public guild_id integer
+---@field public bag_item_list PBItemData[]
 
 
----@class PBGuildAddItemsCmd
----@field public items PBItemData[] @添加物品列表
+---@class PBGuildGetDetailRspCmd
+---@field public code integer
+---@field public error string
+---@field public info PBGuildSimpleInfo
+---@field public exp integer
+---@field public exp_overflow integer
+---@field public fund integer
+---@field public reserve_fund integer
+---@field public buildings table<integer, integer>
+---@field public priority_building_id integer
+---@field public boss_week PBGuildBossWeekState
+---@field public my_duty integer
+---@field public my_rights integer
+---@field public self_ext PBUserGuildExtDB
+---@field public week_rank integer
+---@field public week_boss_score integer
+---@field public next_rank_gap integer
+---@field public pending_transfer PBGuildTransferPending
+---@field public upgrading_building_id integer @V9.0: 正在修建建筑ID
+---@field public upgrade_end_ts integer @V9.0: 建造结束时间
+---@field public upgrade_total_sec integer @V9.0: 建造总耗时
+---@field public upgrade_assist_cnt integer @V9.0: 当前助力人数
+---@field public self_assisted_upgrade boolean @V9.0: 本人是否已助力
+---@field public daily_donate_cat_id integer @V9.0: 当日本宗捐献品类(1..6)
+---@field public unlocked_badge_frames integer[] @V9.0: 已解锁特殊宗印边框
+---@field public recruit_notice string @V11.2: 对外招新公告
+---@field public supply_stipend_tier integer @V11.2: 公库加饷档位(0..3)
+---@field public divination_resonance_pts integer @V11.2: 今日全宗气运共鸣分
+---@field public appraise_shelves PBGuildAppraiseShelfItem[] @V11.2: 当前宗门鉴宝架在架列表
+---@field public divination_board PBGuildDivinationBoardRow[] @V11.2: 今日同门卦榜列表
 
 
----@class PBGuildDelItemsCmd
----@field public items PBItemData[] @添加物品列表
-
-
----@class PBGuildUpdateGuildUserDataCmd
----@field public user_data PBGuildMemberData @自己的最新公会数据
-
-
----@class PBGuildUpdateGuildBagCmd
----@field public items PBItemData[] @变化的仓库物品列表
-
-
----@class PBGuildUpdateGuildLevelCmd
----@field public new_level integer @最新等级
-
-
----@class PBGuildUpgradeMemberMaxcountReqCmd
----@field public uid integer
-
-
----@class PBGuildUpgradeMemberMaxcountRspCmd
----@field public cur_member_maxcount integer
----@field public sucucess integer @1成功 0提示灵币不足
-
-
----@class PBGuildDonateReqCmd
----@field public uid integer
----@field public num integer @捐赠数量（只能灵石）
----@field public item_id integer @注意这个值如果不为0就是捐灵石，否则就是战利品
+---@class PBGuildUpgradeBuildingRspCmd
+---@field public code integer
+---@field public error string
+---@field public building_id integer
+---@field public new_level integer
+---@field public new_exp integer
+---@field public new_exp_overflow integer
+---@field public remain_fund integer
+---@field public upgrade_end_ts integer @V9.0: 0=秒升完成, >0=建造倒计时结束ts
+---@field public upgrade_total_sec integer @V9.0: 建造总耗时秒
 
 
 ---@class PBGuildDonateRspCmd
----@field public num integer @捐赠数量（只能灵石）
----@field public item_id integer @注意这个值如果不为0就是捐灵石，否则就是战利品
-
-
----@class PBGuildGetSalaryReqCmd
----@field public uid integer
-
-
----@class PBGuildGetSalaryRspCmd
----@field public get_items PBItemData[] @获得的物品（列表）
-
-
----@class PBGuildUpdateDutyListCmd
----@field public duty_list PBGuildDutyList @职位列表
-
-
----@class PBGuildUpdateGuildRecordInfoCmd
----@field public record_list PBGuildRecordDB
-
-
----@class PBGuildGetMembersReqCmd
----@field public page_index integer
----@field public uid integer
-
-
----@class PBGuildGetMembersRspCmd
----@field public page_index integer @分页索引
----@field public member_count integer @成员总数
----@field public members PBGuildMemberList
-
-
----@class PBGuildBoardcastPlayerApplyCmd
----@field public apply_count integer @申请消息数量
-
-
----@class PBGuildBoardcastPlayerJoinCmd
----@field public user_info PBGuildUserData
----@field public guild_id integer @公会ID
-
-
----@class PBGuildBoardcastPlayerExitCmd
----@field public uid integer
----@field public guild_id integer @公会ID
-
-
----@class PBGuildBoardcastGuildDismissCmd
----@field public guild_id integer @公会ID
-
-
----@class PBGuildUpdateMeApplyGuildListCmd
----@field public me_apply_list PBUserGuildApplyList
----@field public b_apply boolean @申请还是取消？
-
-
----@class PBGuildFullDataUpdateCmd
----@field public full_data PBGuildUserGuildFullData
-
-
----@class PBGuildPlayerSetGuildInfoCmd
----@field public node_id integer @公会所在节点ID
----@field public guild_id integer @公会id
----@field public guild_name string @公会name
----@field public guild_level integer @公会等级
----@field public guild_prosperity integer @公会繁荣度
-
-
----@class PBGuildGetGuildListReqCmd
----@field public idx integer
----@field public uid integer
----@field public sort_type integer @排序类型。1
----@field public b_asc boolean @是否升序
----@field public min_level integer @最低等级
----@field public max_level integer @最高等级
----@field public min_member_count integer @最低人数
----@field public max_member_count integer @最高人数
----@field public page_count integer @固定每页多少条记录
----@field public brecomment boolean @只搜索推荐列表
----@field public bjoin_con boolean @只搜索可以加入的公会
-
-
----@class PBGuildGetGuildListRspCmd
----@field public guild_list PBGuildSimpleList @公会列表
----@field public sort_type integer @排序类型。1
----@field public b_asc boolean @是否升序
----@field public min_level integer @最低等级
----@field public max_level integer @最高等级
----@field public min_member_count integer @最低人数
----@field public max_member_count integer @最高人数
----@field public max_count integer @总人数
----@field public page_count integer @固定每页多少条记录
----@field public brecomment boolean @只搜索推荐列表
----@field public bjoin_con boolean @只搜索可以加入的公会
-
-
----@class PBGuildCreateGuildReqCmd
----@field public uid integer
----@field public guild_name string @公会名
-
-
----@class PBGuildCreateGuildRspCmd
----@field public code integer @错误码
----@field public guild_id integer @公会id
----@field public guild_name string @公会名
-
-
----@class PBGuildApplyJoinGuildReqCmd
----@field public guild_id integer @公会id
----@field public uid integer
----@field public b_apply boolean @是否申请。false为取消申请
----@field public applyer_uid integer @申请人uid
-
-
----@class PBGuildApplyJoinGuildRspCmd
----@field public code integer @错误码
----@field public guild_id integer @公会id
----@field public guild_name string @公会名
-
-
----@class PBGuildAnswerApplyJoinGuildReqCmd
----@field public applyer_uid integer @申请人uid
----@field public b_agree boolean @是否同意
----@field public uid integer
-
-
----@class PBGuildAnswerApplyJoinGuildRspCmd
----@field public applyer_uid integer @申请人uid
----@field public b_agree boolean @是否同意
-
-
----@class PBGuildSearchGuildReqCmd
----@field public key string
----@field public uid integer
-
-
----@class PBGuildSearchGuildRspCmd
----@field public guid_info PBGuildSimpleInfo @公会简略信息
-
-
----@class PBGuildInviteJoinGuildReqCmd
----@field public uid integer
----@field public invited_key string @被邀请人的名称、uid或steam_id
----@field public be_invite_uid integer @被邀请人uid
-
-
----@class PBGuildInviteJoinGuildRspCmd
----@field public invited_uid integer @被邀请人uid
-
-
----@class PBGuildAnswerInviteJoinGuildReqCmd
----@field public inviter_uid integer @邀请人uid
----@field public b_agree boolean @是否同意
----@field public uid integer @回复人uid
----@field public applyer_uid integer @回复人uid
-
-
----@class PBGuildQuitReqCmd
----@field public uid integer
-
-
----@class PBGuildQuitRspCmd
 ---@field public code integer
+---@field public error string
+---@field public add_contrib integer
+---@field public new_exp integer
+---@field public new_exp_overflow integer
+---@field public new_fund integer
+---@field public new_reserve_fund integer
+---@field public used_cnt integer
 
 
----@class PBGuildExpelQuitReqCmd
----@field public expel_uid integer @被踢玩家uid
----@field public uid integer
+---@class PBGuildShopGetListReqCmd
+---@field public shelf_type integer
 
 
----@class PBGuildExpelQuitRspCmd
+---@class PBGuildShopGetListRspCmd
 ---@field public code integer
----@field public expel_uid integer @被踢玩家uid
+---@field public error string
+---@field public treasure_lv integer
+---@field public discount_bp integer
+---@field public items PBGuildShopItemView[]
 
 
----@class PBGuildGrantReqCmd
----@field public target_uid integer @目标玩家uid
----@field public duty_id integer @职务ID
----@field public uid integer
-
-
----@class PBGuildGrantRspCmd
----@field public target_uid integer @目标玩家uid
----@field public duty_id integer @职务ID
-
-
----@class PBGuildDemiseReqCmd
----@field public target_uid integer @目标玩家uid
----@field public uid integer
-
-
----@class PBGuildDemiseRspCmd
----@field public new_master_uid integer @新会长ID
----@field public new_master_name string @新会长名称
-
-
----@class PBGuildDismissReqCmd
----@field public uid integer
-
-
----@class PBGuildDismissRspCmd
-
-
----@class PBGuildThawReqCmd
----@field public uid integer
-
-
----@class PBGuildThawRspCmd
-
-
----@class PBGuildModifyAnnouncementReqCmd
----@field public new_announcement string
----@field public uid integer
-
-
----@class PBGuildModifyAnnouncementRspCmd
----@field public new_announcement string
----@field public modify_time integer
-
-
----@class PBGuildAddDutyReqCmd
----@field public duty_name string @职位名称
----@field public uid integer
-
-
----@class PBGuildAddDutyRspCmd
----@field public new_duty_id integer @新职位ID
----@field public duty_name string @职位名称
-
-
----@class PBGuildDelDutyReqCmd
----@field public duty_id integer
----@field public uid integer
-
-
----@class PBGuildDelDutyRspCmd
----@field public duty_id integer
-
-
----@class PBGuildModifyDutyRightReqCmd
----@field public uid integer
----@field public duty integer @职位ID
----@field public new_right integer @新增或删除的权限
----@field public b_set boolean @true为设置，false为取消
-
-
----@class PBGuildModifyDutyRightRspCmd
----@field public duty integer @职位ID
----@field public new_right integer @最新的权限
-
-
----@class PBGuildModifyDutyNameReqCmd
----@field public duty_id integer
----@field public new_name string
----@field public uid integer
-
-
----@class PBGuildModifyDutyNameRspCmd
----@field public duty_id integer
----@field public new_name string
-
-
----@class PBGuildModifyDutyLevelReqCmd
----@field public duty_id integer
+---@class PBGuildBuildingUpgradeSyncCmd
+---@field public building_id integer
 ---@field public new_level integer
----@field public uid integer
+---@field public op_name string
+---@field public remain_fund integer
+---@field public new_max_members integer
+---@field public upgrade_end_ts integer @V9.0: 建造结束时间(0=完成)
+---@field public upgrade_total_sec integer @V9.0: 建造总耗时
+---@field public assist_cnt integer @V9.0: 当前助力人数
 
 
----@class PBGuildModifyDutyLevelRspCmd
----@field public duty_id integer
+---@class PBGuildAssistUpgradeRspCmd
+---@field public code integer
+---@field public error string
+---@field public new_upgrade_end_ts integer
+---@field public assist_cnt integer
+---@field public finished boolean
 ---@field public new_level integer
 
 
----@class PBGuildUpgradeReqCmd
----@field public uid integer
-
-
----@class PBGuildUpgradeRspCmd
----@field public new_level integer @新等级
-
-
----@class PBGuildModifyHeadIconReqCmd
----@field public head_icon integer
----@field public uid integer
-
-
----@class PBGuildModifyHeadIconRspCmd
----@field public head_icon integer
-
-
----@class PBGuildGetApplyListReqCmd
----@field public uid integer
-
-
----@class PBGuildGetApplyListRspCmd
----@field public apply_list PBGuildUserApplyList
----@field public total_count integer @总申请数
-
-
----@class PBGuildModifyGuildNameReqCmd
----@field public new_name string
----@field public uid integer
-
-
----@class PBGuildModifyGuildNameRspCmd
----@field public new_name string
----@field public uid integer
-
-
----@class PBGuildExchangeItemReqCmd
----@field public uid integer
----@field public item_id integer @兑换物品ID
----@field public item_num integer @兑换物品数量
-
-
----@class PBGuildExchangeItemRspCmd
----@field public item_id integer @兑换物品ID
----@field public item_num integer @兑换物品数量
-
-
----@class PBGuildAcceptTaskReqCmd
----@field public uid integer
----@field public task_id integer @任务ID
-
-
----@class PBGuildAcceptTaskRspCmd
----@field public task_id integer @任务ID
-
-
----@class PBGuildGetTaskRewardReqCmd
----@field public uid integer
----@field public task_id integer @任务ID
-
-
----@class PBGuildGetTaskRewardRspCmd
----@field public task_id integer @任务ID
----@field public reward_list PBGuildRewardList @任务奖励信息
-
-
----@class PBGuildUpdateTaskInfoRspCmd
----@field public task_info PBGuildTaskInfo @任务奖励信息
-
-
----@class PBGuildUpdateTaskListRspCmd
----@field public all_tasks PBGuildTaskList
-
-
----@class PBGuildUpdateGuildInfoRspCmd
----@field public guild_info PBGuildUserGuildFullData
-
-
----@class PBSetGuildJoinConditionReqCmd
----@field public uid integer
----@field public join_con PBGuidJoinCon
-
-
----@class PBSetGuildJoinConditionRspCmd
----@field public join_con PBGuidJoinCon
-
-
----@class PBGuildUpdateMeInviteGuildListCmd
----@field public me_invite_list PBGuildInviteList
-
-
----@class PBGuildRecordListReqCmd
----@field public log_type integer @1
----@field public idx integer @
----@field public uid integer
----@field public sort_type integer @排序类型。1按记录时间 2按玩家昵称
----@field public b_asc boolean @是否升序
----@field public b_manager boolean
----@field public des_uid integer @制定用户记录 如果des_uid=0,查询所有玩家
----@field public page_count integer @固定每页多少条记录
-
-
----@class PBGuildRecordListRspCmd
----@field public log_type integer @
----@field public idx integer @
----@field public uid integer
----@field public sort_type integer @排序类型。1
----@field public b_asc boolean @是否升序
----@field public record_list PBGuildRecordDB
----@field public total_count integer @总记录条数
----@field public page_count integer @固定每页多少条记录
-
-
----@class PBGuildSetSpoilsMgrReqCmd
----@field public uid integer
----@field public b_set boolean @true任命，false为取消
----@field public des_uid integer @目标uid
-
-
----@class PBGuildSetSpoilsMgrRspCmd
----@field public sucess boolean @成功true,失败false
----@field public b_set boolean @true任命，false为取消
----@field public des_uid integer @目标uid
-
-
----@class PBGuildDkpChangeReqCmd
----@field public uid integer
----@field public change_num integer @修改的值
----@field public des_uid integer @目标uid
----@field public desc string @备注
-
-
----@class PBGuildDkpChangeRspCmd
----@field public change_num integer @修改的值
----@field public des_uid integer @目标uid
----@field public cur_dkp integer @当前dkp的值
----@field public desc string @备注
-
-
----@class PBGuildSendSpoilsReqCmd
----@field public uid integer
----@field public des_uid integer @目标uid
----@field public slist PBGuildSpoilsItemList @发送的物品
-
-
----@class PBGuildSendSpoilsRspCmd
----@field public sucess boolean
-
-
----@class PBGuildUpdateShopReqCmd
----@field public uid integer
----@field public tab_index integer @所在标签页
-
-
----@class PBGuildUpdateShopInfoCmd
----@field public tab_index integer @所在标签页
----@field public item_list PBGuildShopItemInfoList @物品列表
-
-
----@class PBGuildShopBuyItemReqCmd
----@field public uid integer
----@field public tab_index integer @所在标签页
----@field public s_id integer @商店物品id
----@field public item_count integer @物品数量
-
-
----@class PBGuildShopBuyItemRspCmd
----@field public tab_index integer @所在标签页
----@field public s_id integer @商店物品id
----@field public item_count integer @物品数量
----@field public sucess boolean @是否成功
-
-
----@class PBGuildDayMissionAwardReqCmd
----@field public uid integer
----@field public day_mission boolean
----@field public mission_id integer
-
-
----@class PBGuildDayMissionAwardRspCmd
+---@class PBGuildClaimSupplyRspCmd
 ---@field public code integer
----@field public item_list PBItemData[]
----@field public day_mission boolean
+---@field public error string
+---@field public claimed_days integer
+---@field public total_lingbi integer
+---@field public total_boxes integer
 
 
----@class PBGuildBuyRecommentReqCmd
+---@class PBGuildClaimTeamAssistRspCmd
+---@field public code integer
+---@field public error string
+---@field public claimed_cnt integer
+---@field public add_stones integer
+---@field public add_contrib integer
+
+
+---@class PBGuildAppraiseShelfItem
+---@field public shelf_id integer
+---@field public owner_uid integer
+---@field public owner_name string
+---@field public item_cfg_id integer
+---@field public item_uniq_id integer
+---@field public remain_num integer
+---@field public prepaid_fee integer
+---@field public status integer @0待掌眼 1已鉴完
+---@field public is_fake boolean
+---@field public helper_name string
+---@field public final_price integer
+
+
+---@class PBGuildDivinationBoardRow
 ---@field public uid integer
+---@field public name string
+---@field public fortune_id integer
+---@field public incense_likes integer
+---@field public peace_incense_cnt integer
+---@field public acted boolean
+---@field public linked boolean
 
 
----@class PBGuildBuyRecommentRspCmd
+---@class PBGuildDivinationDrawRspCmd
+---@field public code integer
+---@field public error string
+---@field public fortune_id integer
+---@field public locked boolean
+---@field public free_used integer
+---@field public paid_used integer
+---@field public resonance_pts integer
+
+
+---@class PBGuildDivinationInteractReqCmd
+---@field public target_uid integer
+
+
+---@class PBGuildDivinationInteractRspCmd
+---@field public code integer
+---@field public error string
+---@field public add_contrib integer
+---@field public add_lingbi integer
+---@field public target_incense integer
+
+
+---@class PBGuildDivinationClaimResonanceReqCmd
+---@field public milestone_idx integer
+
+
+---@class PBGuildWarFactionState
+---@field public camp_num integer @101乾元 / 102离火 / 103坎水
+---@field public guild_id integer
+---@field public guild_name string
+---@field public badge_char string
+---@field public control_score integer @灵脉掌控度 0..100
+---@field public respawn_pool integer @共享复活池剩余 (初始40)
+---@field public alive_cnt integer
+
+
+---@class PBGuildWarSignupReqCmd
+
+
+---@class PBGuildWarSignupRspCmd
+---@field public code integer
+---@field public error string
+---@field public scale_id integer @1 = 10v10v10
+---@field public window_end_ts integer
+
+
+---@class PBGuildWarJoinBattleReqCmd
+---@field public match_id integer
+
+
+---@class PBGuildWarJoinBattleRspCmd
+---@field public code integer
+---@field public error string
+---@field public ds_ip string
+---@field public ds_port integer
+---@field public join_token string
+
+
+---@class PBGuildWarMatchStateSyncCmd
+---@field public state integer @0无 1匹配中 2开战可入场 3已结算 4已锁补位
+---@field public match_id integer
+---@field public scale_id integer
+---@field public camp_num integer @101/102/103
+---@field public reward_used integer @本周已计奖场次 (0..2)
+
+
+---@class PBGuildWarHudSyncCmd
+---@field public phase integer @1..4
+---@field public remain_sec integer
+---@field public ring_radius number
+---@field public overlord_guild_id integer
+---@field public my_chips integer
+---@field public factions PBGuildWarFactionState[]
+---@field public collective_order_pool integer @Q25-A: 15% 镜像充能集体军令池
+
+
+---@class PBGuildWarBuyDeployReqCmd
+---@field public deploy_id integer @GuildWarDeployConfig.id
+---@field public x number
+---@field public y number
+---@field public z number
+---@field public yaw number
+
+
+---@class PBGuildWarBuyDeployRspCmd
+---@field public code integer
+---@field public error string
+---@field public remain_chips integer
+
+
+---@class PBGuildWarCommandPingReqCmd
+---@field public ping_type integer @1集结 2进攻 3撤退 4防守灵脉
+---@field public x number
+---@field public y number
+---@field public z number
+
+
+---@class PBGuildWarCommandPingRspCmd
+---@field public code integer
+---@field public error string
+
+
+---@class PBGuildWarMvpInfo
+---@field public mvp_type integer @1破阵先锋 2镇灵铁壁 3夺脉奇才 4军师统领
 ---@field public uid integer
----@field public sucess boolean @是否成功
----@field public recommend_endtime integer @推荐位到期时间
+---@field public nickname string
+---@field public stat_value integer
 
 
----@class PBGuildSetHeadReqCmd
+---@class PBGuildWarSettleSyncCmd
+---@field public match_id integer
+---@field public rank integer @1..3
+---@field public add_merit integer @Coin 43 战场功勋
+---@field public add_contrib integer @Coin 26 宗门贡献
+---@field public add_guild_fund integer
+---@field public delta_season_pts integer
+---@field public mvps PBGuildWarMvpInfo[]
+
+
+---@class PBDsGuildWarPlayerResult
 ---@field public uid integer
----@field public item_headid integer
----@field public item_frameid integer
+---@field public guild_id integer
+---@field public camp_num integer
+---@field public earned_chips integer @Q24-A: <150 不发战后奖励
+---@field public kills integer
+---@field public assists integer
+---@field public captures integer
+---@field public kicked_afk integer @1=120s挂机被踢罚600s再排CD
+---@field public dmg_dealt integer
+---@field public dmg_taken integer
+---@field public nickname string
 
 
----@class PBGuildSetHeadRspCmd
----@field public item_headid integer
----@field public item_frameid integer
+---@class PBDsGuildWarSettleReqCmd
+---@field public match_id integer
+---@field public scale_id integer
+---@field public start_ts integer
+---@field public end_ts integer
+---@field public factions PBGuildWarFactionState[]
+---@field public players PBDsGuildWarPlayerResult[]
+---@field public mvps PBGuildWarMvpInfo[]
 
 
----@class PBSetGuildStatusCmd
----@field public guild_id integer @公会ID
----@field public status integer @状态
-
-
----@class PBOpenGuildJuanZengCmd
----@field public guild_id integer @公会ID
----@field public open_juanzeng boolean @是否开启捐赠
+---@class PBDsGuildWarSettleRspCmd
+---@field public code integer
+---@field public error string
 
 
 ---@class PBCoin
@@ -2997,6 +2776,9 @@
 ---@field public gl_char_skins integer[] @宗主出战角色时装（数组）
 ---@field public gl_ghost_id integer @宗主出战鬼怪配置ID
 ---@field public gl_ghost_skin integer @宗主出战鬼怪时装
+---@field public guild_id64 integer @V11.2: 64位宗门ID(防int32截断)
+---@field public guild_badge_char string @V11.2: 宗印单字
+---@field public guild_badge_frame_id integer @V11.2: 宗印边框ID
 
 
 ---@class SubRankInfo
@@ -3475,6 +3257,7 @@
 ---@field public needcheck integer
 ---@field public needpwd integer @是否需要密码
 ---@field public describe string @房间描述
+---@field public guild_id integer @0=普通房, >0=宗门专属房
 
 
 ---@class PBRoomMemberInfo
@@ -3507,6 +3290,7 @@
 ---@field public ds_ip string
 ---@field public last_start_is_open integer
 ---@field public use_tags integer
+---@field public guild_id integer @0=普通房, >0=宗门专属房
 
 
 ---@class PBRoomApplyInfo
@@ -3538,6 +3322,7 @@
 ---@field public chapter integer
 ---@field public difficulty integer
 ---@field public describe string
+---@field public guild_id integer @0=普通房, >0=宗门专属房
 
 
 ---@class PBCreateRoomRspCmd
@@ -4562,6 +4347,10 @@
 ---@field public is_demo integer
 ---@field public ban_trade_ts integer
 ---@field public ban_auction_ts integer
+---@field public guild_badge_char string
+---@field public guild_duty integer
+---@field public guild_show_uid integer
+---@field public guild_badge_frame_id integer @V11.2: 宗门多形态宗印边框ID
 
 
 ---@class PBClientGetUsrSimInfoReqCmd
@@ -5007,6 +4796,7 @@
 ---@field Gods Gods
 ---@field Grade Grade
 ---@field GuildProxy GuildProxy
+---@field GuildWarProxy GuildWarProxy
 ---@field Hello Hello
 ---@field Item Item
 ---@field ItemImage ItemImage
@@ -5100,6 +4890,10 @@
 ---@field GuildNameMgr GuildNameMgr
 
 
+---@class guildwarmgr_scripts
+---@field GuildWarMgr GuildWarMgr
+
+
 ---@class mailmgr_scripts
 ---@field Mailmgr Mailmgr
 
@@ -5186,6 +4980,17 @@
 ---@field GodLevel GodLevel_cfg[]
 ---@field GodList GodList_cfg[]
 ---@field GodSlot GodSlot_cfg[]
+---@field GuildBossAffixConfig GuildBossAffixConfig_cfg[]
+---@field GuildBossMilestoneConfig GuildBossMilestoneConfig_cfg[]
+---@field GuildBossRotationConfig GuildBossRotationConfig_cfg[]
+---@field GuildBossStageConfig GuildBossStageConfig_cfg[]
+---@field GuildBuildingConfig GuildBuildingConfig_cfg[]
+---@field GuildDailyMissionConfig GuildDailyMissionConfig_cfg[]
+---@field GuildDivinationConfig GuildDivinationConfig_cfg[]
+---@field GuildDonateConfig GuildDonateConfig_cfg[]
+---@field GuildShopConfig GuildShopConfig_cfg[]
+---@field GuildWarDeployConfig GuildWarDeployConfig_cfg[]
+---@field GuildWarScaleConfig GuildWarScaleConfig_cfg[]
 ---@field HumanRole HumanRole_cfg[]
 ---@field HumanSkill HumanSkill_cfg[]
 ---@field IllustratedGuide IllustratedGuide_cfg[]

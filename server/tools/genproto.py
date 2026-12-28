@@ -133,8 +133,8 @@ namespace CommonNetCmd
 '''
 
 ######################TEMPLATE END#######################
-special_file_list=["common","team","room","guild","chat","city","bag","item","role","ghost","itemimage","friend","mail","shop","gods","grade","trade","bill","mission","seasonpass","auction"]
-user_file_list=["team","room","guild","chat","city","bag","item","role","ghost","itemimage","friend","mail","shop","gods","grade","trade","bill","mission","seasonpass","auction"]
+special_file_list=["common","team","room","guild","guild_war","chat","city","bag","item","role","ghost","itemimage","friend","mail","shop","gods","grade","trade","bill","mission","seasonpass","auction"]
+user_file_list=["team","room","guild","guild_war","chat","city","bag","item","role","ghost","itemimage","friend","mail","shop","gods","grade","trade","bill","mission","seasonpass","auction"]
 CommonNetUE = "./proto_out"
 LuaPB = ""
 
@@ -346,7 +346,9 @@ def gen_id_dict(sys_message,custom_message,version_crc,all_message):
   #所有消息forward
   for cmd in all_message:
         service = all_message[cmd]
-        if service not in special_file_list:
+        if cmd.startswith("PBDs") and service == "guild_war":
+            forward_content += "    " + cmd + " = 'addr_dsnode',\n"
+        elif service not in special_file_list:
            forward_content += "    " + cmd + \
                " = 'addr_" + service + "',\n"
         else:

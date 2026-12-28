@@ -1,1195 +1,556 @@
 syntax = "proto3";
 import "item.proto";
-import "user.proto";
-
-enum enPBGuildStatus
-{
-    eNone = 0;
-	eGS_Creating = 1;		//创建中
-	eGS_Init = 2;			//初始化中
-	eGS_Normal = 3;			//正常
-	eGS_Freeze = 4;			//冻结中
-	eGS_Destory = 5;		//已销毁
-};
-
-
-// 公会道具
-message PBGuildItemData{
-    int64 grid_id = 1;            //背包格子ID
-    int64 item_uid = 2;    //物品实例ID
-    int32 item_id = 3;            // 配置文件ID
-    int64 item_num = 4;        // 数量
-}
-
-// 公会道具列表
-message PBGuildItemListData{
-    repeated PBGuildItemData item_list = 1;
-}
-
-// 公会申请信息
-message PBGuildApplyUserBaseInfo{
-	PBUserAttr playerSimpleInfo = 1;
-	int64 apply_time = 2;		//申请时间
-}
-
-//申请列表
-message PBGuildUserApplyList{
-	repeated PBGuildApplyUserBaseInfo apply_list = 1;
-}
-
-
-// 公会中的玩家数据
-message PBGuildMemberData{
-    // 基础信息
-	int64 uid = 1;		//玩家uID
-    string nickname = 2;	//玩家昵称
-	int32 duty_id= 3;		//玩家职务Id
-	int32 contribute= 4;		//玩家贡献
-	int32 week_contribute= 5;		//玩家本周贡献
-	bool online = 6;		//玩家在线状态 true 在线 false 不在线
-	int64 last_get_salary_time = 7;	//上一次获取工资的时间戳
-	int64 join_time = 8;	//加入公会时间
-	int32 dkp = 9;        //个人的DKP值
-	bool   b_spoils_mgr=10;   //是否战利品管理员
-	int64 last_send_spoil=11;//上次发放战利品的时间戳
-}
-
-// 公会中的玩家数据
-message PBGuildUserData{
-    // 基础信息
-	int64 uid = 1;		//玩家uID
-	PBGuildMemberData guild_data = 2; //玩家公会的数据
-}
-
-// 公会记录类型
-enum enGuildRecordType
-{
-    eRT_ALL_RECORD = 0 ;      //所有记录
-	eRT_DUTY_CHANGE = 1;		//身份变更（职位变更）+
-	eRT_JOIN = 2;				//加入 +
-	eRT_QUIT = 3;				//退出 +
-	eRT_CHANGE_GUILD_NAME = 4;	//战队改名 +
-	ERT_JUANZENG = 5;			//战队捐赠 +
-	eRT_GUILD_LV_UP = 6;		//战队升级
-	ERT_GUILDBAG = 7;			//使用战队仓库
-	ERT_GUILDRANKRECORD = 8;	//战队排位积分变更记录
-	ERT_GUILDGKD = 9;           //战队GKD变化记录
-	ERT_SPOILS_GRANT = 10;      //战利品发放记录
-	ERT_SEASON_POINT = 11;      //赛季积分变化记录
-	ERT_PLAYER_RECHARGE=12;     //玩家充值记录
-	
-}
-
-// 公会记录信息 
-message PBGuildRecordInfo{
-	int32 record_type = 1;
-	bytes nickname = 2;			//目标玩家昵称
-	int64 record_time = 3;
-	string duty_name = 4;			//只在 eRT_DUTY_CHANGE 有用（表示职位名称)
-	int32 guild_level = 5;		//只在 eRT_GUILD_LV_UP 有用
-	string guild_name = 6;			//只在 eRT_CHANGE_GUILD_NAME 有用
-	int64 target_uid = 7;			//目标玩家UID
-	int32 duty_id = 8;			//只在 eRT_DUTY_CHANGE 有用 （表示职位ID)
-	int32  gkd_change_num = 9;     //eRT_GuildGKD变化记录 ,  
-	int32  gkd_cur_num    = 10;    //eRT_GuildGKD GKD当前值
-	string gkd_desc = 11;          //eRT_GuildGKD 备注
-	int32 item_id = 12;          //只在ERT_JUANZENG时使用
-	int32  gubi_num = 13;          //只在ERT_JUANZENG时使用，古币数量
-	int32  contribute = 14;       //贡献值
-	repeated PBItemData  spoils_item =15;     //只在战利品发放时使用，物品id
-	int32   season_point = 16;      //只在ERT_SEASON_POINT时使用
-    string  op_mgr_name = 17;       //发放管理员名字
-    int64	 rechage_num = 18;       //玩家充值的灵石数量 
-	int64 operater_uid = 19;			//操作玩家UID
-}
-
-
-
-
-// 公会职位信息
-message PBGuildDutyInfo{
-	int32 duty_id = 1;
-	bytes duty_name = 2;
-	int64 duty_right = 3;	//按位读取
-	int32 duty_level = 4;//	职位等级
-}
-
-// 加入公会条件
-message PBGuidJoinCon
-{
-     bool can_join = 1; //允许加入
-	 int32 min_rank = 2; //最低段位（品阶<<16+品级）
-	 int32 min_level = 3; //最低等级
-	 string notice   = 4; //宣传语
-	 bool  join_check = 5; //加入工会需要审核
-}
-
-//公会的简略信息
-message PBGuildSimpleInfo{
-    string node_name = 36;	//所属节点名称
-    int64 guild_id = 1;	//公会uid
-	bytes name = 2;	//公会名
-	int32 level = 3;	//公会等级
-	int32 president_id = 4;	//公会长ID
-	bytes president_name = 5;	//公会长名称
-	int32 build_time = 6;	//创建时间
-	int32 exp = 7;	//公会经验
-	int32 contribute = 8;	//公会贡献值
-	int32 activeness = 9;	//公会活跃度
-	int32 status = 10;	//公会状态（正常，冻结或者销毁）
-	bytes accouncenment = 11;		//公会公告
-	int32 member_count = 12;		//公会成员人数（当前）
-	int32 member_max_count = 13;  //公会人数上限
-	PBGuidJoinCon join_con =14;   //公会加入条件
-	int64 recommend_endtime = 15; //公会推荐到期时间
-	int32 item_headid = 16;       //公会头像ID
-	int32 item_frameid = 17;     //公会头像框ID
-}
-
-// 公会简略信息列表
-message PBGuildSimpleList
-{
-	repeated PBGuildSimpleInfo guild_list= 1;		//公会列表
-}
-
-// 公会成员列表
-message PBGuildMemberList
-{
-	repeated PBGuildUserData member_list = 1;	//成员列表
-}
-
-// 公会职位列表
-message PBGuildDutyList
-{
-	repeated PBGuildDutyInfo duty_list = 1;	//职位列表
-}
-
-
-
-
-
-//奖励信息
-message PBGuildRewardInfo
-{
-    int32 reward_id = 1;    //奖励物品ID
-    int32 reward_num = 2;    //奖励数量
-}
-
-//公会奖励列表
-message PBGuildRewardList
-{
-    repeated PBGuildRewardInfo rewards = 1;    //奖励列表
-}
-
-
-//公会任务信息
-message PBGuildTaskInfo
-{
-    int32 task_id = 1;         //任务配置表ID
-    int32 start_time = 2;        //接受任务时间
-    int32 cur_num = 3;            //当前完成数量（任务进度）
-    int32 state = 4;            //任务状态。0表示未接受，1表示已接受未完成，2表示已完成未领奖，3表示已领奖。
-}
-
-//任务列表
-message PBGuildTaskList
-{
-    repeated PBGuildTaskInfo items = 1;    //
-}
-//公会商店物品价格
-message PBGuildShopItemPrice
-{
-   int32 priclog_type  = 1;
-   int32 price_count = 2;
-}
-//公会商店物品信息
-message PBGuildShopItemInfo
-{
-   int32 s_id = 1;               //唯一ID
-   PBGuildShopItemPrice item_price = 2; //价格
-   int32 buy_count = 3;             //已购买的数量
-   int32 item_id = 4;               //物品id
-   int64 pre_time= 5;              //上次刷新时间
-}
-//公会商店物品列表
-message PBGuildShopItemInfoList
-{
-   repeated PBGuildShopItemInfo  items = 1;
-}
-
-//公会信息
-message PBGuildInfoDB{
-    int64 guild_id = 1;	//公会uid
-	bytes name = 2;	//公会名
-	int32 level = 3;	//公会等级
-	int64 president_id = 4;	//公会长ID
-	bytes president_name = 5; //公会长名称
-	int32 build_time = 6;	//创建时间
-	int32 exp = 7;	//公会经验
-	int32 contribute = 8;	//公会贡献值
-	int32 activeness = 9;	//公会活跃度
-	int32 status = 10;	//公会状态（正常，冻结或者销毁）
-	repeated int64 master_ids = 11;	//公会管理员列表
-	map<int64,PBGuildMemberData>  members = 12;	//玩家列表
-    int32 member_count = 13;		//公会成员人数（当前）
-    int32 member_num_level = 14; 		//成员人数等级(第几等级）
-	int32 member_max_num = 15;		//最大成员人数
-	bytes accouncenment = 16;		//公会公告
-	PBGuildUserApplyList apply_list = 17;		//公会申请列表
-	int32 freeze_time = 18;               //冻结开始时间
-	int32 apply_count = 19;		//公会申请数量
-	int32 destory_time = 20;               //销毁时间
-	PBGuildDutyList duty_list = 21;	//职位列表
-	int32 announcenment_modify_time = 22;		//公告上次修改时间
-	int32 season_activeness = 23;     //本赛季活跃度
-	PBGuidJoinCon join_con = 24;         //公会加入条件
-	int32 name_modify_time = 25;    //公会名字上次修改时间
-	repeated int64 spoilsmgr_ids = 26;	        //公会战利品管理员
-	int64 recommend_endtime = 27;     //公会推荐到期时间
-	int32 item_headid = 28;            //公会头像ID
-	int32 item_frameid = 29;       //公会头像框ID
-	bool   open_juanzeng = 30;      //打开捐赠
-}
-// 公会商店信息
-message PBGuildShopDB{
-	 int64 guild_id = 1;	//公会uid
-	 PBGuildShopItemInfoList shop_item_list = 2;	//商店物品信息
-	 int64 last_refresh_time = 3;	//上次刷新时间
-}
-
-// 公会背包信息
-message PBGuildBagDB{
-	 int64 guild_id = 1;	//公会uid
-	 repeated PBItemData bag_item_list = 2;	//公会仓库（包含货币、普通物品、皮肤等）
-}
-
-// 公会记录列表
-message PBGuildRecordDB
-{
-	int64 guild_id = 1;	//公会uid
-	repeated PBGuildRecordInfo record_list = 2;	//记录列表
-}
-
-// 玩家的公会数据 登录成功之后请求返回
-message PBGuildUserGuildFullData{
-    // 公会信息
-    PBGuildInfoDB guild_info = 1;
-	PBGuildMemberData self_guild_data = 2; //玩家自己的信息
-}
-
-
-//玩家被邀请记录
-message PBGuildInviteRecordInfo
-{
-    int64 invite_uid = 1;
-    string invite_name = 2;
-	PBGuildSimpleInfo invite_guild_simple = 3;
-}
-
-//玩家被邀请列表
-message PBGuildInviteList
-{
-    repeated PBGuildInviteRecordInfo  invites = 1;
-}
-//发放战利品道具
-message PBGuildSpoilsItem
-{
-    int32 item_id      = 1;// 道具ID为配置文件中的ID 使用分段来区分道具类型 [货币/普通道具/皮肤]
-    int32 item_count   = 2;
-}
-//战利品发放列表
-message PBGuildSpoilsItemList
-{
-    repeated PBGuildSpoilsItem item_list = 1;
-}
-
-
-
-message PBUserApplyInfo
-{
-	int64 guild_id = 1;
-	int64 apply_time = 2;
-}
-
-message PBUserGuildApplyList
-{
-	repeated PBUserApplyInfo apply_list = 1;		//已申请的公会列表
-}
-/////////////////////////////////////////////////////////////////////////////////
-////////////公会命令/////////////////////////////////////////////////////////////
-////////////////////////////////////////////////////////////////////////////////
-
-// GM命令更新公会背包数据
-message PBGuildAddItems2BagCmd
-{
-    // 协议数据
-    // 公会记录
-	int64 guild_id = 1;//公会ID
-	repeated PBItemData items = 2;	//添加物品列表
-	bool add_or_del = 3;//加操作还是减操作
-}
-
-// 添加公会物品
-message PBGuildAddItemsCmd
-{
-    // 协议数据
-    // 公会记录
-	repeated PBItemData items = 1;	//添加物品列表
-}
-
-// 删除公会物品
-message PBGuildDelItemsCmd
-{
-    // 协议数据
-    // 公会记录
-	repeated PBItemData items = 1;	//添加物品列表
-}
-
-
-// 更新自己的公会玩家数据
-message PBGuildUpdateGuildUserDataCmd
-{
-    // 协议数据
-    // 公会记录
-	PBGuildMemberData user_data = 1;	//自己的最新公会数据
-}
-
-// 更新公会仓库
-message PBGuildUpdateGuildBagCmd
-{
-    // 协议数据
-    // 公会记录
-	repeated PBItemData items = 1;	//变化的仓库物品列表
-}
-
-// 更新公会等级
-message PBGuildUpdateGuildLevelCmd
-{
-    // 协议数据
-    // 公会记录
-	int32 new_level = 1;	//最新等级
-}
-
-//提升公会最大人数的请求
-message PBGuildUpgradeMemberMaxcountReqCmd
-{
-    // 协议数据
-	int64 uid = 1;
-}
-
-//提升公会最大人数的返回
-message PBGuildUpgradeMemberMaxcountRspCmd
-{
-    // 协议数据
-    // 玩家的数据
-    int32 cur_member_maxcount = 1;
-	int32 sucucess = 2;  //1成功 0提示灵币不足 
-}
-
-//公会捐赠请求
-message PBGuildDonateReqCmd
-{
-    // 协议数据
-	int64 uid = 1;
-	int32 num = 2;	//捐赠数量（只能灵石）
-	int32 item_id = 3; //注意这个值如果不为0就是捐灵石，否则就是战利品
-}
-
-//公会捐赠返回
-message PBGuildDonateRspCmd
-{
-    // 协议数据
-    // 玩家的数据
-	int32 num = 1;	//捐赠数量（只能灵石）
-	int32 item_id = 2; //注意这个值如果不为0就是捐灵石，否则就是战利品
-}
-
-
-//战队领工资请求
-message PBGuildGetSalaryReqCmd
-{
-    // 协议数据
-	int64 uid = 1;
-}
-
-//战队领工资返回
-message PBGuildGetSalaryRspCmd
-{
-    // 协议数据
-    // 玩家的数据
-	repeated PBItemData get_items = 1;	//获得的物品（列表）
-}
-
-
-
-// 更新公会职位列表信息（延迟5~10秒）
-message PBGuildUpdateDutyListCmd
-{
-    // 协议数据
-    // 公会记录
-	PBGuildDutyList duty_list = 1;	//职位列表
-}
-
-
-//更新操作
-enum eApplyOpt
-{
-    AO_NONE = 0;
-	AO_ADD = 1;
-	AO_DEL = 2;
-}
-
-
-// 更新公会记录信息
-message PBGuildUpdateGuildRecordInfoCmd
-{
-    // 协议数据
-    // 公会记录
-    PBGuildRecordDB record_list = 1;
-}
-
-
-//获取公会成员请求
-message PBGuildGetMembersReqCmd
-{
-
-    // 协议数据
-    // 分页索引，一页默认50个
-    int32 page_index = 1;
-	int64 uid = 2;
-}
-
-//获取公会成员请求的返回
-message PBGuildGetMembersRspCmd
-{
-    // 协议数据
-    // 玩家的数据
-	int32 page_index = 1;			//分页索引
-	int32 member_count = 2;			//成员总数
-    PBGuildMemberList members = 3;
-}
-
-//广播全公会，通知有玩家申请
-message PBGuildBoardcastPlayerApplyCmd
-{
-    // 协议数据
-    int32 apply_count = 1;		//申请消息数量
-}
-
-
-//广播全公会，通知有玩家加入公会
-message PBGuildBoardcastPlayerJoinCmd
-{
-    // 协议数据
-    // 玩家的数据
-    PBGuildUserData user_info = 1;
-	int64 guild_id = 2;	//公会ID
-}
-
-
-//广播全公会，通知有玩家退出公会
-message PBGuildBoardcastPlayerExitCmd
-{
-    // 协议数据
-    // 公会记录
-    int64 uid = 1;
-	int64 guild_id = 2;	//公会ID
-}
-
-//广播全公会，通知公会解散
-message PBGuildBoardcastGuildDismissCmd
-{
-    // 协议数据
-    // 公会记录
-	int64 guild_id = 1;	//公会ID
-}
-
-
-// 更新公会记录信息
-message PBGuildUpdateMeApplyGuildListCmd
-{
-    // 协议数据
-    // 公会记录
-    PBUserGuildApplyList me_apply_list = 1;
-	bool b_apply = 2;			//申请还是取消？
-}
- 
-
-
-// 登录请求自己的公会数据 返回
-message PBGuildFullDataUpdateCmd
-{
- 
-    // 协议数据
-    // 登录之后的成功返回数据
-    PBGuildUserGuildFullData full_data = 1;
-}
-
-
-
-//设置玩家的公会信息到玩家对象上，用于快捷访问
-message PBGuildPlayerSetGuildInfoCmd
-{
-    // 协议数据
-	int32 node_id = 1;	      //公会所在节点ID
-	int64 guild_id = 2;		  //公会id
-	bytes guild_name = 3;	  //公会name
-	int32 guild_level = 4;    //公会等级
-	int32 guild_prosperity = 5;//公会繁荣度
-}
-
-
-//获取公会列表
-message PBGuildGetGuildListReqCmd
-{
- 
-    // 协议数据
-	int32 idx = 1;
-	int64 uid = 2;
-	int32 sort_type = 3;	//排序类型。1
-	bool b_asc = 4; //是否升序
-	int32 min_level =5;     //最低等级
-	int32 max_level =6;     //最高等级
-    int32 min_member_count = 7; //最低人数
-    int32 max_member_count = 8; //最高人数
-    int32 page_count = 9;   //固定每页多少条记录
-    bool   brecomment = 10;  //只搜索推荐列表
-    bool   bjoin_con = 11;   //只搜索可以加入的公会	
-}
-
-//获取公会列表返回
-message PBGuildGetGuildListRspCmd
-{
- 
-    // 协议数据
-    PBGuildSimpleList guild_list = 1;         //公会列表
-	int32 sort_type = 2;	//排序类型。1
-	bool b_asc = 3; //是否升序
-	int32 min_level =4;     //最低等级
-	int32 max_level =5;     //最高等级
-    int32 min_member_count = 6; //最低人数
-    int32 max_member_count = 7; //最高人数
-    int32 max_count = 8;            //总人数	
-	int32 page_count = 9;   //固定每页多少条记录	
-	bool   brecomment = 10;  //只搜索推荐列表
-    bool   bjoin_con = 11;   //只搜索可以加入的公会	
-}
-
-
-//创建公会请求
-message PBGuildCreateGuildReqCmd
-{
-    // 协议数据
-	int64 uid = 1;
-	bytes guild_name = 2;        //公会名
-}
-
-//创建公会返回
-message PBGuildCreateGuildRspCmd
-{
-    int32 code = 1;			//错误码
-	int64 guild_id = 2;		//公会id
-    bytes guild_name = 3;   //公会名
-}
-
-
-//申请加入请求
-message PBGuildApplyJoinGuildReqCmd
-{
-    // 协议数据
-    int64 guild_id = 1;         //公会id
-	int64 uid = 2;
-	bool b_apply = 3;		    //是否申请。false为取消申请
-	int64 applyer_uid = 4;	    //申请人uid
-}
-
-//申请加入返回
-message PBGuildApplyJoinGuildRspCmd
-{
-    int32 code = 1;			   //错误码
-    int64 guild_id = 2;        //公会id
-	bytes guild_name = 3;      //公会名
-}
-
-//回复申请加入请求
-message PBGuildAnswerApplyJoinGuildReqCmd
-{
-    // 协议数据
-    int64 applyer_uid = 1;        //申请人uid
-	bool b_agree = 2;		//是否同意
-	int64 uid = 3;
-}
-
-//回复申请加入返回
-message PBGuildAnswerApplyJoinGuildRspCmd
-{
-    // 协议数据
-    int64 applyer_uid = 1;        //申请人uid
-	bool b_agree = 2;		//是否同意
-}
-
-
-//搜索公会
-message PBGuildSearchGuildReqCmd
-{
-    // 协议数据
-    bytes key = 1;
-	int64 uid = 2;
-}
-
-//搜索公会返回
-message PBGuildSearchGuildRspCmd
-{
-    // 协议数据
-	PBGuildSimpleInfo guid_info= 1;	//公会简略信息
-}
-
-
-//邀请加入公会
-message PBGuildInviteJoinGuildReqCmd
-{
-    // 协议数据
-    int64 uid = 1;
-	string invited_key = 2;//被邀请人的名称、uid或steam_id
-	int64 be_invite_uid = 3; //被邀请人uid
-}
-
-//邀请加入公会返回
-message PBGuildInviteJoinGuildRspCmd
-{
-    // 协议数据
-	int64 invited_uid = 1;//被邀请人uid
-}
-
-
-//回复邀请加入公会
-message PBGuildAnswerInviteJoinGuildReqCmd
-{
-    // 协议数据
-	int64 inviter_uid = 1;	//邀请人uid
-	bool b_agree = 2;	//是否同意
-	int64 uid = 3;      //回复人uid
-	int32 applyer_uid = 4;	//回复人uid
-}
-
-
-//退出公会
-message PBGuildQuitReqCmd
-{	
-	int64 uid = 1;
-}
-
-//退出公会返回
-message PBGuildQuitRspCmd
-{
-	int32 code = 1;
-}
-
-
-//踢出公会
-message PBGuildExpelQuitReqCmd
-{
-    // 协议数据
-	int32 expel_uid = 1;	//被踢玩家uid
-	int64 uid = 2;
-}
-
-//踢出公会返回
-message PBGuildExpelQuitRspCmd
-{
-    int32 code = 1;
-	int64 expel_uid = 2;	//被踢玩家uid
-}
-
-
-//公会授予职位
-message PBGuildGrantReqCmd
-{
-    // 协议数据
-	int32 target_uid = 1;	//目标玩家uid
-	int32 duty_id = 2;	//职务ID
-	int64 uid = 3;
-}
-
-// 公会授予职位返回
-message PBGuildGrantRspCmd
-{
-    // 协议数据
-	int64 target_uid = 1;	//目标玩家uid
-	int32 duty_id = 2;	//职务ID
-}
-
-
-
-// 公会转让职位
-message PBGuildDemiseReqCmd
-{
-    // 协议数据
-	int64 target_uid = 1;	//目标玩家uid
-	int64 uid = 2;
-}
-
-// 公会转让返回
-message PBGuildDemiseRspCmd
-{
-    // 协议数据
-	int64 new_master_uid = 1;		//新会长ID
-	string new_master_name = 2;	//新会长名称
-}
-
-
-
-//公会解散
-message PBGuildDismissReqCmd
-{
-    // 协议数据
-	int64 uid = 3;
-}
-
-//公会解散返回
-message PBGuildDismissRspCmd
-{
-	
-}
-
-
-
-//公会解冻
-message PBGuildThawReqCmd
-{
-	int64 uid = 3;
-}
-
-//公会解冻返回
-message PBGuildThawRspCmd
-{
-	 
-}
-
-//公会修改公告
-message PBGuildModifyAnnouncementReqCmd
-{
-    // 协议数据
-	bytes new_announcement = 1;
-	int64 uid = 2;
-}
-
-	//公会修改公告返回
-message PBGuildModifyAnnouncementRspCmd
-{
-    // 协议数据
-	bytes new_announcement = 1;
-	int32 modify_time = 2;
-}
-
-//公会增加职位
-message PBGuildAddDutyReqCmd
-{
-    // 协议数据
-	bytes duty_name = 1;	//职位名称
-	int64 uid = 2;
-}
-
-//公会增加职位返回
-message PBGuildAddDutyRspCmd
-{
-    // 协议数据
-	int32 new_duty_id = 1;	//新职位ID
-	bytes duty_name = 2;		//职位名称
-}
-
-//删除公会职位请求
-message PBGuildDelDutyReqCmd
-{
-    // 协议数据
-    int32 duty_id = 1;
-	int64 uid = 2;
-}
-
-//删除公会职位的返回
-message PBGuildDelDutyRspCmd
-{
-    // 协议数据
-    // 玩家的数据
-    int32 duty_id = 1;
-}
-
-//公会修改职位权限
-message PBGuildModifyDutyRightReqCmd
-{
-    // 协议数据
-    int64 uid = 1;
-	int32 duty = 2;	//职位ID
-	int64 new_right = 3;	//新增或删除的权限
-	bool b_set = 4;	//true为设置，false为取消
-}
-
-//公会修改成员权限返回
-message PBGuildModifyDutyRightRspCmd
-{
-    // 协议数据
-	int32 duty = 1;	    //职位ID
-	int64 new_right = 2;	//最新的权限
-}
-
-
-//修改公会职位名称
-message PBGuildModifyDutyNameReqCmd
-{
-    // 协议数据
-	int32 duty_id = 1;
-    bytes new_name = 2;
-	int64 uid = 3;
-}
-
-//修改公会职位名称DE 返回
-message PBGuildModifyDutyNameRspCmd
-{
-    // 协议数据
-	int32 duty_id = 1;
-    bytes new_name = 2;
-}
-
-
-//修改公会职位等级
-message PBGuildModifyDutyLevelReqCmd
-{
-    // 协议数据
-	int32 duty_id = 1;
-    int32 new_level = 2;
-	int64 uid = 3;
-}
-
-//修改公会职位等级DE 返回
-message PBGuildModifyDutyLevelRspCmd
-{
-    // 协议数据
-	int32 duty_id = 1;
-    int32 new_level = 2;
-}
-
-	//公会升级
-message PBGuildUpgradeReqCmd
-{	
-	int64 uid = 1;
-}
-
-	//公会升级返回
-message PBGuildUpgradeRspCmd
-{
-    // 协议数据
-	int32 new_level = 1;		//新等级
-}
-
-
-
-//公会头像修改
-message PBGuildModifyHeadIconReqCmd
-{
-
-    // 协议数据
-	int32 head_icon = 1;
-	int64 uid = 2;
-}
-
-	//公会头像修改返回
-message PBGuildModifyHeadIconRspCmd
-{
-    // 协议数据
-	int32 head_icon = 1;
-}
-
-
-//获取申请列表
-message PBGuildGetApplyListReqCmd
-{
-    // 协议数据
-	int64 uid = 1;
-}
-
-//获取申请列表返回
-message PBGuildGetApplyListRspCmd
-{
-    // 协议数据
-	PBGuildUserApplyList apply_list = 1;
-	int32 total_count = 2;			//总申请数
-}
-
-
-//修改公会名称
-message PBGuildModifyGuildNameReqCmd
-{
-    // 协议数据
-	string new_name = 1;
-	int64 uid = 2;
-}
-
-
-//修改公会名称返回
-message PBGuildModifyGuildNameRspCmd
-{
-    // 协议数据
-	string new_name = 1;
-	int64 uid = 2;
-}
-
-	//物品兑换
-message PBGuildExchangeItemReqCmd
-{
-    // 协议数据
-    int64 uid = 1;
-	int32 item_id = 2;	//兑换物品ID
-	int32 item_num = 3;	//兑换物品数量
-}
-
-
-	//物品兑换返回
-message PBGuildExchangeItemRspCmd
-{
-    // 协议数据
-	int32 item_id = 1;	//兑换物品ID
-	int32 item_num = 2;	//兑换物品数量
-}
-
-
-	//接受任务
-message PBGuildAcceptTaskReqCmd
-{
-    // 协议数据
-    int64 uid = 1;
-	int32 task_id = 2;	//任务ID
-}
-
-
-	//接受任务返回
-message PBGuildAcceptTaskRspCmd
-{
-    // 协议数据
-	int32 task_id = 1;	//任务ID
-}
-
-
-//领取任务奖励
-message PBGuildGetTaskRewardReqCmd
-{ 
-    // 协议数据
-    int64 uid = 1;
-	int32 task_id = 2;	//任务ID
-}
-
-
-//领取任务奖励返回
-message PBGuildGetTaskRewardRspCmd
-{
-    // 协议数据
-	int32 task_id = 3;	//任务ID
-	PBGuildRewardList reward_list = 4;	//任务奖励信息
-}
-
-//更新任务状态
-message PBGuildUpdateTaskInfoRspCmd
-{
-    // 协议数据
-	PBGuildTaskInfo task_info = 1;	//任务奖励信息
-}
-
-	//更新任务列表
-message PBGuildUpdateTaskListRspCmd
-{
-    // 协议数据
-    PBGuildTaskList all_tasks = 1;
-}
-
-//更新成员列表
-message PBGuildUpdateGuildInfoRspCmd
-{
-    // 协议数据
-    PBGuildUserGuildFullData guild_info = 1;
-}
-
-//设置加入公会条件
-message PBSetGuildJoinConditionReqCmd
-{
-    // 协议数据
-	int64 uid = 1;
-    PBGuidJoinCon join_con = 2;
-}
-//设置加入公会条件返回
-message PBSetGuildJoinConditionRspCmd
-{
-    PBGuidJoinCon join_con = 1;
-}
-
-// 更新玩家公会邀请加入记录
-message PBGuildUpdateMeInviteGuildListCmd
-{
-    // 协议数据
-    // 邀请记录记录
-    PBGuildInviteList me_invite_list = 1; 
-}
- 
-
-// 拉取公会记录
-message PBGuildRecordListReqCmd
-{
-    // 协议数据
-    // 公会记录
-	int64 log_type = 1;//1
-    int32 idx = 2;        //
-	int64 uid = 3;
-	int32 sort_type = 4;	//排序类型。1按记录时间 2按玩家昵称
-	bool b_asc = 5;         //是否升序
-	bool b_manager = 6;
-    int32 des_uid = 7;     //制定用户记录 如果des_uid=0,查询所有玩家	
-	int32 page_count = 8;   //固定每页多少条记录	
-}
-// 拉取公会记录返回
-message PBGuildRecordListRspCmd
-{
-    // 协议数据
-    // 公会记录
-	int64 log_type = 3;//
-    int32 idx = 4;        //
-	int64 uid = 5;
-	int32 sort_type = 6;	//排序类型。1
-	bool b_asc = 7;         //是否升序
-	PBGuildRecordDB record_list = 8; 
-	int32 total_count = 9;     //总记录条数
-	int32 page_count = 10;   //固定每页多少条记录	
-}
-
-// 设置战利品管理员
-message PBGuildSetSpoilsMgrReqCmd
-{
-    // 协议数据
-	int64 uid = 1;
-	bool b_set = 2;          //true任命，false为取消
-	int32 des_uid = 3;     //目标uid
-}
-// 设置战利品管理员返回
-message PBGuildSetSpoilsMgrRspCmd
-{
-    // 协议数据
-	bool sucess = 1;          //成功true,失败false
-    bool b_set = 2;            //true任命，false为取消
-	int32 des_uid = 3;       //目标uid	
-}
-
-//管理员设置成员dkp值
-message  PBGuildDkpChangeReqCmd
-{
-    // 协议数据
-	int64 uid = 1;
-    int32  change_num = 2;   //修改的值
-	int32 des_uid = 3;     //目标uid
-    string  desc = 4;       //备注	
-}
-message PBGuildDkpChangeRspCmd
-{
-    // 协议数据
-    int32  change_num = 1;   //修改的值
-	int32 des_uid = 2;     //目标uid
-	int32 cur_dkp = 3;      //当前dkp的值
-	string desc = 4;        //备注
-}
-message PBGuildSendSpoilsReqCmd
-{
-    // 协议数据
-    int32  uid = 1;          
-	int32 des_uid = 2;            //目标uid
-	PBGuildSpoilsItemList slist=3; //发送的物品
-}
-message PBGuildSendSpoilsRspCmd
-{
-    // 协议数据
-    bool sucess = 1;
-}
-message PBGuildUpdateShopReqCmd
-{
-    // 协议数据
-	int64 uid = 1;
-	int32 tab_index = 2;                     //所在标签页
-}   
-message PBGuildUpdateShopInfoCmd
-{
-    // 协议数据
-	int32 tab_index = 1;                     //所在标签页
-	PBGuildShopItemInfoList item_list = 2;   //物品列表
-}
-message PBGuildShopBuyItemReqCmd
-{
-    // 协议数据
-	int64 uid = 1;
-	int32 tab_index = 2;                     //所在标签页
-	int32 s_id = 3;                          //商店物品id
-	int32 item_count = 4;                    //物品数量
-}
-message PBGuildShopBuyItemRspCmd
-{
-    // 协议数据
-	int32 tab_index = 1;                     //所在标签页
-	int32 s_id = 2;                          //商店物品id
-	int32 item_count = 3;                    //物品数量
-	bool  sucess = 4;                        //是否成功 
-}
-// -------------------------------------------公会日常任务--------------------------------------------
-
-// 公会日常任务奖励领取
-message PBGuildDayMissionAwardReqCmd
-{    
-    // 一键领取 还是按照积分领取
-	int64 uid = 1;
-    bool      day_mission   = 2;
-    int32     mission_id         = 3;
-}
-
-// 公会日常任务奖励领取返回
-message PBGuildDayMissionAwardRspCmd
-{    
-    // 领取返回
-    int32      code         = 1;
-    repeated PBItemData    item_list    = 2;
-	bool       day_mission   = 3;
-}     
-
-// 购买推荐位
-message PBGuildBuyRecommentReqCmd
-{    
-
-	int64 uid = 1;
-}
-// 购买推荐位返回
-message PBGuildBuyRecommentRspCmd
-{    
-	int64 uid = 1;
-	bool sucess = 2;              //是否成功
-	int64 recommend_endtime = 3; //推荐位到期时间
-}
-
-message PBGuildSetHeadReqCmd
-{
-	int64 uid = 1;
-	int32 item_headid = 2;
-	int32 item_frameid = 3;
-}
-
-message PBGuildSetHeadRspCmd
-{
-	int32 item_headid = 1;
-	int32 item_frameid = 2;
-}
-
-// GM命令设置公会状态
-message PBSetGuildStatusCmd
-{
-	int64 guild_id = 1;//公会ID
-	int32 status = 2;	//状态
-}
 
-// GM命令开关捐赠
-message PBOpenGuildJuanZengCmd
-{
- 
-	int64 guild_id = 1;    //公会ID
-	bool open_juanzeng = 2;//是否开启捐赠
-}
+// 宗门状态
+enum enPBGuildStatus {
+    eGS_None    = 0;
+    eGS_Normal  = 1;    // 正常运营
+    eGS_Destroy = 2;    // 已解散销毁
+}
+
+// 宗门职务
+enum enPBGuildDuty {
+    eGD_None          = 0;
+    eGD_President     = 1;  // 宗主 (1人)
+    eGD_Elder         = 2;  // 长老 (最多3人)
+    eGD_Disciple      = 3;  // 弟子
+    eGD_VicePresident = 4;  // V9.0: 副宗主 (大殿<50级1人, >=50级2人)
+}
+
+// 权限位掩码 (统一对齐 GDD V4.0 §2.1)
+enum enPBGuildRightBit {
+    eGR_None            = 0;
+    eGR_Approve         = 1;   // Bit0 (1<<0): 审批入宗申请
+    eGR_Invite          = 2;   // Bit1 (1<<1): 好友邀请入宗
+    eGR_Expel           = 4;   // Bit2 (1<<2): 移除普通弟子 (长老每日限3次)
+    eGR_UpgradeBuilding = 8;   // Bit3 (1<<3): 升级宗门建筑 (仅限优先修建建筑)
+    eGR_Notice          = 16;  // Bit4 (1<<4): 编辑宗门公告
+    eGR_WarCommand      = 32;  // Bit5 (1<<5): 二期预留: 三宗战场指挥与军令法宝
+}
+
+// 宗门建筑类型
+enum enPBGuildBuildingType {
+    eGB_None        = 0;
+    eGB_MainHall    = 1;   // 山门大殿 (1..100)
+    eGB_Library     = 2;   // 藏经阁   (1..20)
+    eGB_Treasure    = 3;   // 百宝阁   (1..20)
+    eGB_DemonTower  = 4;   // 镇妖台   (1..20)
+    eGB_SpiritAltar = 5;   // 灵脉祭坛 (1..20)
+}
+
+// 捐献轨道
+enum enPBGuildDonateType {
+    eDonate_None     = 0;
+    eDonate_Material = 1;   // 材料捐献 -> 宗门经验
+    eDonate_Coin     = 2;   // 灵币捐献 -> 宗门资金
+}
+
+// 宗门日志记录类型
+enum enPBGuildRecordType {
+    eRT_None            = 0;
+    eRT_Create          = 1;
+    eRT_Join            = 2;
+    eRT_Quit            = 3;
+    eRT_Expel           = 4;
+    eRT_Restore         = 5;
+    eRT_DutyChange      = 6;
+    eRT_Transfer        = 7;
+    eRT_AutoTransfer    = 8;
+    eRT_Rename          = 9;
+    eRT_ChangeBadge     = 10;
+    eRT_LevelUp         = 11;
+    eRT_Donate          = 12;
+    eRT_Dismiss         = 13;
+    eRT_ForceRename     = 14;
+    eRT_BuildingUpgrade   = 15;
+    eRT_NoticeChange      = 16;
+    eRT_AssistUpgrade     = 17;  // V9.0: 建筑免费助力
+    eRT_JoinSettingChange = 18;  // V9.0: 招新设置变更
+    eRT_ReserveDistribute = 19;  // V9.0: 储备金发放
+}
+
+message PBGuildSimpleInfo {
+    int64  guild_id         = 1;
+    int32  show_uid         = 2;    // 6位纯数字显示UID
+    string name             = 3;    // 2-8字全服唯一
+    string badge_char       = 4;    // 1个汉字
+    int32  level            = 5;    // 山门大殿等级
+    int32  member_count     = 6;
+    int32  member_max_count = 7;
+    int32  online_count     = 8;
+    int64  week_activeness  = 9;    // 本周活跃度(捐献+日常)
+    int32  week_active_num  = 10;   // 本周活跃人数(去重)
+    string president_name   = 11;
+    int32  status           = 12;
+    string notice           = 13;
+    int32  join_mode        = 14;  // V9.0: 0需审批 1自由加入 2关闭招新
+    int32  min_level        = 15;  // V9.0: 最低入宗等级
+    int32  badge_frame_id   = 16;  // V9.0: 0默认水墨方印, 1+活动/周榜特殊边框
+    string recruit_notice   = 17;  // V11.2: 对外招新公告(最多40字, 大厅悬浮展示)
+}
+
+message PBGuildMemberData {
+    int64  uid               = 1;
+    string nickname          = 2;
+    int32  account_level     = 3;
+    int32  duty_id           = 4;   // enPBGuildDuty
+    int32  duty_rights       = 5;   // 长老权限位掩码
+    int64  duty_appoint_ts   = 6;   // 任长老时间
+    int64  join_ts           = 7;
+    int64  last_login_ts     = 8;
+    bool   online            = 9;
+    int32  week_contribute   = 10;  // 本周贡献(用于离线移交顺位)
+    int32  daily_expel_used  = 11;  // 长老/副宗主当日已移除次数
+    int64  daily_expel_reset = 12;  // 当日06:00重置day_id
+    int64  total_contribute  = 13;  // V9.0: 历史累计贡献
+    int32  head_icon         = 14;  // V9.0: 玩家头像ID
+    int32  head_frame        = 15;  // V9.0: 玩家头像框ID
+}
+
+message PBGuildApplyInfo {
+    int64  uid           = 1;
+    string nickname      = 2;
+    int32  account_level = 3;
+    int64  apply_ts      = 4;
+    int64  expire_ts     = 5;
+}
+
+message PBGuildInviteInfo {
+    int64  guild_id     = 1;
+    int32  show_uid     = 2;
+    string guild_name   = 3;
+    string badge_char   = 4;
+    int32  guild_level  = 5;
+    int64  inviter_uid  = 6;
+    string inviter_name = 7;
+    int64  invite_ts    = 8;
+    int64  expire_ts    = 9;
+}
+
+message PBGuildRemovedRestoreInfo {
+    int64  uid                = 1;
+    string nickname           = 2;
+    int64  removed_ts         = 3;
+    int64  expire_ts          = 4;  // +24h
+    int32  prev_week_contrib  = 5;
+    int64  prev_week_boss_dmg = 6;
+    int64  prev_week_id       = 7;
+}
+
+message PBGuildTransferPending {
+    int64 target_uid = 1;
+    int64 start_ts   = 2;
+    int64 expire_ts  = 3;
+}
+
+message PBGuildBossWeekState {
+    int32 week_id                 = 1;
+    int32 elem_affix_id           = 2;  // GuildBossAffixConfig.id (101..106)
+    int32 combo_affix_id          = 3;  // GuildBossAffixConfig.id (201..204)
+    int64 guild_week_breaks       = 4;  // 本周全宗累计破盾管数
+    int64 guild_week_score        = 5;  // 本周全宗累计讨伐分
+    map<int64, bool> week_join_uids = 6; // 本周参与去重成员
+}
+
+message PBGuildShopItemView {
+    int32 cfg_id     = 1;
+    int32 real_price = 2;
+    int32 bought_cnt = 3;
+    int32 max_quota  = 4;   // 含百宝阁 Lv10/20 扩容后上限
+    bool  unlocked   = 5;
+}
+
+message PBGuildInfoDB {
+    int64 guild_id                              = 1;
+    int32 show_uid                              = 2;
+    string name                                 = 3;
+    string badge_char                           = 4;
+    int32 level                                 = 5;    // 同步山门大殿等级
+    int64 exp                                   = 6;    // 当前级独立经验
+    int64 fund                                  = 7;    // 宗门资金余额
+    int64 president_uid                         = 8;
+    int64 build_ts                              = 9;
+    int32 status                                = 10;
+    int64 week_id                               = 11;   // 归属周标识(周一06:00)
+    int64 week_activeness                       = 12;
+    map<int64, bool> week_active_uids           = 13;
+    map<int64, PBGuildMemberData> members       = 14;
+    repeated PBGuildApplyInfo apply_list        = 15;
+    repeated PBGuildRemovedRestoreInfo restore_list = 16; // DEPRECATED V9.0: 保留字段号兼容旧DB
+    int64 last_badge_modify_day                 = 17; // DEPRECATED V9.0: 改用灵石收费
+    int64 last_transfer_week_id                 = 18;
+    PBGuildTransferPending pending_transfer     = 19;
+    int64 exp_overflow                          = 20;   // 满100%后的溢出缓冲 (上限10%)
+    string notice                               = 21;   // 宗门公告
+    map<int32, int32> buildings                 = 22;   // building_id(1..5) -> level
+    PBGuildBossWeekState boss_week              = 23;
+    int64 reserve_fund                          = 24;   // Q11-A: 5栋建筑全满后多余资金转入宗门储备金
+    int32 priority_building_id                  = 25;   // DEPRECATED V9.0: 保留字段号兼容旧DB
+    int32 member_max_num                        = 26;   // 当前人数上限(同步山门大殿param1)
+    int32 join_mode                             = 27;   // V9.0: 0需审批 1自由加入 2关闭招新
+    int32 min_level                             = 28;   // V9.0: 最低入宗等级
+    int32 badge_frame_id                        = 29;   // V9.0: 宗印边框ID
+    repeated int32 unlocked_badge_frames        = 30;   // V9.0: 已解锁特殊宗印边框
+    int32 upgrading_building_id                 = 31;   // V9.0: 0空闲, 1..5正在修建
+    int64 upgrade_end_ts                        = 32;   // V9.0: 建造完成unix时间戳
+    int32 upgrade_total_sec                     = 33;   // V9.0: 本次建造总耗时秒
+    repeated int64 upgrade_assist_uids          = 34;   // V9.0: 本次建造已助力成员UID
+    int32 daily_donate_cat_id                   = 35;   // V9.0: 当日本宗材料捐献品类(1..6)
+    int32 daily_donate_day_id                   = 36;   // V9.0: 捐献品类刷新day_id
+    repeated int32 donate_cycle_order           = 37;   // V9.0: 本轮6品类无放回洗牌序列
+    string recruit_notice                       = 38;   // V11.2: 对外招新公告(最多40字)
+    int32  supply_stipend_tier                  = 39;   // V11.2: 每日供奉公库加饷档位(0关/1中饷/2盛饷/3盛宴)
+    int32  divination_day_id                    = 40;   // V11.2: 天机卦榜刷新day_id
+    int32  divination_resonance_pts             = 41;   // V11.2: 全宗今日气运共鸣分
+}
+
+message PBUserGuildSkillData {
+    map<int32, int32> skill_levels = 1; // skill_id(1..11) -> level(0..100)
+}
+
+message PBGuildDailyMissionItem {
+    int32 mission_id = 1;
+    int32 cur_value  = 2;
+    int32 target_val = 3;
+    int32 state      = 4;   // 0未完成 1可领奖 2已领奖
+}
+
+message PBUserGuildExtDB {
+    int64 uid                                   = 1;
+    PBUserGuildSkillData skill_data             = 2;
+    int64 last_daily_reset_ts                   = 3;
+    int32 donate_mat_cnt                        = 4;
+    int32 donate_coin_cnt                       = 5;
+    int32 boss_entered_today                    = 6;
+    int64 boss_best_score_today                 = 7;
+    int64 join_cooldown_until                   = 8;
+    int64 week_bind_id                          = 9;    // 当周归属周标识
+    int64 week_bind_guild_id                    = 10;   // 当周贡献/讨伐绑定归属宗门
+    repeated PBGuildInviteInfo invites          = 11;
+    repeated PBGuildDailyMissionItem daily_missions = 12;
+    int32 daily_reroll_used                     = 13;   // 当日已重随差事次数
+    int32 boss_milestone_mask                   = 14;   // 本周已领里程碑位掩码 (bit0..3)
+    int64 last_weekly_reset_ts                  = 15;   // 上次周一06:00重置时间戳
+    map<int32, int32> shop_daily_buy            = 16;   // cfg_id -> 当日已购
+    map<int32, int32> shop_weekly_buy           = 17;   // cfg_id -> 本周已购
+    map<int32, int32> shop_forever_buy          = 18;   // cfg_id -> 永久已购
+    int32 boss_attempts_today                   = 19;   // Q21-A: 当日已用讨伐次数 (0..5)
+    int32 boss_claimed_tier_today               = 20;   // Q21-A: 当日已领取最高档位 (0..4)
+    int32 boss_best_breaks_today                = 21;   // Q21-A: 当日单场最高破盾管数
+    bool  boss_joined_this_week                 = 22;   // Q23-A: 本周是否在本宗有效讨伐过
+    int32 week_personal_active                  = 23;   // V9.0: 本周个人宗门活跃度(驱动PeriodAward type=3)
+    int32 week_chest_mask                       = 24;   // V9.0: 本周已领宗门活跃宝箱位掩码(bit0..3)
+    int32 daily_exp_contrib_used                = 25;   // V11.2: 当日已转化宗门经验的贡献额度(上限1500)
+    int32 team_assist_cnt_today                 = 26;   // V11.2: 当日已领聚义堂组队协战次数
+    int32 divination_free_used                  = 27;   // V11.2: 当日已用免费求签次数
+    int32 divination_paid_used                  = 28;   // V11.2: 当日已用焚香重卜次数
+    int32 divination_resonance_mask             = 29;   // V11.2: 当日已领全宗气运共鸣档位掩码(bit0..2)
+    bool  supply_claimed_today                  = 30;   // V11.2: 当日是否已领每日供奉(防重登重复领)
+}
+
+message PBGuildBossRankItem {
+    int32  rank        = 1;
+    int64  guild_id    = 2;
+    int32  show_uid    = 3;
+    string name        = 4;
+    string badge_char  = 5;
+    int64  total_score = 6;
+    int32  join_num    = 7;
+    int64  reach_ts    = 8;
+}
+
+message PBGuildRecordInfo {
+    int32  record_type = 1;
+    int64  op_uid      = 2;
+    string op_name     = 3;
+    int64  target_uid  = 4;
+    string target_name = 5;
+    int64  param1      = 6;
+    int64  param2      = 7;
+    string detail      = 8;
+    int64  record_time = 9;
+}
+
+message PBGuildRecordDB {
+    int64 guild_id = 1;
+    repeated PBGuildRecordInfo record_list = 2;
+}
+
+// 兼容旧 DB 表结构的最小载荷
+message PBGuildShopDB {
+    int64 guild_id          = 1;
+    int64 last_refresh_time = 2;
+}
+
+message PBGuildBagDB {
+    int64 guild_id = 1;
+    repeated PBItemData bag_item_list = 2;
+}
+
+// //////////////////////////////////////////////////////////////////////////////
+// //////////// 宗门一期 C2S / S2C 命令 //////////////////////////////////////////
+// //////////////////////////////////////////////////////////////////////////////
+
+message PBGuildCreateGuildReqCmd { string name = 1; string badge_char = 2; }
+message PBGuildCreateGuildRspCmd { int32 code = 1; string error = 2; PBGuildSimpleInfo info = 3; }
+
+message PBGuildSearchReqCmd { string keyword = 1; int32 page = 2; int32 page_size = 3; }
+message PBGuildSearchRspCmd { int32 code = 1; string error = 2; repeated PBGuildSimpleInfo list = 3; int32 total = 4; }
+
+message PBGuildGetDetailReqCmd {}
+message PBGuildGetDetailRspCmd {
+    int32 code                               = 1;
+    string error                             = 2;
+    PBGuildSimpleInfo info                   = 3;
+    int64 exp                                = 4;
+    int64 exp_overflow                       = 5;
+    int64 fund                               = 6;
+    int64 reserve_fund                       = 7;
+    map<int32, int32> buildings              = 8;
+    int32 priority_building_id               = 9;
+    PBGuildBossWeekState boss_week           = 10;
+    int32 my_duty                            = 11;
+    int32 my_rights                          = 12;
+    PBUserGuildExtDB self_ext                = 13;
+    int32 week_rank                          = 14;
+    int64 week_boss_score                    = 15;
+    int64 next_rank_gap                      = 16;
+    PBGuildTransferPending pending_transfer  = 17;
+    int32 upgrading_building_id              = 18;  // V9.0: 正在修建建筑ID
+    int64 upgrade_end_ts                     = 19;  // V9.0: 建造结束时间
+    int32 upgrade_total_sec                  = 20;  // V9.0: 建造总耗时
+    int32 upgrade_assist_cnt                 = 21;  // V9.0: 当前助力人数
+    bool  self_assisted_upgrade              = 22;  // V9.0: 本人是否已助力
+    int32 daily_donate_cat_id                = 23;  // V9.0: 当日本宗捐献品类(1..6)
+    repeated int32 unlocked_badge_frames     = 24;  // V9.0: 已解锁特殊宗印边框
+    string recruit_notice                    = 25;  // V11.2: 对外招新公告
+    int32  supply_stipend_tier               = 26;  // V11.2: 公库加饷档位(0..3)
+    int32  divination_resonance_pts          = 27;  // V11.2: 今日全宗气运共鸣分
+    repeated PBGuildAppraiseShelfItem appraise_shelves   = 28; // V11.2: 当前宗门鉴宝架在架列表
+    repeated PBGuildDivinationBoardRow divination_board  = 29; // V11.2: 今日同门卦榜列表
+}
+
+message PBGuildGetMembersReqCmd { int32 page = 1; int32 page_size = 2; int32 sort_by = 3; }
+message PBGuildGetMembersRspCmd { int32 code = 1; string error = 2; repeated PBGuildMemberData list = 3; int32 total = 4; }
+
+message PBGuildGetApplyListReqCmd {}
+message PBGuildGetApplyListRspCmd { int32 code = 1; string error = 2; repeated PBGuildApplyInfo list = 3; }
+
+message PBGuildGetRecordsReqCmd { int32 page = 1; int32 page_size = 2; }
+message PBGuildGetRecordsRspCmd { int32 code = 1; string error = 2; repeated PBGuildRecordInfo list = 3; int32 total = 4; }
+
+message PBGuildApplyJoinReqCmd { int64 guild_id = 1; }
+message PBGuildApplyJoinRspCmd { int32 code = 1; string error = 2; }
+
+message PBGuildAnswerApplyReqCmd { int64 target_uid = 1; bool agree = 2; }
+message PBGuildAnswerApplyRspCmd { int32 code = 1; string error = 2; }
+
+message PBGuildInviteReqCmd { int64 target_uid = 1; }
+message PBGuildInviteRspCmd { int32 code = 1; string error = 2; }
+
+message PBGuildAnswerInviteReqCmd { int64 guild_id = 1; bool accept = 2; }
+message PBGuildAnswerInviteRspCmd { int32 code = 1; string error = 2; }
+
+message PBGuildSetElderReqCmd { int64 target_uid = 1; bool appoint = 2; }
+message PBGuildSetElderRspCmd { int32 code = 1; string error = 2; }
+
+message PBGuildSetRightsReqCmd { int64 target_uid = 1; int32 rights_mask = 2; }
+message PBGuildSetRightsRspCmd { int32 code = 1; string error = 2; }
+
+message PBGuildTransferReqCmd { int64 target_uid = 1; }
+message PBGuildTransferRspCmd { int32 code = 1; string error = 2; }
+
+message PBGuildAnswerTransferReqCmd { bool accept = 1; }
+message PBGuildAnswerTransferRspCmd { int32 code = 1; string error = 2; }
+
+message PBGuildExpelReqCmd { int64 target_uid = 1; }
+message PBGuildExpelRspCmd { int32 code = 1; string error = 2; }
+
+message PBGuildRestoreReqCmd { int64 target_uid = 1; }
+message PBGuildRestoreRspCmd { int32 code = 1; string error = 2; }
+
+message PBGuildQuitReqCmd {}
+message PBGuildQuitRspCmd { int32 code = 1; string error = 2; }
+
+message PBGuildDismissReqCmd { string confirm_name = 1; }
+message PBGuildDismissRspCmd { int32 code = 1; string error = 2; }
+
+message PBGuildModifyNameReqCmd { string new_name = 1; }
+message PBGuildModifyNameRspCmd { int32 code = 1; string error = 2; }
+
+message PBGuildModifyBadgeReqCmd { string new_badge_char = 1; int32 badge_frame_id = 2; }
+message PBGuildModifyBadgeRspCmd { int32 code = 1; string error = 2; }
+
+message PBGuildModifyNoticeReqCmd { string notice = 1; }
+message PBGuildModifyNoticeRspCmd { int32 code = 1; string error = 2; string notice = 3; }
+
+message PBGuildUpgradeBuildingReqCmd { int32 building_id = 1; }
+message PBGuildUpgradeBuildingRspCmd {
+    int32 code              = 1;
+    string error            = 2;
+    int32 building_id       = 3;
+    int32 new_level         = 4;
+    int64 new_exp           = 5;
+    int64 new_exp_overflow  = 6;
+    int64 remain_fund       = 7;
+    int64 upgrade_end_ts    = 8;  // V9.0: 0=秒升完成, >0=建造倒计时结束ts
+    int32 upgrade_total_sec = 9;  // V9.0: 建造总耗时秒
+}
+
+message PBGuildSetPriorityBuildingReqCmd { int32 building_id = 1; }
+message PBGuildSetPriorityBuildingRspCmd { int32 code = 1; string error = 2; int32 priority_building_id = 3; }
+
+message PBGuildDonateReqCmd { int32 donate_type = 1; int32 tier = 2; int32 cfg_id = 3; }
+message PBGuildDonateRspCmd {
+    int32 code             = 1;
+    string error           = 2;
+    int32 add_contrib      = 3;
+    int64 new_exp          = 4;
+    int64 new_exp_overflow = 5;
+    int64 new_fund         = 6;
+    int64 new_reserve_fund = 7;
+    int32 used_cnt         = 8;
+}
+
+message PBGuildClaimMissionReqCmd { int32 mission_id = 1; }
+message PBGuildClaimMissionRspCmd { int32 code = 1; string error = 2; int32 add_contrib = 3; int64 new_fund = 4; int64 new_reserve_fund = 5; }
+
+message PBGuildRerollMissionReqCmd { int32 slot_index = 1; }
+message PBGuildRerollMissionRspCmd { int32 code = 1; string error = 2; PBGuildDailyMissionItem new_item = 3; int32 used_reroll = 4; }
+
+message PBGuildUpgradeSkillReqCmd { int32 skill_id = 1; }
+message PBGuildUpgradeSkillRspCmd { int32 code = 1; string error = 2; int32 skill_id = 3; int32 new_level = 4; int64 remain_contrib = 5; }
+
+message PBGuildBossGetRankReqCmd {}
+message PBGuildBossGetRankRspCmd { int32 code = 1; string error = 2; repeated PBGuildBossRankItem top3 = 3; PBGuildBossRankItem self_item = 4; }
+
+message PBGuildBossEnterSoloReqCmd {}
+message PBGuildBossEnterSoloRspCmd { int32 code = 1; int64 roomid = 2; string error = 3; }
+
+message PBGuildBossClaimMilestoneReqCmd { int32 milestone_id = 1; }
+message PBGuildBossClaimMilestoneRspCmd { int32 code = 1; string error = 2; int32 new_mask = 3; }
+
+message PBGuildShopGetListReqCmd { int32 shelf_type = 1; } // 1常驻 2二期战功
+message PBGuildShopGetListRspCmd {
+    int32 code                         = 1;
+    string error                       = 2;
+    int32 treasure_lv                  = 3;
+    int32 discount_bp                  = 4;
+    repeated PBGuildShopItemView items = 5;
+}
+
+message PBGuildShopBuyReqCmd { int32 cfg_id = 1; int32 count = 2; }
+message PBGuildShopBuyRspCmd { int32 code = 1; string error = 2; int32 cfg_id = 3; int32 new_bought_cnt = 4; int64 remain_coin = 5; }
+
+// --- S2C 实时推送 ---
+message PBGuildInfoSyncCmd { PBGuildSimpleInfo info = 1; int64 exp = 2; int64 exp_overflow = 3; int64 fund = 4; int64 reserve_fund = 5; }
+message PBGuildMemberChangeSyncCmd { int32 op = 1; PBGuildMemberData member = 2; }
+message PBGuildApplyNotifySyncCmd { int32 pending_count = 1; }
+message PBGuildInviteNotifySyncCmd { PBGuildInviteInfo invite = 1; }
+message PBGuildKickedSyncCmd { string guild_name = 1; int64 cooldown_until = 2; }
+message PBGuildDismissedSyncCmd { string guild_name = 1; }
+message PBGuildBuildingUpgradeSyncCmd {
+    int32 building_id       = 1;
+    int32 new_level         = 2;
+    string op_name          = 3;
+    int64 remain_fund       = 4;
+    int32 new_max_members   = 5;
+    int64 upgrade_end_ts    = 6;  // V9.0: 建造结束时间(0=完成)
+    int32 upgrade_total_sec = 7;  // V9.0: 建造总耗时
+    int32 assist_cnt        = 8;  // V9.0: 当前助力人数
+}
+
+// --- V9.0 新增 RPC ---
+message PBGuildSetVicePresidentReqCmd { int64 target_uid = 1; bool appoint = 2; }
+message PBGuildSetVicePresidentRspCmd { int32 code = 1; string error = 2; }
+
+message PBGuildModifyJoinSettingReqCmd { int32 join_mode = 1; int32 min_level = 2; string recruit_notice = 3; }
+message PBGuildModifyJoinSettingRspCmd { int32 code = 1; string error = 2; int32 join_mode = 3; int32 min_level = 4; string recruit_notice = 5; }
+
+message PBGuildAssistUpgradeReqCmd {}
+message PBGuildAssistUpgradeRspCmd {
+    int32 code               = 1;
+    string error             = 2;
+    int64 new_upgrade_end_ts = 3;
+    int32 assist_cnt         = 4;
+    bool  finished           = 5;
+    int32 new_level          = 6;
+}
+
+message PBGuildClaimWeekChestReqCmd { int32 award_id = 1; }
+message PBGuildClaimWeekChestRspCmd { int32 code = 1; string error = 2; int32 new_mask = 3; }
+
+message PBGuildBatchAnswerApplyReqCmd { bool agree = 1; }
+message PBGuildBatchAnswerApplyRspCmd { int32 code = 1; string error = 2; int32 processed_cnt = 3; }
+
+// --- V11.2 新增 RPC（双层公库加饷 / 聚义堂协战 / 鉴宝斋同宗掌眼 / 灵签阁占卜与天机卦榜） ---
+message PBGuildSetSupplyStipendReqCmd { int32 stipend_tier = 1; }
+message PBGuildSetSupplyStipendRspCmd { int32 code = 1; string error = 2; int32 stipend_tier = 3; }
+
+message PBGuildClaimSupplyReqCmd {}
+message PBGuildClaimSupplyRspCmd {
+    int32 code         = 1;
+    string error       = 2;
+    int32 claimed_days = 3;
+    int64 total_lingbi = 4;
+    int32 total_boxes  = 5;
+}
+
+message PBGuildClaimTeamAssistReqCmd {}
+message PBGuildClaimTeamAssistRspCmd {
+    int32 code         = 1;
+    string error       = 2;
+    int32 claimed_cnt  = 3;
+    int32 add_stones   = 4;
+    int32 add_contrib  = 5;
+}
+
+message PBGuildAppraiseShelfItem {
+    int64  shelf_id        = 1;
+    int64  owner_uid       = 2;
+    string owner_name      = 3;
+    int32  item_cfg_id     = 4;
+    int64  item_uniq_id    = 5;
+    int32  remain_num      = 6;
+    int64  prepaid_fee     = 7;
+    int32  status          = 8;  // 0待掌眼 1已鉴完
+    bool   is_fake         = 9;
+    string helper_name     = 10;
+    int64  final_price     = 11;
+}
+message PBGuildAppraisePutReqCmd { int32 item_cfg_id = 1; int64 item_uniq_id = 2; int32 bag_pos = 3; }
+message PBGuildAppraisePutRspCmd { int32 code = 1; string error = 2; PBGuildAppraiseShelfItem item = 3; }
+message PBGuildAppraiseHelpReqCmd { int64 shelf_id = 1; }
+message PBGuildAppraiseHelpRspCmd { int32 code = 1; string error = 2; PBGuildAppraiseShelfItem item = 3; int32 add_contrib = 4; }
+message PBGuildAppraiseTakeReqCmd { int64 shelf_id = 1; bool withdraw = 2; }
+message PBGuildAppraiseTakeRspCmd { int32 code = 1; string error = 2; int64 refund_fee = 3; }
+
+message PBGuildDivinationBoardRow {
+    int64  uid               = 1;
+    string name              = 2;
+    int32  fortune_id        = 3;
+    int32  incense_likes     = 4;
+    int32  peace_incense_cnt = 5;
+    bool   acted             = 6;
+    bool   linked            = 7;
+}
+message PBGuildDivinationDrawReqCmd { bool is_reroll = 1; }
+message PBGuildDivinationDrawRspCmd {
+    int32 code            = 1;
+    string error          = 2;
+    int32 fortune_id      = 3;
+    bool  locked          = 4;
+    int32 free_used       = 5;
+    int32 paid_used       = 6;
+    int32 resonance_pts   = 7;
+}
+message PBGuildDivinationInteractReqCmd { int64 target_uid = 1; int32 op = 2; } // 1沾运 2共绘镇煞 3结缘合卦
+message PBGuildDivinationInteractRspCmd {
+    int32 code            = 1;
+    string error          = 2;
+    int32 add_contrib     = 3;
+    int64 add_lingbi      = 4;
+    int32 target_incense  = 5;
+}
+message PBGuildDivinationClaimResonanceReqCmd { int32 milestone_idx = 1; } // 0/1/2
+message PBGuildDivinationClaimResonanceRspCmd { int32 code = 1; string error = 2; int32 new_mask = 3; }

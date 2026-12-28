@@ -27,5 +27,11 @@ return {
 [2000022] = { id=2000022,icon=0,type=1,title=2022,content=5022,signature=9000,validity_period=604800,read_validity_period=604800,is_active=1,custom=0 },
 [2000023] = { id=2000023,icon=0,type=1,title=2023,content=5023,signature=9000,validity_period=604800,read_validity_period=604800,is_active=1,custom=0 },
 [2000024] = { id=2000024,icon=0,type=1,title=2024,content=5024,signature=9000,validity_period=604800,read_validity_period=604800,is_active=1,custom=0 },
-[2000025] = { id=2000025,icon=0,type=1,title=2025,content=5025,signature=9000,validity_period=604800,read_validity_period=604800,is_active=1,custom=0 }
+[2000025] = { id=2000025,icon=0,type=1,title=2025,content=5025,signature=9000,validity_period=604800,read_validity_period=604800,is_active=1,custom=0 },
+[2000030] = { id=2000030,icon=0,type=1,title=2030,content=5030,signature=9000,validity_period=604800,read_validity_period=604800,is_active=1,custom=1 },
+[2000031] = { id=2000031,icon=0,type=1,title=2031,content=5031,signature=9000,validity_period=604800,read_validity_period=604800,is_active=1,custom=1 },
+[2000032] = { id=2000032,icon=0,type=1,title=2032,content=5032,signature=9000,validity_period=604800,read_validity_period=604800,is_active=1,custom=1 },
+[2000033] = { id=2000033,icon=0,type=1,title=2033,content=5033,signature=9000,validity_period=604800,read_validity_period=604800,is_active=1,custom=1 },
+[2000034] = { id=2000034,icon=0,type=1,title=2034,content=5034,signature=9000,validity_period=604800,read_validity_period=604800,is_active=1,custom=1 },
+[2000035] = { id=2000035,icon=0,type=1,title=2035,content=5035,signature=9000,validity_period=604800,read_validity_period=604800,is_active=1,custom=1 }
 }

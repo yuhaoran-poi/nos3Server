@@ -29,6 +29,9 @@ message RankItemData {
     repeated int32 gl_char_skins = 17;  	// 宗主出战角色时装（数组）
     int32 gl_ghost_id = 18;             	// 宗主出战鬼怪配置ID
     int32 gl_ghost_skin = 19;           	// 宗主出战鬼怪时装
+    int64  guild_id64           = 20;       // V11.2: 64位宗门ID(防int32截断)
+    string guild_badge_char     = 21;       // V11.2: 宗印单字
+    int32  guild_badge_frame_id = 22;       // V11.2: 宗印边框ID
 }
 
 // 子榜信息

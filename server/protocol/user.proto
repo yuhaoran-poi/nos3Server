@@ -54,6 +54,10 @@ message PBUserAttr
 	int32 is_demo					= 31;
 	int64 ban_trade_ts				= 32;
 	int64 ban_auction_ts			= 33;
+	string guild_badge_char			= 34;
+	int32 guild_duty				= 35;
+	int32 guild_show_uid			= 36;
+	int32 guild_badge_frame_id		= 40; // V11.2: 宗门多形态宗印边框ID
 }
 
 // 客户端请求简略数据

@@ -29,35 +29,70 @@ local AccountBuffType = {
 
 ---@class enPBGuildStatus
 local enPBGuildStatus = {
-    eNone = 0,
-    eGS_Creating = 1, -- 创建中
-    eGS_Init = 2, -- 初始化中
-    eGS_Normal = 3, -- 正常
-    eGS_Freeze = 4, -- 冻结中
-    eGS_Destory = 5, -- 已销毁
+    eGS_None = 0,
+    eGS_Normal = 1, -- 正常运营
+    eGS_Destroy = 2, -- 已解散销毁
 }
 
----@class enGuildRecordType
-local enGuildRecordType = {
-    eRT_DUTY_CHANGE = 1, -- 身份变更（职位变更）+
-    eRT_JOIN = 2, -- 加入 +
-    eRT_QUIT = 3, -- 退出 +
-    eRT_CHANGE_GUILD_NAME = 4, -- 战队改名 +
-    ERT_JUANZENG = 5, -- 战队捐赠 +
-    eRT_GUILD_LV_UP = 6, -- 战队升级
-    ERT_GUILDBAG = 7, -- 使用战队仓库
-    ERT_GUILDRANKRECORD = 8, -- 战队排位积分变更记录
-    ERT_GUILDGKD = 9, -- 战队GKD变化记录
-    ERT_SPOILS_GRANT = 10, -- 战利品发放记录
-    ERT_SEASON_POINT = 11, -- 赛季积分变化记录
-    ERT_PLAYER_RECHARGE = 12, -- 玩家充值记录
+---@class enPBGuildDuty
+local enPBGuildDuty = {
+    eGD_None = 0,
+    eGD_President = 1, -- 宗主 (1人)
+    eGD_Elder = 2, -- 长老 (最多3人)
+    eGD_Disciple = 3, -- 弟子
+    eGD_VicePresident = 4, -- V9.0: 副宗主 (大殿<50级1人, >=50级2人)
 }
 
----@class eApplyOpt
-local eApplyOpt = {
-    AO_NONE = 0,
-    AO_ADD = 1,
-    AO_DEL = 2,
+---@class enPBGuildRightBit
+local enPBGuildRightBit = {
+    eGR_None = 0,
+    eGR_Approve = 1, -- Bit0 (1<<0): 审批入宗申请
+    eGR_Invite = 2, -- Bit1 (1<<1): 好友邀请入宗
+    eGR_Expel = 4, -- Bit2 (1<<2): 移除普通弟子 (长老每日限3次)
+    eGR_UpgradeBuilding = 8, -- Bit3 (1<<3): 升级宗门建筑 (仅限优先修建建筑)
+    eGR_Notice = 16, -- Bit4 (1<<4): 编辑宗门公告
+    eGR_WarCommand = 32, -- Bit5 (1<<5): 二期预留: 三宗战场指挥与军令法宝
+}
+
+---@class enPBGuildBuildingType
+local enPBGuildBuildingType = {
+    eGB_None = 0,
+    eGB_MainHall = 1, -- 山门大殿 (1..100)
+    eGB_Library = 2, -- 藏经阁   (1..20)
+    eGB_Treasure = 3, -- 百宝阁   (1..20)
+    eGB_DemonTower = 4, -- 镇妖台   (1..20)
+    eGB_SpiritAltar = 5, -- 灵脉祭坛 (1..20)
+}
+
+---@class enPBGuildDonateType
+local enPBGuildDonateType = {
+    eDonate_None = 0,
+    eDonate_Material = 1, -- 材料捐献 -> 宗门经验
+    eDonate_Coin = 2, -- 灵币捐献 -> 宗门资金
+}
+
+---@class enPBGuildRecordType
+local enPBGuildRecordType = {
+    eRT_None = 0,
+    eRT_Create = 1,
+    eRT_Join = 2,
+    eRT_Quit = 3,
+    eRT_Expel = 4,
+    eRT_Restore = 5,
+    eRT_DutyChange = 6,
+    eRT_Transfer = 7,
+    eRT_AutoTransfer = 8,
+    eRT_Rename = 9,
+    eRT_ChangeBadge = 10,
+    eRT_LevelUp = 11,
+    eRT_Donate = 12,
+    eRT_Dismiss = 13,
+    eRT_ForceRename = 14,
+    eRT_BuildingUpgrade = 15,
+    eRT_NoticeChange = 16,
+    eRT_AssistUpgrade = 17, -- V9.0: 建筑免费助力
+    eRT_JoinSettingChange = 18, -- V9.0: 招新设置变更
+    eRT_ReserveDistribute = 19, -- V9.0: 储备金发放
 }
 
 ---@class PBSelectionOpType
@@ -120,6 +155,10 @@ local UserAttrType = {
     is_demo = "is_demo",
     ban_trade_ts = "ban_trade_ts",
     ban_auction_ts = "ban_auction_ts",
+    guild_badge_char = "guild_badge_char",
+    guild_duty = "guild_duty",
+    guild_show_uid = "guild_show_uid",
+    guild_badge_frame_id = "guild_badge_frame_id", -- V11.2: 宗门多形态宗印边框ID
 }
 
 
@@ -128,8 +167,11 @@ return {
     PBChannelType=PBChannelType,
     AccountBuffType=AccountBuffType,
     enPBGuildStatus=enPBGuildStatus,
-    enGuildRecordType=enGuildRecordType,
-    eApplyOpt=eApplyOpt,
+    enPBGuildDuty=enPBGuildDuty,
+    enPBGuildRightBit=enPBGuildRightBit,
+    enPBGuildBuildingType=enPBGuildBuildingType,
+    enPBGuildDonateType=enPBGuildDonateType,
+    enPBGuildRecordType=enPBGuildRecordType,
     PBSelectionOpType=PBSelectionOpType,
     PBSelectionStateType=PBSelectionStateType,
     UserAttrType=UserAttrType,

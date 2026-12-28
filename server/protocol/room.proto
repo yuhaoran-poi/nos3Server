@@ -25,6 +25,7 @@ message PBRoomSearchInfo
     int32 needcheck     = 8;
 	int32 needpwd       = 9;	//是否需要密码
     string describe     = 10;    //房间描述
+    int64 guild_id      = 11;    //0=普通房, >0=宗门专属房
 }
 
 // 房间内人员信息
@@ -60,6 +61,7 @@ message PBRoomInfo
     string ds_ip        = 14;
     int32 last_start_is_open = 15;
     int32 use_tags  = 16;
+    int64 guild_id  = 17;    //0=普通房, >0=宗门专属房
 }
 
 message PBRoomApplyInfo
@@ -97,6 +99,7 @@ message PBCreateRoomReqCmd
 	int32 chapter   = 6;
 	int32 difficulty    = 7;
     string describe = 8;
+    int64 guild_id  = 9;    //0=普通房, >0=宗门专属房
 }
 
 message PBCreateRoomRspCmd

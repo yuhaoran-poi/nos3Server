@@ -126,6 +126,15 @@ function Room.PBCreateRoomReqCmd(req)
             { code = ErrorCode.DemoGameTimeOver, error = "试玩时间已超时" }, req.msg_context.stub_id)
     end
 
+    -- 宗门鬼王讨伐房 (chapter 4001 / GameMode 5) 强校验在宗门内（V11.2 不限次挑战，按当日最高伤补差结算）
+    if req.msg and req.msg.chapter == 4001 then
+        if not user_attr.guild_id or user_attr.guild_id == 0 then
+            return context.S2C(context.net_id, CmdCode.PBCreateRoomRspCmd,
+                { code = ErrorCode.GuildNotInGuild, error = "请先加入宗门" }, req.msg_context.stub_id)
+        end
+        req.msg.guild_id = user_attr.guild_id
+    end
+
     local brief_data = scripts.User.GetUsrRoomBriefData()
     if not brief_data or table.size(brief_data) <= 0 then
         return context.S2C(context.net_id, CmdCode["PBCreateRoomRspCmd"], {
@@ -2194,6 +2203,18 @@ function Room.GameSettle(settle_info)
         -- 保存简略战报
         clusterd.send(3999, "battlereportmgr", "BattleReportmgr.SaveSimpleReport", report_id,
             settle_info.settle_simple_data)
+    end
+
+    -- 宗门鬼王讨伐结算 (chapter 4001) 与同宗组队差事 (condition 94)
+    if settle_info and scripts.GuildProxy then
+        if settle_info.chapter_id == 4001 then
+            pcall(scripts.GuildProxy.OnGuildBossSettle, settle_info)
+        elseif settle_info.is_team == 1 and settle_info.chapter_id ~= 5001 then
+            local attr = scripts.UserModel.GetUserAttr()
+            if attr and attr.guild_id and attr.guild_id > 0 then
+                pcall(scripts.GuildProxy.OnGuildMissionProgress, 94, 1)
+            end
+        end
     end
 
     -- 临时增加战报整体记录
