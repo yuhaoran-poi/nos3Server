@@ -1471,4 +1471,78 @@ function Console.pvpve_status()
     return json.encode({ code = 0, data = res })
 end
 
+-- 宗门后台 GM 工具
+function Console.guild_search(keyword, page, page_size)
+    page = math.tointeger(page) or 1
+    page_size = math.tointeger(page_size) or 20
+    local res, err = clusterd.call(3999, "guildmgr", "GuildMgr.SearchGuilds", tostring(keyword or ""), page, page_size)
+    if err or not res then
+        return Response(444, "guild_search failed: " .. tostring(err))
+    end
+    return json.encode({ code = 0, data = res })
+end
+
+function Console.guild_info(guild_id)
+    guild_id = math.tointeger(guild_id)
+    if not guild_id or guild_id <= 0 then
+        return Response(444, "Invalid guild_id", tostring(guild_id))
+    end
+    local node_id, addr_guild = clusterd.call(3999, "guildmgr", "GuildMgr.GetGuildNodeAndAddr", guild_id)
+    if not node_id or not addr_guild then
+        return Response(444, "guild not loaded", tostring(guild_id))
+    end
+    local detail, err = clusterd.call(node_id, addr_guild, "Guild.GetDetail", 0)
+    if err or not detail then
+        return Response(444, "guild_info failed: " .. tostring(err))
+    end
+    return json.encode({ code = 0, data = detail })
+end
+
+function Console.guild_force_rename(guild_id)
+    guild_id = math.tointeger(guild_id)
+    if not guild_id or guild_id <= 0 then
+        return Response(444, "Invalid guild_id", tostring(guild_id))
+    end
+    local node_id, addr_guild = clusterd.call(3999, "guildmgr", "GuildMgr.GetGuildNodeAndAddr", guild_id)
+    if not node_id or not addr_guild then
+        return Response(444, "guild not loaded", tostring(guild_id))
+    end
+    local ok, err = clusterd.call(node_id, addr_guild, "Guild.ForceRename")
+    if err then
+        return Response(444, tostring(err), tostring(guild_id))
+    end
+    return Response(0, ok and "OK" or "Done", tostring(guild_id))
+end
+
+function Console.guild_add_fund(guild_id, amount)
+    guild_id = math.tointeger(guild_id)
+    amount = math.tointeger(amount)
+    if not guild_id or guild_id <= 0 or not amount or amount == 0 then
+        return Response(444, "usage: guild_add_fund <guild_id> <amount>")
+    end
+    local node_id, addr_guild = clusterd.call(3999, "guildmgr", "GuildMgr.GetGuildNodeAndAddr", guild_id)
+    if not node_id or not addr_guild then
+        return Response(444, "guild not loaded", tostring(guild_id))
+    end
+    local ok, err = clusterd.call(node_id, addr_guild, "Guild.AddMissionFund", 0, amount, 0)
+    if err then
+        return Response(444, tostring(err), tostring(guild_id))
+    end
+    return Response(0, ok and "OK" or "Done", string.format("%d %d", guild_id, amount))
+end
+
+-- 灵宠后台 GM 工具：向指定玩家发放灵宠
+function Console.ghost_add(uid, config_id)
+    uid = math.tointeger(uid)
+    config_id = math.tointeger(config_id)
+    if not uid or uid <= 0 or not config_id or config_id <= 0 then
+        return Response(444, "usage: ghost_add <uid> <config_id>")
+    end
+    local res, err = context.call_user(uid, "Ghost.AddGhost", config_id)
+    if err then
+        return Response(444, tostring(err), string.format("%d %d", uid, config_id))
+    end
+    return Response(res and 0 or 444, res and "OK" or "Failed", string.format("%d %d", uid, config_id))
+end
+
 return Console
