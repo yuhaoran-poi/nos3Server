@@ -421,6 +421,21 @@ function ChatMgr.SendSystemChannelMsg(msg)
     return { code = ErrorCode.None }
 end
 
+-- 获取系统频道历史消息
+function ChatMgr.GetSystemHistoryMsgs(uid)
+    local system_id = 0
+    local channel = context.Channels[ChatEnum.EChannelType.CHANNEL_TYPE_SYSTEM][system_id]
+    if not channel then
+        return { code = ErrorCode.ChannelNotExists, infos = {} }
+    end
+    local infos, err = moon.call("lua", channel.addr_channel, "ChatChannel.GetHistoryMsgs", uid)
+    if not infos then
+        moon.error("get system chat history failed: ", err)
+        return { code = ErrorCode.ServerInternalError, infos = {} }
+    end
+    return { code = ErrorCode.None, infos = infos }
+end
+
 -- 新增房间频道
 function ChatMgr.CreateRoomChannel(room_id)
     -- 判断是否已经存在

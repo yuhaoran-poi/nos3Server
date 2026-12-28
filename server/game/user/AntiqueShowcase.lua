@@ -11,6 +11,7 @@ local BagDef = require("common.def.BagDef")
 local ItemDef         = require("common.def.ItemDef")
 local MissionDef = require("common.def.MissionDef")
 local ItemDefine = require("common.logic.ItemDefine")
+local ChatLogic = require("common.logic.ChatLogic")
 
 ---@type user_context
 local context = ...
@@ -530,6 +531,7 @@ function AntiqueShowcase.IdentifyAntique(config_id, uniqid, bag_pos)
     -- 旧混合古董榜已屏蔽(RankLogic入口过滤), 不再调用 UpdateRank_Antique
     if rsp_price > 0 and rsp_is_fake ~= 1 and rsp_remain_identify_num <= 0 and a_cfg.quality == 5 then
         scripts.Rank.OnAntiqueAppraised(real_config_id, rsp_price)
+        pcall(AntiqueShowcase.BroadcastRedAntiqueAppraised, item_data, "self")
     end
 
     moon.info(string.format("IdentifyAntique - uid=%d, config_id=%d, uniqid=%s, pos=%d, is_succ=%d, is_fake=%d, price=%d, final_price=%d",
@@ -544,6 +546,72 @@ function AntiqueShowcase.IdentifyAntique(config_id, uniqid, bag_pos)
     elseif is_succ ==0 then
         return ErrorCode.None, "鉴定完成 古董为赝品", price_probability, rsp_config_id, rsp_uniqid, rsp_pos
     end
+end
+
+-- 神话藏品鉴定成功随机播报模板 Key 池（对应客户端 ST_MainCityZone，支持全语种自动本地化）
+local RED_ANTIQUE_SELF_TPLS = {
+    "SysBroadcast_RedAntique_Self_1",
+    "SysBroadcast_RedAntique_Self_2",
+    "SysBroadcast_RedAntique_Self_3",
+    "SysBroadcast_RedAntique_Self_4",
+    "SysBroadcast_RedAntique_Self_5",
+    "SysBroadcast_RedAntique_Self_6",
+    "SysBroadcast_RedAntique_Self_7",
+    "SysBroadcast_RedAntique_Self_8",
+}
+
+local RED_ANTIQUE_GUILD_TPLS = {
+    "SysBroadcast_RedAntique_Guild_1",
+    "SysBroadcast_RedAntique_Guild_2",
+    "SysBroadcast_RedAntique_Guild_3",
+    "SysBroadcast_RedAntique_Guild_4",
+    "SysBroadcast_RedAntique_Guild_5",
+    "SysBroadcast_RedAntique_Guild_6",
+    "SysBroadcast_RedAntique_Guild_7",
+    "SysBroadcast_RedAntique_Guild_8",
+}
+
+-- 神话藏品鉴定成功全服系统频道播报（仅进聊天系统频道，不弹顶部跑马灯；附带可点击查看的藏品链接）
+-- @param item_data table 鉴定完成后的完整 PBItemData
+-- @param source_tag string|nil "self"=个人鉴定, "guild_appraise"=宗门鉴宝斋掌眼
+function AntiqueShowcase.BroadcastRedAntiqueAppraised(item_data, source_tag)
+    if not item_data or not item_data.common_info or not item_data.special_info or not item_data.special_info.antique_item then
+        return
+    end
+    local ant = item_data.special_info.antique_item
+    local cfg_id = item_data.common_info.config_id
+    local a_cfg = cfg_id and GameCfg.AntiqueItem and GameCfg.AntiqueItem[cfg_id] or nil
+    if not a_cfg or a_cfg.quality ~= 5 then
+        return
+    end
+    if (ant.is_fake or 0) == 1 or (ant.remain_identify_num or 0) > 0 then
+        return
+    end
+    local final_price = (ant.price and ant.price.coin_count) or 0
+    if final_price <= 0 then
+        return
+    end
+
+    local user_attr = scripts.UserModel and scripts.UserModel.GetUserAttr and scripts.UserModel.GetUserAttr() or {}
+    local display_name = user_attr.nick_name or ("Player" .. tostring(context.uid or 0))
+    if (user_attr.guild_id or 0) > 0 and user_attr.guild_badge_char and user_attr.guild_badge_char ~= "" then
+        display_name = string.format("[%s] %s", user_attr.guild_badge_char, display_name)
+    end
+    -- 清洗分隔符 '|' 防止影响客户端多语言模板解析
+    display_name = display_name:gsub("|", " ")
+
+    local msg_attach = ChatLogic.EncodeChatItemAttach(item_data)
+    -- 通用语言无关模板协议: @SYS_TPL|{ST_MainCityZone_Key}|{arg0}|{arg1}
+    -- 随机抽取多种风格播报词条，由客户端按当前语种自动本地化渲染（保留 <Item id="0"></> 浮窗链接）
+    local pool = (source_tag == "guild_appraise") and RED_ANTIQUE_GUILD_TPLS or RED_ANTIQUE_SELF_TPLS
+    local tpl_key = pool[math.random(1, #pool)]
+    local msg_content = string.format("@SYS_TPL|%s|%s|%d", tpl_key, display_name, final_price)
+
+    ChatLogic.SendMsgToSystemChannel(msg_content, msg_attach, {
+        title = ChatLogic.ESystemNoticeMode.CHAT_ONLY,
+    })
+    moon.info(string.format("[RedAntiqueBroadcast] uid=%s cfg_id=%s price=%d source=%s tpl=%s has_attach=%s",
+        tostring(context.uid), tostring(cfg_id), final_price, tostring(source_tag), tostring(tpl_key), tostring(msg_attach ~= nil)))
 end
 
 -- 展示古董

@@ -1848,6 +1848,11 @@ function GuildProxy.PBGuildAppraiseTakeReqCmd(req)
                 end
                 local change_log = { [BagDef.BagType.Cangku] = { [target_pos] = old_copy } }
                 scripts.Bag.SaveAndLog(change_log, ItemDef.ChangeReason.GuildAppraiseTake, false)
+                -- 红古董(quality=5)鉴定完成且为真品时，触发全服系统频道喜报
+                if (ant.is_fake or 0) ~= 1 and (ant.remain_identify_num or 0) <= 0 and a_cfg.quality == 5
+                    and scripts.AntiqueShowcase and scripts.AntiqueShowcase.BroadcastRedAntiqueAppraised then
+                    pcall(scripts.AntiqueShowcase.BroadcastRedAntiqueAppraised, item_data, "guild_appraise")
+                end
             end
         end
     end

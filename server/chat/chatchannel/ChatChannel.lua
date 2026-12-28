@@ -25,6 +25,7 @@ local BROADCAST_INTERVAL_MS = 200
 local WORLD_HISTORY_MAX = 30
 local RECRUIT_HISTORY_MAX = 20
 local RECRUIT_HISTORY_TTL = 600 -- 10分钟有效期
+local SYSTEM_HISTORY_MAX = 15
 
 ---@class ChatChannel
 local ChatChannel = {}
@@ -46,6 +47,8 @@ local function prune_history(now_ts)
         max_len = WORLD_HISTORY_MAX
     elseif context.channel_type == ChatEnum.EChannelType.CHANNEL_TYPE_RECRUIT then
         max_len = RECRUIT_HISTORY_MAX
+    elseif context.channel_type == ChatEnum.EChannelType.CHANNEL_TYPE_SYSTEM then
+        max_len = SYSTEM_HISTORY_MAX
     end
 
     if max_len > 0 then
@@ -127,6 +130,12 @@ function ChatChannel.AddMsg(msg)
         or context.channel_type == ChatEnum.EChannelType.CHANNEL_TYPE_RECRUIT then
         table.insert(context.history_msgs, msg)
         prune_history(moon.time())
+    elseif context.channel_type == ChatEnum.EChannelType.CHANNEL_TYPE_SYSTEM then
+        -- 仅缓存游戏内喜报类系统播报(title==1)，避免 GM 跑马灯公告在玩家重登时重复弹出
+        if msg and msg.chat_msg and (msg.chat_msg.title or 0) == 1 then
+            table.insert(context.history_msgs, msg)
+            prune_history(moon.time())
+        end
     end
     moon.debug(string.format("ChatChannel.AddMsg channel_id:%s channel_type:%s uid:%s",
         tostring(context.channel_id), tostring(context.channel_type),

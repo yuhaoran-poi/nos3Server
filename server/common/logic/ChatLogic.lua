@@ -1,11 +1,45 @@
 local moon = require "moon"
+local pb = require "pb"
 local common = require "common"
 local ErrorCode = common.ErrorCode --逻辑错误码
+local CmdCode = common.CmdCode
 local CmdEnum = common.CmdEnum
 local ChatEnum = require("common.Enum.ChatEnum")
 local cluster = require("cluster")
 local serverconf = require("serverconf")
 local ChatLogic = {}
+
+-- 系统消息展示级别(复用 PBChatMsgInfo.title 区分，无需修改 proto)
+ChatLogic.ESystemNoticeMode = {
+    MARQUEE_AND_CHAT = 0, -- 默认：聊天系统频道 + 顶部跑马灯（兼容 GM 公告）
+    CHAT_ONLY = 1,        -- 仅聊天系统频道（不弹顶部跑马灯，如红古董鉴定喜报）
+}
+
+-- 将单个或多个 PBItemData 编码为客户端 UNOS_FunctionLibrary::ByteToUPB 可直接反序列化的 msg_attach 字节流
+-- 格式：4字节小端序 CmdCode(PBDsNotifyRemainItemsReqCmd=225) + protobuf 二进制载荷
+function ChatLogic.EncodeChatItemAttach(item_or_list)
+    if not item_or_list then
+        return nil
+    end
+    local items = item_or_list
+    if item_or_list.common_info then
+        items = { item_or_list }
+    end
+    if type(items) ~= "table" or #items == 0 then
+        return nil
+    end
+    local cmd_id = CmdCode.PBDsNotifyRemainItemsReqCmd
+    if not cmd_id then
+        moon.error("ChatLogic.EncodeChatItemAttach: CmdCode.PBDsNotifyRemainItemsReqCmd not found")
+        return nil
+    end
+    local ok, payload = pcall(pb.encode, "PBDsNotifyRemainItemsReqCmd", { remain_items = items })
+    if not ok or not payload then
+        moon.error("ChatLogic.EncodeChatItemAttach encode failed:", tostring(payload))
+        return nil
+    end
+    return string.pack("<I4", cmd_id) .. payload
+end
 -- 创建公会聊天频道
 function ChatLogic.newGuildChannel(guild_id)
     local res, err = cluster.call(CmdEnum.FixedNodeId.CHAT, "chatmgr", "ChatMgr.CreateGuildChannel", guild_id)
@@ -184,20 +218,36 @@ function ChatLogic.RemoveSystemChannelGameNode(node_id)
 end
 
 -- 发送系统频道消息
-function ChatLogic.SendMsgToSystemChannel(msg_content, msg_attach)
+-- opts 可选字段: title(ESystemNoticeMode, 默认0), name(默认"系统"), uid(默认0)
+function ChatLogic.SendMsgToSystemChannel(msg_content, msg_attach, opts)
+    opts = opts or {}
     local PBChatMsgInfo = {
         channel_type = ChatEnum.EChannelType.CHANNEL_TYPE_SYSTEM, -- 系统频道类型
-        uid = 0, -- 系统消息的发送者UID
-        name = "系统", -- 系统消息的发送者名称
+        uid = opts.uid or 0, -- 系统消息的发送者UID
+        name = opts.name or "系统", -- 系统消息的发送者名称
         head_icon = 0, -- 系统消息的发送者头像ID
         head_frame = 0, -- 系统消息的发送者头框ID
-        title = 0, -- 系统消息的发送者称号ID
+        title = opts.title or ChatLogic.ESystemNoticeMode.MARQUEE_AND_CHAT, -- 系统播报级别(0=跑马灯+聊天, 1=仅聊天)
         msg_content = msg_content, -- 消息内容
         msg_attach = msg_attach, -- 消息附加
         send_time = moon.time(), -- 发送时间
         to_uid = 0, -- 目标UID，对于系统消息通常为0
     }
     cluster.send(CmdEnum.FixedNodeId.CHAT, "chatmgr", "ChatMgr.SendSystemChannelMsg", PBChatMsgInfo)
+end
+
+-- 拉取系统频道历史消息（仅含 CHAT_ONLY 类型的系统播报历史）
+function ChatLogic.GetSystemHistoryMsgs(uid)
+    local res, err = cluster.call(CmdEnum.FixedNodeId.CHAT, "chatmgr", "ChatMgr.GetSystemHistoryMsgs", uid)
+    if not res then
+        moon.warn("get system history msgs failed: ", err)
+        return {}
+    end
+    if res.code ~= ErrorCode.None then
+        moon.warn("get system history msgs error code: ", res.code)
+        return {}
+    end
+    return res.infos or {}
 end
 
 -- game节点加入世界聊天频道

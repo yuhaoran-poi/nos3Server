@@ -469,6 +469,7 @@ function ChatProxy.PushHistoryMsgs()
     moon.async(function()
         local world_infos = ChatLogic.GetWorldHistoryMsgs(uid)
         local recruit_infos = ChatLogic.GetRecruitHistoryMsgs(uid)
+        local system_infos = ChatLogic.GetSystemHistoryMsgs(uid)
         if not context.chat_online or context.chat_online_seq ~= seq or context.net_id ~= net_id then
             return
         end
@@ -483,6 +484,9 @@ function ChatProxy.PushHistoryMsgs()
             if not info.uid or info.uid == 0 or not scripts.Friend.IsBlack(info.uid) then
                 table.insert(all_infos, info)
             end
+        end
+        for _, info in ipairs(system_infos) do
+            table.insert(all_infos, info)
         end
         if #all_infos > 0 then
             table.sort(all_infos, function(a, b)
