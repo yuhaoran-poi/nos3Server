@@ -28,6 +28,7 @@ local PTYPE_C2S = GameDef.PTYPE_C2S
 ---@field scripts user_scripts
 local context = {
     uid = 0,
+    match_id = nil,
     play_ds_node = {},
     lock_item_role = 0,
     last_send_sale_mail_ts = 0,
@@ -61,6 +62,24 @@ end
 
 local econ_lock = queue()
 local econ_active = 0
+
+--- 在内部 Lua RPC（如 PVPVE EscrowDeductTicket/Refund/PrepareSquadMember）中复用真实资产队列锁
+---@param fn fun(): any
+---@return boolean ok, any res
+function context.with_econ_lock(fn)
+    if context.exiting then
+        return false, "exiting"
+    end
+    local scope <close> = econ_lock()
+    econ_active = econ_active + 1
+    local ok, res = pcall(fn)
+    econ_active = econ_active - 1
+    if not ok then
+        moon.error("[service_user] with_econ_lock err:", res)
+        return false, res
+    end
+    return true, res
+end
 
 --- 在 User.Exit 落盘销毁服务前调用：拒绝新的写资产 C2S 请求，并等待当前在途的
 --- econ_lock 协程执行完毕（最多等待 timeout_ms，避免外部超时请求永久挂死退服流程）
@@ -187,7 +206,23 @@ local STATE_MUTATE_ECON_CMDS = {
     PBGhostTakeOffEquipReqCmd = true,
     PBGhostWearSkinReqCmd = true,
     PBRefreshMonsterTagsReqCmd = true,
-    -- 宗门系统经济写操作 (持 econ_lock 串行防双花)
+    PBGhostSetBattleReqCmd = true,
+    PBGhostFeedQualityReqCmd = true,
+    PBGhostFuseReqCmd = true,
+    PBGhostLearnSkillBookReqCmd = true,
+    PBGhostRestoreLifeReqCmd = true,
+    PBGhostDecomposeReqCmd = true,
+    PBGhostLockOrRenameReqCmd = true,
+    PBGhostExpandBagReqCmd = true,
+    PBGhostGalleryOpReqCmd = true,
+    PBGhostSealToUrnReqCmd = true,
+    PBGhostActiveSkillSwitchReqCmd = true,
+    PBGhostMergeBookReqCmd = true,
+    PBGhostArenaStartRunReqCmd = true,
+    PBGhostArenaShopOpReqCmd = true,
+    PBGhostArenaBattleRoundReqCmd = true,
+    PBGhostArenaPlaceBetReqCmd = true,
+    -- 宗门系统 V9.0 经济写操作 (持 econ_lock 串行防双花)
     PBGuildCreateGuildReqCmd = true,
     PBGuildModifyNameReqCmd = true,
     PBGuildModifyBadgeReqCmd = true,
@@ -199,6 +234,7 @@ local STATE_MUTATE_ECON_CMDS = {
     PBGuildBossEnterSoloReqCmd = true,
     PBGuildWarSignupReqCmd = true,
     PBGuildWarJoinBattleReqCmd = true,
+    -- 宗门系统 V11.2 经济写操作 (持 econ_lock 串行防双花)
     PBGuildSetSupplyStipendReqCmd = true,
     PBGuildClaimSupplyReqCmd = true,
     PBGuildClaimTeamAssistReqCmd = true,
@@ -208,7 +244,12 @@ local STATE_MUTATE_ECON_CMDS = {
     PBGuildDivinationDrawReqCmd = true,
     PBGuildDivinationInteractReqCmd = true,
     PBGuildDivinationClaimResonanceReqCmd = true,
+    PBGuildAssistUpgradeReqCmd = true,
+    PBGuildAnswerInviteReqCmd = true,
     PBClaimWeekRotationTierReqCmd = true,
+    -- PVPVE 匹配写操作（持 econ_lock 串行防双花/并发换装）
+    PBPvpveStartMatchReqCmd = true,
+    PBPvpveCancelMatchReqCmd = true,
 }
 
 moon.raw_dispatch("C2S", function(msg)

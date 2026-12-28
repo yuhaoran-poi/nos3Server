@@ -84,6 +84,56 @@ message PBSpaceRing
 	repeated PBTag	ability_tag	= 7;	//能力词条
 }
 
+// 诡器（灵宠系统新装备，人类角色槽位11，结构对齐SpaceRing）
+message PBGhostRelic
+{
+	int32		cur_durability = 1;	//当前耐久度
+	int32		strong_value = 2;	//当前坚固值
+	int32		tabooword_id	= 3;	//讳字id
+	int32		light_cnt	= 4;	//开光次数
+	int32		repair_strong_cnt	= 5;	//修理坚固值次数
+	repeated PBTag	tags	= 6;	//随机词条id (AllTag 200001..200017)
+	repeated PBTag	ability_tag	= 7;	//预留能力词条
+}
+
+// 灵宠被动技能实例
+message PBGhostPassiveSkill
+{
+	int32	book_item_id	= 1;	//对应技能书ID (95011..95227)
+	int32	attr_group	= 2;	//属性组推导值
+	int32	tier		= 3;	//品质档(1灰..7粉)
+}
+
+// 灵宠四项独立万分比继承率(5000..20000)
+message PBGhostInheritRates
+{
+	int32	health_rate	= 1;	//生命继承率
+	int32	atk_rate	= 2;	//攻击继承率
+	int32	yangqi_rate	= 3;	//阳气(削韧)继承率
+	int32	def_rate	= 4;	//正气防御继承率
+}
+
+// 封灵魂瓮携带的灵宠快照(置于item.proto避免与ghost.proto循环import)
+message PBSealedGhost
+{
+	int32				config_id		= 1;	//灵宠模板ID(1017000..1017014)
+	int64				uniqid			= 2;	//原灵宠唯一ID
+	int32				quality			= 3;	//品阶(1凡..7不朽)
+	int32				life			= 4;	//当前阴寿
+	int32				max_life		= 5;	//阴寿上限
+	int32				trade_cnt		= 6;	//剩余可交易次数
+	bool				is_locked		= 7;	//是否锁定
+	string				nick_name		= 8;	//昵称
+	int32				skin_id			= 9;	//封灵时强制清零为0
+	int32				nature			= 10;	//性格ID(0..47)
+	int32				unlocked_passive_slots	= 11;	//已解锁被动槽位
+	PBGhostInheritRates		inherit_rates		= 12;	//四项继承率
+	repeated PBGhostPassiveSkill	pet_passives		= 13;	//已打被动技能列表
+	repeated int32			equipped_active_skills	= 14;	//已装备主动技ID
+	bool				is_variant		= 15;	//是否变异灵宠(仅+2被动槽不加资质)
+	int64				exp			= 16;	//当前品阶经验
+}
+
 // 古董
 message PBAntique
 {
@@ -113,6 +163,8 @@ message PBItemSpecial
 	PBDiagramsCard	diagrams_item	= 3;
 	PBAntique	antique_item		= 4;
 	PBSpaceRing space_ring	= 5;
+	PBSealedGhost sealed_ghost	= 6;	//封灵魂瓮(882001..882005)
+	PBGhostRelic ghost_relic	= 7;	//诡器新装备(640001..640006)
 }
 
 message PBItemData
@@ -233,6 +285,7 @@ message PBUserImage
 	map<int32, PBImage> space_ring_image	= 6;	//空间戒指图鉴		有key则执行覆盖
 	map<int32, int32>	item_wear_skin		= 7;	//道具皮肤佩戴
 	map<int32, int64>	composite_formula	= 8;	//合成配方
+	map<int32, PBImage>	ghost_relic_image	= 9;	//诡器图鉴 有key则执行覆盖
 }
 
 // 古董展柜

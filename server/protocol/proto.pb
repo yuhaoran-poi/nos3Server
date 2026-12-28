@@ -132,7 +132,7 @@ $PBBuyChosenTreasureChestTicketRspCmd
 box_id (RboxId
 
 ticket_num (R	ticketNumbproto3
-¸@
+≠K
 
 item.proto"@
 PBCoin
@@ -189,7 +189,48 @@ abilityTag"à
 repair_strong_cnt (RrepairStrongCnt
 tags (2.PBTagRtags'
 ability_tag (2.PBTagR
-abilityTag"‘
+abilityTag"â
+PBGhostRelic%
+cur_durability (RcurDurability!
+strong_value (RstrongValue!
+tabooword_id (RtaboowordId
+	light_cnt (RlightCnt*
+repair_strong_cnt (RrepairStrongCnt
+tags (2.PBTagRtags'
+ability_tag (2.PBTagR
+abilityTag"j
+PBGhostPassiveSkill 
+book_item_id (R
+bookItemId
+
+attr_group (R	attrGroup
+tier (Rtier"ç
+PBGhostInheritRates
+health_rate (R
+healthRate
+atk_rate (RatkRate
+yangqi_rate (R
+yangqiRate
+def_rate (RdefRate"¶
+PBSealedGhost
+	config_id (RconfigId
+uniqid (Runiqid
+quality (Rquality
+life (Rlife
+max_life (RmaxLife
+	trade_cnt (RtradeCnt
+	is_locked (RisLocked
+	nick_name (	RnickName
+skin_id	 (RskinId
+nature
+ (Rnature4
+unlocked_passive_slots (RunlockedPassiveSlots9
+inherit_rates (2.PBGhostInheritRatesRinheritRates7
+pet_passives (2.PBGhostPassiveSkillRpetPassives4
+equipped_active_skills (RequippedActiveSkills
+
+is_variant (R	isVariant
+exp (Rexp"‘
 	PBAntique
 quality (Rquality
 price (2.PBCoinRprice.
@@ -203,7 +244,7 @@ abilityTag"‘
 
 item_count (R	itemCount
 	item_type (RitemType
-	trade_cnt (RtradeCnt"˚
+	trade_cnt (RtradeCnt"ﬁ
 PBItemSpecial+
 
 durab_item (2.PBDurabItemR	durabItem+
@@ -213,7 +254,10 @@ magic_item (2.PBMagicItemR	magicItem4
 antique_item (2
 .PBAntiqueRantiqueItem+
 
-space_ring (2.PBSpaceRingR	spaceRing"¶
+space_ring (2.PBSpaceRingR	spaceRing1
+sealed_ghost (2.PBSealedGhostRsealedGhost.
+ghost_relic (2.PBGhostRelicR
+ghostRelic"¶
 
 PBItemData
 itype (Ritype.
@@ -301,7 +345,8 @@ skin_image (2 .PBSkinImageGroup.SkinImageEntryR	skinImageJ
 formula_group (2!.PBFormulaGroup.FormulaGroupEntryRformulaGroup?
 FormulaGroupEntry
 key (Rkey
-value (Rvalue:8"∫	
+value (Rvalue:8"◊
+
 PBUserImage:
 
 item_image (2.PBUserImage.ItemImageEntryR	itemImageJ
@@ -312,7 +357,8 @@ item_image (2.PBUserImage.ItemImageEntryR	itemImageJ
 skin_image (2.PBUserImage.SkinImageEntryR	skinImageJ
 space_ring_image (2 .PBUserImage.SpaceRingImageEntryRspaceRingImageD
 item_wear_skin (2.PBUserImage.ItemWearSkinEntryRitemWearSkinO
-composite_formula (2".PBUserImage.CompositeFormulaEntryRcompositeFormulaF
+composite_formula (2".PBUserImage.CompositeFormulaEntryRcompositeFormulaM
+ghost_relic_image	 (2!.PBUserImage.GhostRelicImageEntryRghostRelicImageF
 ItemImageEntry
 key (Rkey
 value (2.PBImageRvalue:8K
@@ -336,7 +382,10 @@ skin_image (2.PBUserImage.SkinImageEntryR	skinImageJ
 value (Rvalue:8C
 CompositeFormulaEntry
 key (Rkey
-value (Rvalue:8"˚
+value (Rvalue:8L
+GhostRelicImageEntry
+key (Rkey
+value (2.PBImageRvalue:8"˚
 PBAntiqueShowcaseData
 showcase_id (R
 showcaseId
@@ -652,12 +701,12 @@ login_data (2.PBDSLoginDataR	loginData"f
 queue_waiting (RqueueWaiting
 code (Rcode
 error (	Rerrorbproto3
-˛
+‘>
 ghost.proto
 item.proto"I
 PBSimpleGhostData
 	config_id (RconfigId
-skin_id (RskinId"¢
+skin_id (RskinId"˜
 PBGhostData
 	config_id (RconfigId
 uniqid (Runiqid
@@ -668,10 +717,38 @@ star_level (R	starLevel
 passive_skills (2.PBSkillRpassiveSkills-
 active_skills (2.PBSkillRactiveSkills"
 attrs (2.PBAttributeRattrs
-nature	 (RnatureL
+nature	 (Rnature
+quality
+ (Rquality
+life (Rlife
+max_life (RmaxLife
+	trade_cnt (RtradeCnt
+	is_locked (RisLocked
+	nick_name (	RnickName
+skin_id (RskinId4
+unlocked_passive_slots (RunlockedPassiveSlots9
+inherit_rates (2.PBGhostInheritRatesRinheritRates7
+pet_passives (2.PBGhostPassiveSkillRpetPassives4
+equipped_active_skills (RequippedActiveSkills
+	pet_state (RpetState
+
+is_variant (R	isVariantL
 DigramsCardsEntry
 key (Rkey!
-value (2.PBItemDataRvalue:8"¬
+value (2.PBItemDataRvalue:8"Ñ
+PBGhostHallSlot
+slot_id (RslotId!
+ghost_uniqid (RghostUniqid
+mode (Rmode
+start_ts (RstartTs$
+last_settle_ts (RlastSettleTs"
+patrol_end_ts (RpatrolEndTs&
+patrol_tier_idx (RpatrolTierIdx!
+daily_healed (RdailyHealed#
+daily_incense	 (RdailyIncense&
+daily_reset_ymd
+ (RdailyResetYmd$
+incense_end_ts (RincenseEndTs"¬
 PBGhostImage
 	config_id (RconfigId
 
@@ -682,14 +759,20 @@ star_level (R	starLevel
 skinIdList"
 star_fail_cnt (RstarFailCnt"+
 PBMonsterTags
-tags (2.PBTagRtags"¬
+tags (2.PBTagRtags"ˇ
 PBUserGhostDatas&
 battle_ghost_id (RbattleGhostId.
 battle_ghost_uniqid (RbattleGhostUniqid?
 
 ghost_list (2 .PBUserGhostDatas.GhostListEntryR	ghostListO
 ghost_image_list (2%.PBUserGhostDatas.GhostImageListEntryRghostImageListR
-mode_monster_tags (2&.PBUserGhostDatas.ModeMonsterTagsEntryRmodeMonsterTagsJ
+mode_monster_tags (2&.PBUserGhostDatas.ModeMonsterTagsEntryRmodeMonsterTags!
+bag_capacity (RbagCapacity
+	expand_lv (RexpandLv*
+del_ghost_uniqids (RdelGhostUniqidsH
+gallery_slots	 (2#.PBUserGhostDatas.GallerySlotsEntryRgallerySlots2
+unlocked_gallery_slot
+ (RunlockedGallerySlotJ
 GhostListEntry
 key (Rkey"
 value (2.PBGhostDataRvalue:8P
@@ -698,7 +781,10 @@ ghost_list (2 .PBUserGhostDatas.GhostListEntryR	ghostListO
 value (2.PBGhostImageRvalue:8R
 ModeMonsterTagsEntry
 key (Rkey$
-value (2.PBMonsterTagsRvalue:8"Ä
+value (2.PBMonsterTagsRvalue:8Q
+GallerySlotsEntry
+key (Rkey&
+value (2.PBGhostHallSlotRvalue:8"Ä
 PBGourd
 gourd_id (RgourdId
 	nick_name (	RnickName
@@ -778,15 +864,145 @@ takeoffIdx"e
 error (	Rerror
 uid (Ruid,
 mode_difficulty_id (RmodeDifficultyId)
-now_tags (2.PBMonsterTagsRnowTagsbproto3
-´	
+now_tags (2.PBMonsterTagsRnowTags"M
+PBGhostSetBattleReqCmd
+uid (Ruid!
+ghost_uniqid (RghostUniqid"ö
+PBGhostSetBattleRspCmd
+code (Rcode
+error (	Rerror.
+battle_ghost_uniqid (RbattleGhostUniqid&
+battle_ghost_id (RbattleGhostId"ë
+PBGhostFeedQualityReqCmd
+uid (Ruid
+main_uniqid (R
+mainUniqid!
+food_uniqids (RfoodUniqids
+urn_uniqids (R
+urnUniqids"q
+PBGhostFeedQualityRspCmd
+code (Rcode
+error (	Rerror+
+
+main_ghost (2.PBGhostDataR	mainGhost"e
+PBGhostFuseReqCmd
+uid (Ruid
+main_uniqid (R
+mainUniqid
+
+sub_uniqid (R	subUniqid"j
+PBGhostFuseRspCmd
+code (Rcode
+error (	Rerror+
+
+main_ghost (2.PBGhostDataR	mainGhost"†
+PBGhostLearnSkillBookReqCmd
+uid (Ruid!
+ghost_uniqid (RghostUniqid 
+book_item_id (R
+bookItemId*
+lock_slot_indices (RlockSlotIndices"ê
+PBGhostLearnSkillBookRspCmd
+code (Rcode
+error (	Rerror"
+ghost (2.PBGhostDataRghost#
+replaced_slot (RreplacedSlot"á
+PBGhostRestoreLifeReqCmd
+uid (Ruid!
+ghost_uniqid (RghostUniqid
+item_id (RitemId
+
+item_count (R	itemCount"h
+PBGhostRestoreLifeRspCmd
+code (Rcode
+error (	Rerror"
+ghost (2.PBGhostDataRghost"p
+PBGhostDecomposeReqCmd
+uid (Ruid#
+ghost_uniqids (RghostUniqids
+urn_uniqids (R
+urnUniqids"æ
+PBGhostDecomposeRspCmd
+code (Rcode
+error (	Rerror>
+rewards (2$.PBGhostDecomposeRspCmd.RewardsEntryRrewards:
+RewardsEntry
+key (Rkey
+value (Rvalue:8"ö
+PBGhostLockOrRenameReqCmd
+uid (Ruid!
+ghost_uniqid (RghostUniqid
+op (Rop
+	is_locked (RisLocked
+	nick_name (	RnickName"i
+PBGhostLockOrRenameRspCmd
+code (Rcode
+error (	Rerror"
+ghost (2.PBGhostDataRghost"*
+PBGhostExpandBagReqCmd
+uid (Ruid"Ç
+PBGhostExpandBagRspCmd
+code (Rcode
+error (	Rerror!
+bag_capacity (RbagCapacity
+	expand_lv (RexpandLv"û
+PBGhostGalleryOpReqCmd
+uid (Ruid
+op (Rop
+slot_id (RslotId!
+ghost_uniqid (RghostUniqid&
+patrol_tier_idx (RpatrolTierIdx"≠
+PBGhostGalleryOpRspCmd
+code (Rcode
+error (	Rerror2
+unlocked_gallery_slot (RunlockedGallerySlot8
+slots (2".PBGhostGalleryOpRspCmd.SlotsEntryRslots>
+rewards (2$.PBGhostGalleryOpRspCmd.RewardsEntryRrewards3
+updated_ghosts (2.PBGhostDataRupdatedGhostsJ
+
+SlotsEntry
+key (Rkey&
+value (2.PBGhostHallSlotRvalue:8:
+RewardsEntry
+key (Rkey
+value (Rvalue:8"M
+PBGhostSealToUrnReqCmd
+uid (Ruid!
+ghost_uniqid (RghostUniqid"î
+PBGhostSealToUrnRspCmd
+code (Rcode
+error (	Rerror(
+removed_ghost_id (RremovedGhostId&
+urn_item (2.PBItemDataRurnItem"r
+PBGhostActiveSkillSwitchReqCmd
+uid (Ruid!
+ghost_uniqid (RghostUniqid
+	skill_ids (RskillIds"n
+PBGhostActiveSkillSwitchRspCmd
+code (Rcode
+error (	Rerror"
+ghost (2.PBGhostDataRghost"≥
+PBGhostMergeBookReqCmd
+uid (RuidH
+book_counts (2'.PBGhostMergeBookReqCmd.BookCountsEntryR
+bookCounts=
+BookCountsEntry
+key (Rkey
+value (Rvalue:8"ç
+PBGhostMergeBookRspCmd
+code (Rcode
+error (	Rerror'
+new_book_item_id (RnewBookItemId 
+cost_coin_32 (R
+costCoin32bproto3
+¸
 common.protoghost.proto"ì
 PBMessagePack
 net_id (RnetId
 	broadcast (R	broadcast
 stub_id (RstubId
 msg_type (RmsgType
-msg_body (RmsgBody"Ø
+msg_body (RmsgBody"Ä
 PBDsCreateData
 ds_id (RdsId
 chapter (Rchapter
@@ -801,8 +1017,23 @@ serverPort
 uids (Ruids:
 mode_monster_tags	 (2.PBMonsterTagsRmodeMonsterTagsM
 energy_paid_full
- (2#.PBDsCreateData.EnergyPaidFullEntryRenergyPaidFullA
+ (2#.PBDsCreateData.EnergyPaidFullEntryRenergyPaidFullA
+uid_squad_id (2.PBDsCreateData.UidSquadIdEntryR
+uidSquadId 
+mode_rule_id (	R
+modeRuleId]
+safebox_max_weight_map (2(.PBDsCreateData.SafeboxMaxWeightMapEntryRsafeboxMaxWeightMapD
+uid_solo_flag (2 .PBDsCreateData.UidSoloFlagEntryRuidSoloFlagA
 EnergyPaidFullEntry
+key (Rkey
+value (Rvalue:8=
+UidSquadIdEntry
+key (Rkey
+value (Rvalue:8F
+SafeboxMaxWeightMapEntry
+key (Rkey
+value (Rvalue:8>
+UidSoloFlagEntry
 key (Rkey
 value (Rvalue:8"9
 PBPacketCmd*
@@ -1566,7 +1797,7 @@ scheme_idx (R	schemeIdx"í
 roleid (Rroleid
 
 scheme_idx (R	schemeIdxbproto3
-¸	
+¿
 grade.proto"§
 PBGradeData
 grade_id (RgradeId&
@@ -1586,12 +1817,16 @@ grade_data (2.PBGradeDataR	gradeData"Ñ
 highest_grade_score (RhighestGradeScore"h
 PBGradeShowInfo
 	season_id (RseasonId8
-grade_show_data (2.PBGradeShowDataRgradeShowData"…
+grade_show_data (2.PBGradeShowDataRgradeShowData"
 PBGradePlayerData"
 cur_season_id (RcurSeasonIdC
 grade_infos (2".PBGradePlayerData.GradeInfosEntryR
-gradeInfosK
+gradeInfosS
+pvpve_grade_infos (2'.PBGradePlayerData.PvpveGradeInfosEntryRpvpveGradeInfosK
 GradeInfosEntry
+key (Rkey"
+value (2.PBGradeInfoRvalue:8P
+PvpveGradeInfosEntry
 key (Rkey"
 value (2.PBGradeInfoRvalue:8"(
 PBGetGradeDataReqCmd
@@ -1602,10 +1837,11 @@ gradeInfosK
 uid (Ruid
 
 now_sys_ts (RnowSysTs>
-grade_player_data (2.PBGradePlayerDataRgradePlayerData"G
+grade_player_data (2.PBGradePlayerDataRgradePlayerData"d
 PBGetGradeRewardReqCmd
 uid (Ruid
-	level_ids (RlevelIds"Å
+	level_ids (RlevelIds
+	mode_type (RmodeType"Å
 PBGetGradeRewardRspCmd
 code (Rcode
 error (	Rerror
@@ -1861,13 +2097,13 @@ unlock_idx (R	unlockIdx"
 error (	Rerror
 uid (Ruid(
 	god_block (2.PBGodBlockRgodBlockbproto3
-∫L
+•N
 
 user.protocommon.proto
 item.proto	bag.proto
 role.protoghost.protograde.proto
 shop.protoaweitem.protoseason.proto
-gods.proto"⁄
+gods.proto"≈
 
 PBUserAttr
 uid (Ruid!
@@ -1915,11 +2151,18 @@ banTradeTs$
 guild_badge_char" (	RguildBadgeChar
 
 guild_duty# (R	guildDuty$
-guild_show_uid$ (RguildShowUid/
+guild_show_uid$ (RguildShowUid.
+safebox_active_tier% (RsafeboxActiveTierL
+safebox_expire_ts& (2 .PBUserAttr.SafeboxExpireTsEntryRsafeboxExpireTs'
+safebox_bag' (2.PBBagR
+safeboxBag/
 guild_badge_frame_id( (RguildBadgeFrameIdI
 BuffDatasEntry
 key (Rkey!
-value (2.PBBuffDataRvalue:8"/
+value (2.PBBuffDataRvalue:8B
+SafeboxExpireTsEntry
+key (Rkey
+value (Rvalue:8"/
 PBClientGetUsrSimInfoReqCmd
 uid (Ruid"z
 PBClientGetUsrSimInfoRspCmd
@@ -2971,12 +3214,13 @@ eRT_Donate
 eRT_AssistUpgrade
 eRT_JoinSettingChange
 eRT_ReserveDistributebproto3
-†J
+ÃU
 dsnode.protocommon.proto
 item.proto
 user.proto	bag.proto
 role.proto
-gods.protoaweitem.protoguild.proto"ú
+gods.protoaweitem.protoghost.protoguild.proto"‡
+
 PBGameChangeRoleInfo
 roleid (Rroleid 
 add_role_exp (R
@@ -2986,7 +3230,10 @@ addRoleExpb
 space_ring_durability (2..PBGameChangeRoleInfo.SpaceRingDurabilityEntryRspaceRingDurabilityM
 magic_item_exp (2'.PBGameChangeRoleInfo.MagicItemExpEntryRmagicItemExpV
 digrams_cards_exp (2*.PBGameChangeRoleInfo.DigramsCardsExpEntryRdigramsCardsExpM
-space_ring_exp (2'.PBGameChangeRoleInfo.SpaceRingExpEntryRspaceRingExpF
+space_ring_exp (2'.PBGameChangeRoleInfo.SpaceRingExpEntryRspaceRingExpe
+ghost_relic_durability	 (2/.PBGameChangeRoleInfo.GhostRelicDurabilityEntryRghostRelicDurabilityP
+ghost_relic_exp
+ (2(.PBGameChangeRoleInfo.GhostRelicExpEntryRghostRelicExpF
 MagicItemDurabilityEntry
 key (Rkey
 value (Rvalue:8I
@@ -3004,7 +3251,19 @@ addRoleExpb
 value (Rvalue:8?
 SpaceRingExpEntry
 key (Rkey
-value (Rvalue:8"r
+value (Rvalue:8G
+GhostRelicDurabilityEntry
+key (Rkey
+value (Rvalue:8@
+GhostRelicExpEntry
+key (Rkey
+value (Rvalue:8"ì
+PBGhostSettleChange!
+ghost_uniqid (RghostUniqid
+	life_cost (RlifeCost
+	death_cnt (RdeathCnt
+capture_cnt (R
+captureCnt"r
 PBInGameKillMonster
 
 monster_id (R	monsterId!
@@ -3019,7 +3278,7 @@ item_count (R	itemCount%
 open_cnt (RopenCnt
 pot_type (RpotType
 pot_quality (R
-potQuality"ˇ
+potQuality"ô
 PBGameSettle
 settle_data (	R
 settleData-
@@ -3071,11 +3330,24 @@ subTaskCnt&
 game_collect_items# (2#.PBGameSettle.GameCollectItemsEntryRgameCollectItemsQ
 game_consume_items$ (2#.PBGameSettle.GameConsumeItemsEntryRgameConsumeItemsK
 ghost_king_kills% (2!.PBGameSettle.GhostKingKillsEntryRghostKingKills
-	mode_tags& (RmodeTags-
+	mode_tags& (RmodeTags7
+ghost_change' (2.PBGhostSettleChangeRghostChange-
 guild_boss_team_dmg( (RguildBossTeamDmg(
 guild_boss_score) (RguildBossScore/
 guild_boss_break_cnt* (RguildBossBreakCnt-
-guild_boss_stay_sec+ (RguildBossStaySec?
+guild_boss_stay_sec+ (RguildBossStaySec
+	pvp_kills, (RpvpKills
+pvp_assists- (R
+pvpAssists*
+pvp_yangqi_breaks. (RpvpYangqiBreaks-
+loot_value_from_pvp/ (RlootValueFromPvp
+
+squad_rank0 (R	squadRank"
+is_solo_entry1 (RisSoloEntry+
+durability_capped2 (RdurabilityCapped-
+pvp_net_booty_value3 (RpvpNetBootyValue'
+safebox_bag4 (2.PBBagR
+safeboxBag?
 GameMissionsEntry
 key (Rkey
 value (Rvalue:8F
@@ -3279,7 +3551,28 @@ buff_datas (2,.PBGetDsUserAccountBuffRspCmd.BuffDatasEntryR	buffDatasI
 uid (Ruid2
 player_settle (2.PBGameSettleRplayerSettle
 
-settle_str (	R	settleStr"N
+settle_str (	R	settleStr"O
+PBGetDsUserBattleGhostReqCmd
+dsid (Rdsid
+	quest_uid (RquestUid"—
+PBGetDsUserBattleGhostRspCmd
+code (Rcode
+error (	Rerror
+dsid (Rdsid
+	quest_uid (RquestUid/
+battle_ghost (2.PBGhostDataRbattleGhost%
+
+relic_tags (2.PBTagR	relicTags"û
+PBDsGhostArenaSettleReqCmd
+dsid (Rdsid
+uid (Ruid
+	ticket_id (RticketId
+winner (Rwinner%
+duration_ticks (RdurationTicks"c
+PBDsGhostArenaSettleRspCmd
+code (Rcode
+error (	Rerror
+	ticket_id (RticketId"N
 PBGetDsUserGuildSkillReqCmd
 dsid (Rdsid
 	quest_uid (RquestUid"Æ
@@ -3476,6 +3769,292 @@ group_name (	R	groupName"í
 group_id (RgroupId
 
 group_name (	R	groupNamebproto3
+◊;
+ghost_arena.proto"Õ
+PBArenaPieceInst
+inst_id (RinstId
+piece_id (RpieceId
+star (Rstar
+row (Rrow
+col (Rcol
+rot (Rrot
+stacks (Rstacks#
+absorbed_json (	RabsorbedJson"®
+PBArenaPetSlot!
+ghost_uniqid (RghostUniqid
+	config_id (RconfigId
+row (Rrow
+col (Rcol
+slot_idx (RslotIdx
+is_core (RisCore"õ
+PBArenaShopItem
+slot_idx (RslotIdx
+piece_id (RpieceId
+cost (Rcost
+locked (Rlocked&
+is_black_market (RisBlackMarket"À
+PBArenaRunState
+run_id (RrunId
+round (Rround
+wins (Rwins
+lives (Rlives
+gold (Rgold
+unlock_mask (R
+unlockMask%
+pending_expand (RpendingExpand&
+weekly_affix_id (RweeklyAffixId#
+pets	 (2.PBArenaPetSlotRpets)
+pieces
+ (2.PBArenaPieceInstRpieces$
+shop (2.PBArenaShopItemRshop
+	talent_id (RtalentId 
+mid_event_id (R
+midEventId$
+mid_event_done (RmidEventDone'
+pending_choices (RpendingChoices
+	core_slot (RcoreSlot
+talisman_id (R
+talismanId
+active_wish (R
+activeWish
+streak (Rstreak!
+free_refresh (RfreeRefresh
+
+in_endless (R	inEndless#
+treasure_done (RtreasureDone*
+free_rerolls_left (RfreeRerollsLeft*
+pending_r5_choice (RpendingR5Choice#
+endless_stage (RendlessStage"Ö
+PBArenaReplayFrame
+tick (Rtick
+ev_type (RevType
+src_idx (RsrcIdx
+dst_idx (RdstIdx
+val (Rval"µ
+PBArenaReplayRecord
+	replay_id (RreplayId
+ts (Rts
+round (Rround
+winner (Rwinner%
+duration_ticks (RdurationTicks
+opp_name (	RoppName(
+my_pets (2.PBArenaPetSlotRmyPets*
+opp_pets (2.PBArenaPetSlotRoppPets+
+frames	 (2.PBArenaReplayFrameRframes"*
+PBGhostArenaInfoReqCmd
+uid (Ruid"ı
+PBGhostArenaInfoRspCmd
+code (Rcode
+error (	Rerror
+enabled (Renabled
+score (Rscore*
+daily_reward_used (RdailyRewardUsed&
+weekly_affix_id (RweeklyAffixId-
+	run_state (2.PBArenaRunStateRrunState"â
+PBGhostArenaStartRunReqCmd
+uid (Ruid
+pet_uniqids (R
+petUniqids
+	pet_slots (RpetSlots
+	core_slot (RcoreSlot"u
+PBGhostArenaStartRunRspCmd
+code (Rcode
+error (	Rerror-
+	run_state (2.PBArenaRunStateRrunState"¡
+PBGhostArenaShopOpReqCmd
+uid (Ruid
+op (Rop
+arg1 (Rarg1
+arg2 (Rarg2
+arg3 (Rarg3
+arg4 (Rarg4
+inst_id (RinstId
+	inst_id_b (RinstIdB"£
+PBGhostArenaShopOpRspCmd
+code (Rcode
+error (	Rerror-
+	run_state (2.PBArenaRunStateRrunState.
+settled_score_delta (RsettledScoreDelta"´
+PBArenaUnitMod
+slot_idx (RslotIdx
+	config_id (RconfigId
+row (Rrow
+col (Rcol
+quality (Rquality
+
+is_variant (R	isVariant
+max_hp (RmaxHp
+atk (Ratk
+armor	 (Rarmor
+
+atk_spd_pm
+ (RatkSpdPm
+init_shield (R
+initShield
+
+reflect_pm (R	reflectPm!
+lifesteal_pm (RlifestealPm
+
+heal_in_pm (RhealInPm
+dmg_down_pm (R	dmgDownPm
+	cc_red_pm (RccRedPm
+	cd_red_pm (RcdRedPm
+
+revive_cnt (R	reviveCnt 
+revive_hp_pm (R
+reviveHpPm
+thunder_pct (R
+thunderPct*
+thunder_period_ms (RthunderPeriodMs#
+poison_stacks (RpoisonStacks"
+poison_dps_pm (RpoisonDpsPm
+heal_pct (RhealPct$
+heal_period_ms (RhealPeriodMs
+bind_ms (RbindMs
+
+silence_ms (R	silenceMs'
+on_skill_heal_pm (RonSkillHealPm+
+on_skill_shield_pm (RonSkillShieldPm-
+on_skill_thunder_pm (RonSkillThunderPm
+def_flat (RdefFlat%
+armor_piercing  (RarmorPiercing!
+armor_ignore! (RarmorIgnore
+	crit_prob" (RcritProb
+crit_dmg# (RcritDmg
+crit_res$ (RcritRes 
+crit_dmg_res% (R
+critDmgRes
+wx_atk& (RwxAtk
+wx_def' (RwxDef
+	final_pct( (RfinalPct
+	taken_pct) (RtakenPct&
+taken_enemy_pct* (RtakenEnemyPct
+exec_pct+ (RexecPct
+hp_regen_pm, (R	hpRegenPm&
+damage_share_pm- (RdamageSharePm
+is_core. (RisCore
+race_id/ (RraceId%
+personality_id0 (RpersonalityId)
+start_hp_loss_pct1 (RstartHpLossPct(
+has_revive6_ramp2 (RhasRevive6Ramp"ñ
+PBArenaBattleTicket
+	ticket_id (RticketId
+uid (Ruid
+run_id (RrunId
+round (Rround(
+max_duration_sec (RmaxDurationSec(
+frenzy_start_sec (RfrenzyStartSec+
+frenzy_dmg_per_sec (RfrenzyDmgPerSec
+opp_name (	RoppName*
+my_units	 (2.PBArenaUnitModRmyUnits,
+	opp_units
+ (2.PBArenaUnitModRoppUnits
+sign_ts (RsignTs&
+is_public_stage (RisPublicStage 
+bet_prep_sec (R
+betPrepSec
+talisman_id (R
+talismanId0
+extra_talisman_casts (RextraTalismanCasts
+qi_speed_pm (R	qiSpeedPm)
+fabao_dmg_mult_pm (RfabaoDmgMultPm%
+artifacts_json (	RartifactsJson,
+opp_artifacts_json (	RoppArtifactsJson0
+opp_fabao_dmg_mult_pm (RoppFabaoDmgMultPm&
+opp_talisman_id (RoppTalismanId7
+opp_extra_talisman_casts (RoppExtraTalismanCasts%
+opp_qi_speed_pm (RoppQiSpeedPm
+
+sign_token (	R	signToken"1
+PBGhostArenaBattleRoundReqCmd
+uid (Ruid"›
+PBGhostArenaBattleRoundRspCmd
+code (Rcode
+error (	Rerror!
+run_finished (RrunFinished
+score_delta (R
+scoreDeltaE
+rewards (2+.PBGhostArenaBattleRoundRspCmd.RewardsEntryRrewards,
+replay (2.PBArenaReplayRecordRreplay-
+	run_state (2.PBArenaRunStateRrunState9
+battle_ticket (2.PBArenaBattleTicketRbattleTicket
+queued	 (Rqueued
+	queue_pos
+ (RqueuePos:
+RewardsEntry
+key (Rkey
+value (Rvalue:8"œ
+PBGhostArenaSettleSyncCmd
+code (Rcode!
+run_finished (RrunFinished
+score_delta (R
+scoreDeltaA
+rewards (2'.PBGhostArenaSettleSyncCmd.RewardsEntryRrewards,
+replay (2.PBArenaReplayRecordRreplay-
+	run_state (2.PBArenaRunStateRrunState:
+RewardsEntry
+key (Rkey
+value (Rvalue:8"I
+PBGhostArenaReplayReqCmd
+uid (Ruid
+	replay_id (RreplayId"n
+PBGhostArenaReplayRspCmd
+code (Rcode
+error (	Rerror(
+list (2.PBArenaReplayRecordRlist"∆
+PBArenaPublicStageInfo
+	ticket_id (RticketId
+host_uid (RhostUid
+	host_name (	RhostName
+opp_name (	RoppName
+round (Rround
+phase (Rphase 
+bet_close_ts (R
+betCloseTs
+
+pool_side1 (R	poolSide1
+
+pool_side2	 (R	poolSide2 
+bettor_cnt_1
+ (R
+bettorCnt1 
+bettor_cnt_2 (R
+bettorCnt2
+my_bet_side (R	myBetSide"
+my_bet_amount (RmyBetAmount*
+my_units (2.PBArenaUnitModRmyUnits,
+	opp_units (2.PBArenaUnitModRoppUnits$
+daily_bet_used (RdailyBetUsed(
+daily_net_profit (RdailyNetProfit"1
+PBGhostArenaPublicStageReqCmd
+uid (Ruid"¢
+PBGhostArenaPublicStageRspCmd
+code (Rcode
+error (	Rerror
+bet_enabled (R
+betEnabled6
+
+stage_info (2.PBArenaPublicStageInfoR	stageInfo"s
+PBGhostArenaPlaceBetReqCmd
+uid (Ruid
+	ticket_id (RticketId
+side (Rside
+tier (Rtier"ñ
+PBGhostArenaPlaceBetRspCmd
+code (Rcode
+error (	Rerror
+amount (Ramount6
+
+stage_info (2.PBArenaPublicStageInfoR	stageInfo"Î
+PBGhostArenaBetSettleSyncCmd
+	ticket_id (RticketId
+winner (Rwinner
+bet_side (RbetSide
+
+bet_amount (R	betAmount
+payout (Rpayout(
+host_cheer_bonus (RhostCheerBonus
+refunded (Rrefundedbproto3
 Ù
 guild_war.proto"Ò
 PBGuildWarFactionState
@@ -3949,6 +4528,97 @@ period_ids (R	periodIds%
 vitality_type (RvitalityType
 	award_ids (RawardIds%
 total_vitality (RtotalVitalitybproto3
+Í
+pvpve_match.proto
+item.proto"ú
+PBPvpveStartMatchReqCmd
+uid (Ruid
+chapter (Rchapter
+
+difficulty (R
+difficulty
+
+allow_fill (R	allowFill
+roomid (Rroomid"∑
+PBPvpveStartMatchRspCmd
+code (Rcode
+error (	Rerror
+	ticket_id (	RticketId
+pool_id (	RpoolId$
+is_newbie_pool (RisNewbiePool
+roomid (Rroomid"D
+PBPvpveCancelMatchReqCmd
+uid (Ruid
+roomid (Rroomid"D
+PBPvpveCancelMatchRspCmd
+code (Rcode
+error (	Rerror"ˆ
+PBPvpveMatchStateSyncCmd
+state (Rstate
+pool_id (	RpoolId
+wait_sec (RwaitSec#
+countdown_sec (RcountdownSec
+match_id (RmatchId
+squad_id (RsquadId
+reason (	Rreason
+
+queue_hint (	R	queueHint"-
+PBPvpveGetMatchInfoReqCmd
+uid (Ruid"”
+PBPvpveGetMatchInfoRspCmd
+code (Rcode
+error (	Rerror
+is_open (RisOpen 
+next_open_ts (R
+nextOpenTs"
+stop_match_ts (RstopMatchTs
+	cur_state (RcurState
+pool_id (	RpoolId
+match_id (RmatchId*
+pvpve_grade_score	 (RpvpveGradeScore0
+pvpve_matches_played
+ (RpvpveMatchesPlayed"â
+PBPvpveSafeBoxTierInfo
+tier_id (RtierId
+
+max_weight (R	maxWeight
+unlocked (Runlocked
+	expire_ts (RexpireTs",
+PBPvpveSafeBoxInfoReqCmd
+uid (Ruid"≠
+PBPvpveSafeBoxInfoRspCmd
+code (Rcode
+error (	Rerror
+active_tier (R
+activeTier
+
+max_weight (R	maxWeight
+used_weight (R
+usedWeight4
+is_overweight_readonly (RisOverweightReadonly-
+tiers (2.PBPvpveSafeBoxTierInfoRtiers!
+items (2.PBItemDataRitems"¨
+PBPvpveSafeBoxOpReqCmd
+uid (Ruid
+op_type (RopType
+src_bag (	RsrcBag
+src_pos (RsrcPos
+count (Rcount
+target_tier (R
+targetTier"ƒ
+PBPvpveSafeBoxOpRspCmd
+code (Rcode
+error (	Rerror
+op_type (RopType
+active_tier (R
+activeTier
+
+max_weight (R	maxWeight
+used_weight (R
+usedWeight4
+is_overweight_readonly (RisOverweightReadonly-
+tiers (2.PBPvpveSafeBoxTierInfoRtiers!
+items	 (2.PBItemDataRitemsbproto3
 ©
 
 rank.proto"ñ

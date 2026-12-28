@@ -1,0 +1,303 @@
+syntax = "proto3";
+
+// 独立解耦模块：斗灵台 3v3「4×4 八卦阵盘」异步拼格子协议
+// 由 CommonConfig 134 (Pet_ArenaEnable) 总开关门控
+
+message PBArenaPieceInst {
+    int64 inst_id       = 1; // Run内唯一实例ID
+    int32 piece_id      = 2; // GhostArenaPiece.id (1001..2013)
+    int32 star          = 3; // 1..3
+    int32 row           = 4; // 0..3 (-1=盘外暂存备战槽)
+    int32 col           = 5; // 0..5 (备战槽时存槽位索引0..3)
+    int32 rot           = 6; // 0..3 (顺时针90°旋转次数)
+    int32 stacks        = 7; // v2.0: 浊煞内丹养丹层数(0..6)
+    string absorbed_json = 8; // v2.0: 浊煞内丹已吞噬尸料属性JSON
+}
+
+message PBArenaPetSlot {
+    int64 ghost_uniqid = 1; // 0=新手体验游魂
+    int32 config_id    = 2; // 1017000..1017014
+    int32 row          = 3; // 0..3
+    int32 col          = 4; // 0..3
+    int32 slot_idx     = 5; // v2.0: 3D 6战术位(0..2前排, 3..5后排)
+    bool  is_core      = 6; // v2.0: 是否阵眼主将
+}
+
+message PBArenaShopItem {
+    int32 slot_idx        = 1; // 0..3
+    int32 piece_id        = 2; // 0=已售出
+    int32 cost            = 3;
+    bool  locked          = 4;
+    bool  is_black_market = 5; // v2.0: 黑市半价货(附带不可售业障死灰)
+}
+
+message PBArenaRunState {
+    int64 run_id                   = 1;
+    int32 round                    = 2;
+    int32 wins                     = 3;
+    int32 lives                    = 4;
+    int32 gold                     = 5;
+    int32 unlock_mask              = 6;  // v2.0: 24-bit 6×4 掩码 (bit = row*6 + col)
+    int32 pending_expand           = 7;  // 本轮待点亮外圈格数
+    int32 weekly_affix_id          = 8;  // 本周天时词缀 (301..303)
+    repeated PBArenaPetSlot   pets   = 9;
+    repeated PBArenaPieceInst pieces = 10;
+    repeated PBArenaShopItem  shop   = 11;
+    int32 talent_id                = 12; // 开局阴司秘卷 (101..106)
+    int32 mid_event_id             = 13; // 第3轮幽冥奇遇 (201..206)
+    bool  mid_event_done           = 14;
+    repeated int32 pending_choices = 15; // 待选3选1候选ID(秘卷/奇遇/藏宝阁)
+    int32 core_slot                = 16; // v2.0: 阵眼主将所在3D槽位(0..5)
+    int32 talisman_id              = 17; // v2.0: 御主锦囊符(1定身符/2霹雳弹/3回春符)
+    int32 active_wish              = 18; // v2.0: 香火祈愿(0无/1..6流派/7法宝/8尸料)
+    int32 streak                   = 19; // v2.0: 连胜(+) / 连败(-)
+    int32 free_refresh             = 20; // v2.0: 免费刷新剩余次数
+    bool  in_endless               = 21; // v2.0: 是否已踏入无尽论道 R6-R8
+    bool  treasure_done            = 22; // v2.0: R4 阴司藏宝阁是否已选
+    int32 free_rerolls_left        = 23; // v2.0: 今日剩余0战免费重开次数(/2)
+    bool  pending_r5_choice        = 24; // v2.0: 5胜封尊等待玩家二选一(见好就收/进无尽)
+    int32 endless_stage            = 25; // v2.0: 无尽独立场次(0=未进无尽, 1..3=R6/R7/R8)
+}
+
+message PBArenaReplayFrame {
+    int32 tick    = 1; // 200ms 步长
+    int32 ev_type = 2; // 1..11
+    int32 src_idx = 3; // 0..5 (0..2我方,3..5敌方)
+    int32 dst_idx = 4;
+    int32 val     = 5;
+}
+
+message PBArenaReplayRecord {
+    int64 replay_id                    = 1;
+    int64 ts                           = 2;
+    int32 round                        = 3;
+    int32 winner                       = 4; // 1=我方 2=敌方
+    int32 duration_ticks               = 5;
+    string opp_name                    = 6;
+    repeated PBArenaPetSlot my_pets    = 7;
+    repeated PBArenaPetSlot opp_pets   = 8;
+    repeated PBArenaReplayFrame frames = 9;
+}
+
+// 1. 拉取斗灵台总览及断点续玩状态
+message PBGhostArenaInfoReqCmd {
+    int64 uid = 1;
+}
+message PBGhostArenaInfoRspCmd {
+    int32 code                = 1;
+    string error              = 2;
+    bool  enabled             = 3;
+    int32 score               = 4;
+    int32 daily_reward_used   = 5; // 今日已领日常奖励局数(/3)
+    int32 weekly_affix_id     = 6;
+    PBArenaRunState run_state = 7;
+}
+
+// 2. 开启一局斗灵台 3v3 Run
+message PBGhostArenaStartRunReqCmd {
+    int64 uid                  = 1;
+    repeated int64 pet_uniqids = 2; // 长度<=3, 空缺传0补体验游魂
+    repeated int32 pet_slots   = 3; // v2.0: 对应3D 6战术位(0..5)
+    int32 core_slot            = 4; // v2.0: 阵眼主将槽位(0..5)
+}
+message PBGhostArenaStartRunRspCmd {
+    int32 code                = 1;
+    string error              = 2;
+    PBArenaRunState run_state = 3;
+}
+
+// 3. 整备期统一操作 (op=1买 2卖 3刷新 4锁 5移位旋转 6升星 7神兵合成 8扩格 9选秘卷 10选奇遇 11放弃 12祈愿 13切锦囊符 14选R4藏宝阁 15R5抉择 16调3D阵型与设阵眼 17一键整理)
+message PBGhostArenaShopOpReqCmd {
+    int64 uid         = 1;
+    int32 op          = 2;
+    int32 arg1        = 3; // shop_slot / inst_id_low / cell_idx / affix_id
+    int32 arg2        = 4; // row / rot / partner_inst_id
+    int32 arg3        = 5; // col
+    int32 arg4        = 6; // rot
+    int64 inst_id     = 7;
+    int64 inst_id_b   = 8;
+}
+message PBGhostArenaShopOpRspCmd {
+    int32 code                = 1;
+    string error              = 2;
+    PBArenaRunState run_state = 3;
+    int32 settled_score_delta = 4; // op=11放弃结算时返回
+}
+
+// 4. 提交本轮开战(服务端16-bit校验 + 预聚合8模板GAS参数 + 下发一次性BattleTicket给主城DS权威战斗)
+message PBArenaUnitMod {
+    int32 slot_idx           = 1; // 0..2我方, 3..5敌方
+    int32 config_id          = 2; // 1017000..1017014
+    int32 row                = 3;
+    int32 col                = 4;
+    int32 quality            = 5;
+    bool  is_variant         = 6;
+    int32 max_hp             = 7;
+    int32 atk                = 8;
+    int32 armor              = 9;
+    int32 atk_spd_pm         = 10; // 万分比(10000=1.0x)
+    int32 init_shield        = 11;
+    int32 reflect_pm         = 12;
+    int32 lifesteal_pm       = 13;
+    int32 heal_in_pm         = 14;
+    int32 dmg_down_pm        = 15;
+    int32 cc_red_pm          = 16;
+    int32 cd_red_pm          = 17;
+    int32 revive_cnt         = 18;
+    int32 revive_hp_pm       = 19;
+    int32 thunder_pct        = 20;
+    int32 thunder_period_ms  = 21;
+    int32 poison_stacks      = 22;
+    int32 poison_dps_pm      = 23;
+    int32 heal_pct           = 24;
+    int32 heal_period_ms     = 25;
+    int32 bind_ms            = 26;
+    int32 silence_ms         = 27;
+    int32 on_skill_heal_pm   = 28;
+    int32 on_skill_shield_pm = 29;
+    int32 on_skill_thunder_pm = 30;
+    // --- v2.0 官方角色面板属性字段 (Tag 31..48, 保留1..30兼容) ---
+    int32 def_flat           = 31; // 防御力
+    int32 armor_piercing     = 32; // 固定破甲
+    int32 armor_ignore       = 33; // 护甲穿透(%)
+    int32 crit_prob          = 34; // 攻击暴击率(%)
+    int32 crit_dmg           = 35; // 攻击爆伤(%)
+    int32 crit_res           = 36; // 暴击抗性(%)
+    int32 crit_dmg_res       = 37; // 暴伤减免(%)
+    int32 wx_atk             = 38; // 全属性攻击
+    int32 wx_def             = 39; // 全属性防御
+    int32 final_pct          = 40; // 全伤害加成(%)
+    int32 taken_pct          = 41; // 受到伤害(%)
+    int32 taken_enemy_pct    = 42; // 敌方受到伤害(%)
+    int32 exec_pct           = 43; // 半血斩杀(%)
+    int32 hp_regen_pm        = 44; // 生命回复万分比/秒
+    int32 damage_share_pm    = 45; // 锁魂玄铁链伤害分摊万分比(2200=22%)
+    bool  is_core            = 46; // 是否阵眼主将
+    int32 race_id            = 47; // 种族ID(1鬼/2尸/3恶/4怪/5魔/6妖)
+    int32 personality_id     = 48; // 性格ID(0..47)
+    int32 start_hp_loss_pct  = 49; // v2.0: 阵眼开场自扣生命上限百分比(如断头闸刀30/尸王玺20)
+    bool  has_revive6_ramp   = 50; // v2.0: 还魂续命6件每5s叠加+10%全伤害加成(上限6层)
+}
+
+message PBArenaBattleTicket {
+    int64 ticket_id                    = 1;
+    int64 uid                          = 2;
+    int64 run_id                       = 3;
+    int32 round                        = 4;
+    int32 max_duration_sec             = 5;
+    int32 frenzy_start_sec             = 6;
+    int32 frenzy_dmg_per_sec           = 7;
+    string opp_name                    = 8;
+    repeated PBArenaUnitMod my_units   = 9;
+    repeated PBArenaUnitMod opp_units  = 10;
+    int64 sign_ts                      = 11;
+    bool  is_public_stage              = 12; // v13.1: true=主城中心公开大台槽#0
+    int32 bet_prep_sec                 = 13; // v13.1: 公开大台亮相押注倒计时(默认15s)
+    // --- v2.0 斗灵台法宝与锦囊符字段 ---
+    int32 talisman_id                  = 14; // 御主锦囊符(1定身符/2霹雳弹/3回春符)
+    int32 extra_talisman_casts         = 15; // 天师法阵4件额外施放次数
+    int32 qi_speed_pm                  = 16; // 灵气蓄气速率万分比(10000=1.0x)
+    int32 fabao_dmg_mult_pm            = 17; // 法宝伤盾倍率万分比(10000=1.0x)
+    string artifacts_json              = 18; // 已激活法宝触发参数JSON数组
+    string opp_artifacts_json          = 19; // 敌方已激活法宝触发参数JSON数组
+    int32 opp_fabao_dmg_mult_pm        = 20; // 敌方法宝伤盾倍率万分比
+    int32 opp_talisman_id              = 21; // 敌方御主锦囊符(1定身符/2霹雳弹/3回春符)
+    int32 opp_extra_talisman_casts     = 22; // 敌方天师法阵4件额外施放次数
+    int32 opp_qi_speed_pm              = 23; // 敌方灵气蓄气速率万分比
+    string sign_token                  = 24; // 服务端下发 SHA1 签名，DS 强验票防篡改
+}
+
+message PBGhostArenaBattleRoundReqCmd {
+    int64 uid = 1;
+}
+message PBGhostArenaBattleRoundRspCmd {
+    int32 code                        = 1;
+    string error                      = 2;
+    bool  run_finished                = 3;
+    int32 score_delta                 = 4;
+    map<int32, int64> rewards         = 5;
+    PBArenaReplayRecord replay        = 6;
+    PBArenaRunState run_state         = 7;
+    PBArenaBattleTicket battle_ticket = 8; // v13: 主城DS权威开战一次性战票
+    bool  queued                      = 9; // v13: 12槽满排队中
+    int32 queue_pos                   = 10;
+}
+
+// 4b. 主城DS权威结算完成后服务端推送客户端
+message PBGhostArenaSettleSyncCmd {
+    int32 code                = 1;
+    bool  run_finished        = 2;
+    int32 score_delta         = 3;
+    map<int32, int64> rewards = 4;
+    PBArenaReplayRecord replay = 5;
+    PBArenaRunState run_state = 6;
+}
+
+// 5. 查询最近10场战报回放
+message PBGhostArenaReplayReqCmd {
+    int64 uid       = 1;
+    int64 replay_id = 2; // 0=列表摘要
+}
+message PBGhostArenaReplayRspCmd {
+    int32 code                          = 1;
+    string error                        = 2;
+    repeated PBArenaReplayRecord list   = 3;
+}
+
+// ==================== v13.1: 主城中心公开表演擂台(#0)与围观押注 ====================
+
+message PBArenaPublicStageInfo {
+    int64 ticket_id                   = 1;
+    int64 host_uid                    = 2;
+    string host_name                  = 3;
+    string opp_name                   = 4;
+    int32 round                       = 5;
+    int32 phase                       = 6; // 0=空闲 1=押注亮相期 2=战斗中
+    int64 bet_close_ts                = 7;
+    int64 pool_side1                  = 8;
+    int64 pool_side2                  = 9;
+    int32 bettor_cnt_1                = 10;
+    int32 bettor_cnt_2                = 11;
+    int32 my_bet_side                 = 12; // 0=未押 1=红方(擂主) 2=蓝方(对手)
+    int64 my_bet_amount               = 13;
+    repeated PBArenaUnitMod my_units  = 14;
+    repeated PBArenaUnitMod opp_units = 15;
+    int32 daily_bet_used              = 16;
+    int64 daily_net_profit            = 17;
+}
+
+// 6. 查询当前主城公开大台信息与彩池
+message PBGhostArenaPublicStageReqCmd {
+    int64 uid = 1;
+}
+message PBGhostArenaPublicStageRspCmd {
+    int32 code                        = 1;
+    string error                      = 2;
+    bool  bet_enabled                 = 3;
+    PBArenaPublicStageInfo stage_info = 4;
+}
+
+// 7. 围观押注 (Coin 1 灵币; tier: 1=10000, 2=50000, 3=100000)
+message PBGhostArenaPlaceBetReqCmd {
+    int64 uid       = 1;
+    int64 ticket_id = 2;
+    int32 side      = 3; // 1=红方(擂主) 2=蓝方(对手)
+    int32 tier      = 4; // 1/2/3
+}
+message PBGhostArenaPlaceBetRspCmd {
+    int32 code                        = 1;
+    string error                      = 2;
+    int64 amount                      = 3;
+    PBArenaPublicStageInfo stage_info = 4;
+}
+
+// 8. 押注结算推送 (动态彩池抽税5%, 单笔封顶4.0x, 单边空池全额退本)
+message PBGhostArenaBetSettleSyncCmd {
+    int64 ticket_id        = 1;
+    int32 winner           = 2;
+    int32 bet_side         = 3;
+    int64 bet_amount       = 4;
+    int64 payout           = 5;
+    int64 host_cheer_bonus = 6;
+    bool  refunded         = 7;
+}

@@ -2246,6 +2246,59 @@ function Bag.AddSpaceRing(bagType, baginfo, item_data, change_log)
     return ErrorCode.None
 end
 
+function Bag.AddGhostRelic(bagType, baginfo, item_data, change_log)
+    local itype = ItemDefine.GetItemType(item_data.common_info.config_id)
+    local errorCode, add_pos = Bag.AddUniqItem(bagType, baginfo, item_data, itype, change_log)
+    if errorCode ~= ErrorCode.None or not add_pos then
+        return errorCode
+    end
+
+    local new_itemdata = baginfo.items[add_pos]
+    if item_data.special_info and item_data.special_info.ghost_relic then
+        new_itemdata.special_info = table.copy(item_data.special_info, true)
+    else
+        new_itemdata.special_info = {
+            ghost_relic = ItemDef.newGhostRelic(),
+        }
+        local item_cfg = GameCfg.UniqueItem[item_data.common_info.config_id]
+        if item_cfg then
+            new_itemdata.special_info.ghost_relic.cur_durability = item_cfg.durability
+            new_itemdata.special_info.ghost_relic.strong_value = item_cfg.sturdy
+        end
+    end
+    if table.size(new_itemdata.special_info.ghost_relic.tags) == 0 then
+        local uniq_item_cfg = GameCfg.UniqueItem[item_data.common_info.config_id]
+        if uniq_item_cfg and uniq_item_cfg.default_entry and table.size(uniq_item_cfg.default_entry) > 0 then
+            for tag_id, tag_value in pairs(uniq_item_cfg.default_entry) do
+                table.insert(new_itemdata.special_info.ghost_relic.tags, {
+                    tag_id = tag_id,
+                    val = tag_value,
+                })
+            end
+        end
+    end
+
+    return ErrorCode.None
+end
+
+function Bag.AddSealedGhost(bagType, baginfo, item_data, change_log)
+    local itype = ItemDefine.GetItemType(item_data.common_info.config_id)
+    local errorCode, add_pos = Bag.AddUniqItem(bagType, baginfo, item_data, itype, change_log)
+    if errorCode ~= ErrorCode.None or not add_pos then
+        return errorCode
+    end
+
+    local new_itemdata = baginfo.items[add_pos]
+    if item_data.special_info and item_data.special_info.sealed_ghost then
+        new_itemdata.special_info = table.copy(item_data.special_info, true)
+    else
+        new_itemdata.special_info = {
+            sealed_ghost = ItemDef.newSealedGhost(),
+        }
+    end
+    return ErrorCode.None
+end
+
 function Bag.AddSkinCard(bagType, baginfo, item_data, change_log)
     local item_cfg = GameCfg.UniqueItem[item_data.common_info.config_id] -- 耐久度道具配置？
     if not item_cfg then
@@ -3055,6 +3108,10 @@ function Bag.AddItems(bagType, stack_item_datas, unstack_item_datas, change_log)
             err_code = Bag.AddAntique(bagType, baginfo, item_data, change_log[bagType])
         elseif item_small_type == ItemDefine.EItemSmallType.SpaceRing then
             err_code = Bag.AddSpaceRing(bagType, baginfo, item_data, change_log[bagType])
+        elseif item_small_type == ItemDefine.EItemSmallType.GhostRelic then
+            err_code = Bag.AddGhostRelic(bagType, baginfo, item_data, change_log[bagType])
+        elseif item_small_type == ItemDefine.EItemSmallType.SealedGhost then
+            err_code = Bag.AddSealedGhost(bagType, baginfo, item_data, change_log[bagType])
         elseif item_small_type == ItemDefine.EItemSmallType.SkinCard then
             err_code = Bag.AddSkinCard(bagType, baginfo, item_data, change_log[bagType])
         elseif item_small_type == ItemDefine.EItemSmallType.UniqueGift then
@@ -3473,6 +3530,8 @@ function Bag.GetUniqItemDurability(bagType, uniqid)
                 return ErrorCode.None, itemdata.special_info.antique_item.cur_durability
             elseif item_small_type == ItemDefine.EItemSmallType.SpaceRing then
                 return ErrorCode.None, itemdata.special_info.space_ring.cur_durability
+            elseif item_small_type == ItemDefine.EItemSmallType.GhostRelic then
+                return ErrorCode.None, itemdata.special_info.ghost_relic.cur_durability
             else
                 return ErrorCode.None, 0
             end
@@ -3605,6 +3664,11 @@ function Bag.InlayTabooWord(taboo_word_id, inlay_type, uniqid)
             or not item_data.special_info.space_ring then
             return ErrorCode.ItemNotExist
         end
+    elseif inlay_type == 4 then
+        if not item_data.special_info
+            or not item_data.special_info.ghost_relic then
+            return ErrorCode.ItemNotExist
+        end
     else
         return ErrorCode.InlayTypeInvalid
     end
@@ -3669,6 +3733,8 @@ function Bag.InlayTabooWord(taboo_word_id, inlay_type, uniqid)
         item_data.special_info.diagrams_item.tabooword_id = taboo_word_id
     elseif inlay_type == 3 then
         item_data.special_info.space_ring.tabooword_id = taboo_word_id
+    elseif inlay_type == 4 then
+        item_data.special_info.ghost_relic.tabooword_id = taboo_word_id
     end
 
     return ErrorCode.None, bag_change_log
@@ -3792,6 +3858,7 @@ function Bag.GetSpecialItemFromCommonItem(srcBagType, srcPos, item_id)
         and item_type ~= small_types.HumanDiagrams
         and item_type ~= small_types.GhostDiagrams
         and item_type ~= small_types.SpaceRing
+        and item_type ~= small_types.GhostRelic
         and item_type ~= small_types.Antique then
         return ErrorCode.ItemTypeMismatch
     end
@@ -3962,13 +4029,16 @@ function Bag.GMFinishAntiqueAndEquip()
         elseif item.itype == ItemDefine.EItemSmallType.MagicItem
             or item.itype == ItemDefine.EItemSmallType.HumanDiagrams
             or item.itype == ItemDefine.EItemSmallType.GhostDiagrams
-            or item.itype == ItemDefine.EItemSmallType.SpaceRing then
-            -- 装备类(法器/图纸/戒指): 开光满
+            or item.itype == ItemDefine.EItemSmallType.SpaceRing
+            or item.itype == ItemDefine.EItemSmallType.GhostRelic then
+            -- 装备类(法器/图纸/戒指/诡器): 开光满
             local si = nil
             if item.itype == ItemDefine.EItemSmallType.MagicItem then
                 si = item.special_info and item.special_info.magic_item
             elseif item.itype == ItemDefine.EItemSmallType.SpaceRing then
                 si = item.special_info and item.special_info.space_ring
+            elseif item.itype == ItemDefine.EItemSmallType.GhostRelic then
+                si = item.special_info and item.special_info.ghost_relic
             else
                 si = item.special_info and item.special_info.diagrams_item
             end
@@ -4052,6 +4122,14 @@ function Bag.Light(op_itemdata)
             cur_light_cnt = op_itemdata.special_info.space_ring.light_cnt
             cur_tags = op_itemdata.special_info.space_ring.tags
             cur_ability_tag = op_itemdata.special_info.space_ring.ability_tag
+        else
+            return ErrorCode.ItemNotExist
+        end
+    elseif op_itemdata.itype == ItemDefine.EItemSmallType.GhostRelic then
+        if op_itemdata.special_info and op_itemdata.special_info.ghost_relic then
+            cur_light_cnt = op_itemdata.special_info.ghost_relic.light_cnt
+            cur_tags = op_itemdata.special_info.ghost_relic.tags
+            cur_ability_tag = op_itemdata.special_info.ghost_relic.ability_tag
         else
             return ErrorCode.ItemNotExist
         end
@@ -4261,6 +4339,13 @@ function Bag.Light(op_itemdata)
             table.insert(op_itemdata.special_info.space_ring.ability_tag, new_tag)
         else
             table.insert(op_itemdata.special_info.space_ring.tags, new_tag)
+        end
+    elseif op_itemdata.itype == ItemDefine.EItemSmallType.GhostRelic then
+        op_itemdata.special_info.ghost_relic.light_cnt = cur_light_cnt + 1
+        if new_tag_id >= AbilityTagIdMin then
+            table.insert(op_itemdata.special_info.ghost_relic.ability_tag, new_tag)
+        else
+            table.insert(op_itemdata.special_info.ghost_relic.tags, new_tag)
         end
     else
         Bag.RollBackWithChange(change_log)

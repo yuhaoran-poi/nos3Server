@@ -158,6 +158,9 @@ local UserAttrType = {
     guild_badge_char = "guild_badge_char",
     guild_duty = "guild_duty",
     guild_show_uid = "guild_show_uid",
+    safebox_active_tier = "safebox_active_tier", -- [PVPVE] 乾坤匣当前启用档位(0/1/2)
+    safebox_expire_ts = "safebox_expire_ts", -- [PVPVE] 档位到期时间戳(unix秒, key=1/2)
+    safebox_bag = "safebox_bag", -- [PVPVE] 局外乾坤匣独立持久背包(纯负重无限滚动)
     guild_badge_frame_id = "guild_badge_frame_id", -- V11.2: 宗门多形态宗印边框ID
 }
 

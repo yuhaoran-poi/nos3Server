@@ -498,7 +498,8 @@ function User.GetUserDetails()
     }
     local details_data = User.GetOnlineUserAttr(details_fields)
     local role_data = scripts.Role.GetRoleInfo(details_data.cur_show_role.config_id)
-    local ghost_data = scripts.Ghost.GetGhostInfo(details_data.cur_show_ghost.config_id)
+    local ghost_bundle = scripts.Ghost.GetBattleGhostInfo()
+    local ghost_data = ghost_bundle and ghost_bundle.battle_ghost or nil
     local grade_show_infos = scripts.Grade.GetGradeShowInfos()
     local model_role_data = scripts.Role.GetRoleInfo(details_data.cur_model_role.config_id)
     local res = scripts.Bag.GetBagdata({ BagDef.BagType.Consume })
@@ -543,6 +544,12 @@ function User.InitCheckData()
     User.CheckAccountLevel()
     User.NotifyGameSettle()
     User.NotifyGameReturnItems()
+    if scripts.PvpveMatch and scripts.PvpveMatch.ClaimPendingRefunds then
+        scripts.PvpveMatch.ClaimPendingRefunds()
+    end
+    if scripts.PvpveMatch and scripts.PvpveMatch.RestoreSessionState then
+        scripts.PvpveMatch.RestoreSessionState()
+    end
     -- test
     scripts.Bill.CheckDLC()
     -- 注: 聊天历史消息推送在ChatProxy.Online(客户端Login的Online批次)触发,
@@ -687,7 +694,13 @@ end
 
 function User.InPlay(msg)
     moon.warn("User.InPlay roomid = ", msg.roomid)
-    if not context.roomid or context.roomid ~= msg.roomid then
+    local is_pvpve = msg.roomid and msg.roomid >= 100000001
+    if is_pvpve then
+        if not context.match_id or context.match_id ~= msg.roomid then
+            moon.error("User.InPlay match_id not match, roomid = ", msg.roomid)
+            return
+        end
+    elseif not context.roomid or context.roomid ~= msg.roomid then
         moon.error("User.InPlay roomid not match, roomid = ", msg.roomid)
         return
     end
@@ -708,6 +721,29 @@ end
 
 function User.OutPlay(out_data)
     moon.warn("User.OutPlay roomid = ", out_data.roomid)
+    local is_pvpve = out_data.roomid and out_data.roomid >= 100000001
+    if is_pvpve then
+        if not context.match_id or context.match_id ~= out_data.roomid then
+            moon.error("User.OutPlay match_id not match, roomid = ", out_data.roomid)
+            return
+        end
+        User.ExitPlayDs()
+        context.match_id = nil
+        context.pvpve_squad_id = nil
+        context.lock_item_role = 0
+        if context.pvpve_implicit_room then
+            context.pvpve_implicit_room = nil
+            context.roomid = nil
+        elseif context.roomid and context.roomid > 0 then
+            clusterd.send(3999, "roommgr", "Roommgr.EarlyRetreat", { roomid = context.roomid, uid = context.uid })
+        end
+
+        local update_user_attr = {}
+        update_user_attr[ProtoEnum.UserAttrType.is_online] = context.roomid and UserAttrDef.ONLINE_STATE.IN_ROOM or UserAttrDef.ONLINE_STATE.ONLINE
+        User.SetUserAttr(update_user_attr, true)
+        scripts.Friend.Online()
+        return
+    end
     if not context.roomid or context.roomid ~= out_data.roomid then
         moon.error("User.OutPlay roomid not match, roomid = ", out_data.roomid)
         return
@@ -765,6 +801,9 @@ function User.NotifyGameSettle()
         local settle_info = Database.BattleListPopLeft(context.addr_db_redis, Database.GetBattleSettleKey(), context.uid)
         if settle_info then
             scripts.Room.GameSettle(settle_info)
+            if settle_info.ghost_change and scripts.Ghost and scripts.Ghost.ApplyBattleSettle then
+                scripts.Ghost.ApplyBattleSettle(settle_info.ghost_change)
+            end
         else
             break
         end
@@ -1495,6 +1534,48 @@ local function LightRoleEquipment(msg)
                 { uniqitem_cfg.type1, uniqitem_cfg.type2 }, 1)
         end
         return ErrorCode.None, item_data
+    elseif scripts.Role.GetActiveGhostRelic
+        and scripts.Role.GetActiveGhostRelic(role_info)
+        and scripts.Role.GetActiveGhostRelic(role_info).common_info.uniqid == msg.uniqid then
+        local item_data = scripts.Role.GetActiveGhostRelic(role_info)
+        local old_item_data = table.copy(item_data, true)
+        local err_code, change_log = scripts.Bag.Light(item_data)
+        if err_code ~= ErrorCode.None or not change_log then
+            return err_code ~= ErrorCode.None and err_code or ErrorCode.ServerInternalError
+        end
+        if table.size(change_log) > 0 then
+            scripts.Bag.SaveAndLog(change_log, ItemDef.ChangeReason.GhostRelicLight, msg.roleid)
+        end
+        if scripts.Role.ModGhostRelic(msg.roleid, item_data) == ErrorCode.None then
+            if old_item_data and old_item_data.common_info then
+                local write_log_datas = {}
+                local new_write_log = ItemDef.newPBItemLog()
+                new_write_log.uid = context.uid
+                new_write_log.config_id = old_item_data.common_info.config_id
+                new_write_log.old_num = 1
+                new_write_log.new_num = 1
+                new_write_log.mod_uniqid = msg.uniqid
+                table.insert(new_write_log.old_item_data, old_item_data)
+                table.insert(new_write_log.new_item_data, item_data)
+                new_write_log.relation_roleid = msg.roleid
+                new_write_log.change_type = ItemDef.LogType.ChangeInfo
+                new_write_log.change_reason = ItemDef.ChangeReason.GhostRelicLight
+                new_write_log.log_ts = moon.time()
+                table.insert(write_log_datas, new_write_log)
+                scripts.Item.SendLog(write_log_datas)
+            end
+            local change_roles = {}
+            change_roles[msg.roleid] = "LightGhostRelic"
+            scripts.Role.SaveAndLog(change_roles)
+        else
+            moon.error("LightRoleEquipment LightGhostRelic Fail:", msg.roleid)
+        end
+        local uniqitem_cfg = GameCfg.UniqueItem[item_data.common_info.config_id]
+        if uniqitem_cfg then
+            scripts.Mission.TriggerCondition(MissionDef.EConditionIds.LIGHT_EQP_CNT,
+                { uniqitem_cfg.type1, uniqitem_cfg.type2 }, 1)
+        end
+        return ErrorCode.None, item_data
     else
         local slot = 0
         for k, v in pairs(role_info.digrams_cards) do
@@ -1687,6 +1768,10 @@ local function LightBagItem(msg)
             and item_data.special_info.space_ring.tags and table.size(item_data.special_info.space_ring.tags) > 0 then
             item_data.special_info.space_ring.tags = {}
         end
+        if item_data.special_info and item_data.special_info.ghost_relic
+            and item_data.special_info.ghost_relic.tags and table.size(item_data.special_info.ghost_relic.tags) > 0 then
+            item_data.special_info.ghost_relic.tags = {}
+        end
     end
 
     -- 记录旧道具数据
@@ -1737,6 +1822,19 @@ end
 
 -- 客户端请求--装备开光
 function User.PBClientLightReqCmd(req)
+    if context.lock_item_role == 1 then
+        return context.S2C(context.net_id, CmdCode.PBClientLightRspCmd, {
+            code = ErrorCode.LockItemRole,
+            error = "变更操作被锁定",
+            uid = context.uid,
+            roleid = (req.msg and req.msg.roleid) or 0,
+            ghostid = (req.msg and req.msg.ghostid) or 0,
+            bag_name = (req.msg and req.msg.bag_name) or "",
+            pos = (req.msg and req.msg.pos) or 0,
+            config_id = (req.msg and req.msg.config_id) or 0,
+            uniqid = (req.msg and req.msg.uniqid) or 0,
+        }, req.msg_context.stub_id)
+    end
     local err_code, item_data = ErrorCode.None, nil
     --local retxx = LuaPanda and LuaPanda.BP and LuaPanda.BP()
     -- 参数有效性验证
@@ -2655,6 +2753,17 @@ function User.PBClientItemRepairReqCmd(req)
                 item_data.special_info.space_ring.strong_value)
             ItemDefine.GetItemsFromCfg(cur_maintenance_cfg.cost, add_durability, true, cost_items, cost_coins)
 
+        elseif smallType == ItemDefine.EItemSmallType.GhostRelic then
+            if item_data.special_info.ghost_relic.strong_value <= 0 then
+                return ErrorCode.StrongNotEnough
+            end
+            if item_data.special_info.ghost_relic.cur_durability >= uniqitem_cfg.durability then
+                return ErrorCode.DurabilityMax
+            end
+            add_durability = math.min(uniqitem_cfg.durability - item_data.special_info.ghost_relic.cur_durability,
+                item_data.special_info.ghost_relic.strong_value)
+            ItemDefine.GetItemsFromCfg(cur_maintenance_cfg.cost, add_durability, true, cost_items, cost_coins)
+
         else
             return ErrorCode.ItemTypeMismatch
         end
@@ -2723,6 +2832,13 @@ function User.PBClientItemRepairReqCmd(req)
             item_data.special_info.space_ring.cur_durability = item_data.special_info.space_ring.cur_durability
                 + add_durability
             item_data.special_info.space_ring.strong_value = item_data.special_info.space_ring.strong_value
+                - add_durability
+
+        elseif smallType == ItemDefine.EItemSmallType.GhostRelic then
+            -- 增加诡器耐久度
+            item_data.special_info.ghost_relic.cur_durability = item_data.special_info.ghost_relic.cur_durability
+                + add_durability
+            item_data.special_info.ghost_relic.strong_value = item_data.special_info.ghost_relic.strong_value
                 - add_durability
 
         end
@@ -2970,10 +3086,12 @@ function User.PBSureCompositeReqCmd(req)
         rsp_msg.error = "超出单次最大合成数量"
         return context.S2C(context.net_id, CmdCode.PBSureCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
     end
-    -- 镇山之宝跳过配方检测（item_id在1016000-1016499范围内）
+    -- 镇山之宝跳过配方检测（item_id在1016000-1016499范围内）；灵宠召唤(1017000-1017999)同样豁免
     local item_id = composite_cfg.item_id
-    local is_awe_item = item_id >= ItemDefine.AweItem.start and item_id <= ItemDefine.AweItem.End
-    if not is_awe_item and not scripts.ItemImage.GetCompositeFormula(req.msg.composite_id) then
+    local is_num_id = type(item_id) == "number"
+    local is_awe_item = is_num_id and item_id >= ItemDefine.AweItem.start and item_id <= ItemDefine.AweItem.End
+    local is_ghost_summon = is_num_id and item_id >= GhostDef.GhostDefine.GhostID.Start and item_id <= GhostDef.GhostDefine.GhostID.End
+    if not is_awe_item and not is_ghost_summon and not scripts.ItemImage.GetCompositeFormula(req.msg.composite_id) then
         rsp_msg.code = ErrorCode.FormulaNoUnlock
         rsp_msg.error = "配方未解锁"
         return context.S2C(context.net_id, CmdCode.PBSureCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
@@ -3030,7 +3148,35 @@ function User.PBSureCompositeReqCmd(req)
     end
 
     local ok, stack_items, unstack_items, deal_coins = false, {}, {}, {}
-    if table.size(add_items) > 0 then
+    if is_ghost_summon then
+        -- 灵宠召唤走制造流程: 生成封灵魂瓮入仓库(满仓直接提示拒绝制造, 不走溢出邮件)
+        local urn_add_items = {}
+        local ok_count = 0
+        for _ = 1, req.msg.composite_cnt do
+            if add_items[item_id] and add_items[item_id].count > 0 then
+                ok_count = add_items[item_id].count
+                break
+            end
+        end
+        for _ = 1, ok_count do
+            local urn_item, _, uerr = scripts.Ghost.CreateSealedGhostItem(item_id)
+            if uerr ~= ErrorCode.None or not urn_item then
+                rsp_msg.code = uerr ~= ErrorCode.None and uerr or ErrorCode.ConfigError
+                rsp_msg.error = "生成灵宠魂瓮失败"
+                return context.S2C(context.net_id, CmdCode.PBSureCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
+            end
+            table.insert(unstack_items, urn_item)
+            local uid_cfg = urn_item.common_info.config_id
+            if not urn_add_items[uid_cfg] then
+                urn_add_items[uid_cfg] = { id = uid_cfg, count = 0, pos = 0 }
+            end
+            urn_add_items[uid_cfg].count = urn_add_items[uid_cfg].count + 1
+        end
+        if ok_count > 0 then
+            add_items = urn_add_items
+        end
+        ok = true
+    elseif table.size(add_items) > 0 then
         ok = ItemDefine.GetItemDataFromIdCount(add_items, {}, stack_items, unstack_items, deal_coins)
         if not ok then
             rsp_msg.code = ErrorCode.ConfigError
@@ -3063,14 +3209,14 @@ function User.PBSureCompositeReqCmd(req)
         -- 扣材料后按实时 baginfo.items 检测空位：计入本次消耗腾出的格子；仍满仓则转邮件补发
         space_code = scripts.Bag.CheckEmptyFromItems(BagDef.BagType.Cangku, add_items, 0)
         if space_code == ErrorCode.BagFull then
-            if not can_send_composite_overflow_mail() then
+            if is_ghost_summon or not can_send_composite_overflow_mail() then
                 scripts.Bag.RollBackWithChange(bag_change_log)
-                if not scripts.Mail.HasSafeSlot() then
+                if not is_ghost_summon and not scripts.Mail.HasSafeSlot() then
                     rsp_msg.code = ErrorCode.BagAndMailFull
                     rsp_msg.error = "仓库和邮箱均已满，请先清理后再操作"
                 else
                     rsp_msg.code = ErrorCode.BagFull
-                    rsp_msg.error = "背包空间不足"
+                    rsp_msg.error = is_ghost_summon and "仓库空间不足，无法召唤" or "背包空间不足"
                 end
                 return context.S2C(context.net_id, CmdCode.PBSureCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
             end
@@ -3265,12 +3411,60 @@ function User.PBRandomCompositeReqCmd(req)
     end
 
     local ok, stack_items, unstack_items, deal_coins = false, {}, {}, {}
+    local is_ghost_summon = false
     if table.size(add_items) > 0 then
-        ok = ItemDefine.GetItemDataFromIdCount(add_items, {}, stack_items, unstack_items, deal_coins)
-        if not ok then
-            rsp_msg.code = ErrorCode.ConfigError
-            rsp_msg.error = "配置错误"
-            return context.S2C(context.net_id, CmdCode.PBRandomCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
+        local ghost_add_items = {}
+        local normal_add_items = {}
+        for out_id, out_info in pairs(add_items) do
+            if type(out_id) == "number"
+                and out_id >= GhostDef.GhostDefine.GhostID.Start
+                and out_id <= GhostDef.GhostDefine.GhostID.End then
+                ghost_add_items[out_id] = out_info
+                is_ghost_summon = true
+            else
+                normal_add_items[out_id] = out_info
+            end
+        end
+        if is_ghost_summon then
+            local merged_add_items = {}
+            for k, v in pairs(normal_add_items) do
+                merged_add_items[k] = v
+            end
+            for gid, ginfo in pairs(ghost_add_items) do
+                local ok_count = (ginfo and ginfo.count) or 0
+                for _ = 1, ok_count do
+                    local urn_item, _, uerr = scripts.Ghost.CreateSealedGhostItem(gid)
+                    if uerr ~= ErrorCode.None or not urn_item then
+                        rsp_msg.code = uerr ~= ErrorCode.None and uerr or ErrorCode.ConfigError
+                        rsp_msg.error = "生成灵宠魂瓮失败"
+                        return context.S2C(context.net_id, CmdCode.PBRandomCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
+                    end
+                    table.insert(unstack_items, urn_item)
+                    local uid_cfg = urn_item.common_info.config_id
+                    if not merged_add_items[uid_cfg] then
+                        merged_add_items[uid_cfg] = { id = uid_cfg, count = 0, pos = 0 }
+                    end
+                    merged_add_items[uid_cfg].count = merged_add_items[uid_cfg].count + 1
+                end
+            end
+            add_items = merged_add_items
+            if table.size(normal_add_items) > 0 then
+                ok = ItemDefine.GetItemDataFromIdCount(normal_add_items, {}, stack_items, unstack_items, deal_coins)
+                if not ok then
+                    rsp_msg.code = ErrorCode.ConfigError
+                    rsp_msg.error = "配置错误"
+                    return context.S2C(context.net_id, CmdCode.PBRandomCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
+                end
+            else
+                ok = true
+            end
+        else
+            ok = ItemDefine.GetItemDataFromIdCount(add_items, {}, stack_items, unstack_items, deal_coins)
+            if not ok then
+                rsp_msg.code = ErrorCode.ConfigError
+                rsp_msg.error = "配置错误"
+                return context.S2C(context.net_id, CmdCode.PBRandomCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
+            end
         end
     end
 
@@ -3298,7 +3492,12 @@ function User.PBRandomCompositeReqCmd(req)
         -- 扣材料后按实时 baginfo.items 检测空位：计入本次消耗腾出的格子；仍满仓则转邮件补发
         space_code = scripts.Bag.CheckEmptyFromItems(BagDef.BagType.Cangku, add_items, 0)
         if space_code == ErrorCode.BagFull then
-            if not can_send_composite_overflow_mail() then
+            if is_ghost_summon then
+                scripts.Bag.RollBackWithChange(bag_change_log)
+                rsp_msg.code = ErrorCode.BagFull
+                rsp_msg.error = "仓库空间不足，无法召唤"
+                return context.S2C(context.net_id, CmdCode.PBRandomCompositeRspCmd, rsp_msg, req.msg_context.stub_id)
+            elseif not can_send_composite_overflow_mail() then
                 scripts.Bag.RollBackWithChange(bag_change_log)
                 if not scripts.Mail.HasSafeSlot() then
                     rsp_msg.code = ErrorCode.BagAndMailFull
@@ -3384,6 +3583,18 @@ function User.PBRandomCompositeReqCmd(req)
 end
 
 function User.PBInlayTabooWordReqCmd(req)
+    if context.lock_item_role == 1 then
+        return context.S2C(context.net_id, CmdCode.PBInlayTabooWordRspCmd, {
+            code = ErrorCode.LockItemRole,
+            error = "变更操作被锁定",
+            uid = context.uid,
+            roleid = (req.msg and req.msg.roleid) or 0,
+            ghost_uniqid = (req.msg and req.msg.ghost_uniqid) or 0,
+            inlay_type = (req.msg and req.msg.inlay_type) or 0,
+            uniqid = (req.msg and req.msg.uniqid) or 0,
+            tabooword_id = (req.msg and req.msg.tabooword_id) or 0,
+        }, req.msg_context.stub_id)
+    end
     -- 参数验证
     if not req.msg.uid
         or not req.msg.inlay_type
@@ -4085,6 +4296,20 @@ function User.PBUseItemReqCmd(req)
                 }, req.msg_context.stub_id)
             end
             use_item_role_config_id = applied_role_config_id or 0
+        elseif item_cfg.use_type == 10 then
+            -- [PVPVE] 乾坤匣体验卡: buff_type=目标档位(1=典藏25斤,2=镇魂45斤), buff_count=单张体验天数
+            local per_days = tonumber(item_cfg.buff_count) or 1
+            local target_tier = tonumber(item_cfg.buff_type) or 1
+            local err_code = scripts.PvpveMatch.GrantSafeBoxTrialDays(target_tier, per_days * req.msg.use_item_cnt)
+            if err_code ~= ErrorCode.None then
+                return context.S2C(context.net_id, CmdCode.PBUseItemRspCmd, {
+                    code = err_code,
+                    error = "乾坤匣体验卡使用失败",
+                    uid = context.uid,
+                    use_item_id = req.msg.use_item_id,
+                    use_item_cnt = req.msg.use_item_cnt,
+                }, req.msg_context.stub_id)
+            end
         else
             return context.S2C(context.net_id, CmdCode.PBUseItemRspCmd, {
                 code = ErrorCode.ItemTypeMismatch,
@@ -4200,6 +4425,7 @@ function User.PBUseUniqItemReqCmd(req)
 
     local change_image_ids = {}
     local bag_change_log = {}
+    local is_unseal_urn = false
     local uniqitem_cfg = GameCfg.UniqueItem[req.msg.use_item_id]
     if uniqitem_cfg and uniqitem_cfg.use_type then
         if uniqitem_cfg.use_type == 1 then
@@ -4227,6 +4453,20 @@ function User.PBUseUniqItemReqCmd(req)
                     use_pos = req.msg.use_pos,
                 }, req.msg_context.stub_id)
             end
+        elseif uniqitem_cfg.use_type == 11 then
+            -- 封灵魂瓮解封: 扣瓮前仅做校验，真正发宠在 Bag.DelItems 成功之后保证原子性
+            local err_code = scripts.Ghost.CanUnsealFromUrn(item_data)
+            if err_code ~= ErrorCode.None then
+                return context.S2C(context.net_id, CmdCode.PBUseUniqItemRspCmd, {
+                    code = err_code,
+                    error = err_code == ErrorCode.GhostBagFull and "灵宠背包已满" or "解封魂瓮失败",
+                    uid = context.uid,
+                    use_item_id = req.msg.use_item_id,
+                    use_uniqid = req.msg.use_uniqid,
+                    use_pos = req.msg.use_pos,
+                }, req.msg_context.stub_id)
+            end
+            is_unseal_urn = true
         end
     end
 
@@ -4248,6 +4488,21 @@ function User.PBUseUniqItemReqCmd(req)
             use_uniqid = req.msg.use_uniqid,
             use_pos = req.msg.use_pos,
         }, req.msg_context.stub_id)
+    end
+
+    if is_unseal_urn then
+        local uerr = scripts.Ghost.UnsealFromUrn(item_data)
+        if uerr ~= ErrorCode.None then
+            scripts.Bag.RollBackWithChange(bag_change_log)
+            return context.S2C(context.net_id, CmdCode.PBUseUniqItemRspCmd, {
+                code = uerr,
+                error = uerr == ErrorCode.GhostBagFull and "灵宠背包已满" or "解封魂瓮失败",
+                uid = context.uid,
+                use_item_id = req.msg.use_item_id,
+                use_uniqid = req.msg.use_uniqid,
+                use_pos = req.msg.use_pos,
+            }, req.msg_context.stub_id)
+        end
     end
 
     context.S2C(context.net_id, CmdCode.PBUseUniqItemRspCmd, {
@@ -4703,6 +4958,20 @@ function User.PBClientStrongRepairReqCmd(req)
             end
             ItemDefine.GetItemsFromCfg(cur_maintenance_cfg[repair_cost_key], 1, true, cost_items, cost_coins)
         
+        elseif smallType == ItemDefine.EItemSmallType.GhostRelic then
+            if item_data.special_info.ghost_relic.strong_value > 0 then
+                return ErrorCode.StrongNotZero
+            end
+            if item_data.special_info.ghost_relic.repair_strong_cnt >= cur_maintenance_cfg.sturdy_reset_count then
+                return ErrorCode.StrongRepairMax
+            end
+            local repair_cost_key = "cost" .. (item_data.special_info.ghost_relic.repair_strong_cnt + 1)
+            if not cur_maintenance_cfg[repair_cost_key]
+                or table.size(cur_maintenance_cfg[repair_cost_key]) <= 0 then
+                return ErrorCode.ConfigError
+            end
+            ItemDefine.GetItemsFromCfg(cur_maintenance_cfg[repair_cost_key], 1, true, cost_items, cost_coins)
+
         else
             return ErrorCode.ItemTypeMismatch
         end
@@ -4746,6 +5015,10 @@ function User.PBClientStrongRepairReqCmd(req)
             -- 增加戒指坚固值
             item_data.special_info.space_ring.strong_value = uniqitem_cfg.sturdy
             item_data.special_info.space_ring.repair_strong_cnt = item_data.special_info.space_ring.repair_strong_cnt + 1
+        elseif smallType == ItemDefine.EItemSmallType.GhostRelic then
+            -- 增加诡器坚固值
+            item_data.special_info.ghost_relic.strong_value = uniqitem_cfg.sturdy
+            item_data.special_info.ghost_relic.repair_strong_cnt = item_data.special_info.ghost_relic.repair_strong_cnt + 1
         end
 
         -- 存储数据

@@ -135,6 +135,17 @@ function ItemImage.SaveAndSync(config_ids, composite_formula_ids)
                     update_msg.update_images.space_ring_image[config_id] = itemImages.space_ring_image[config_id]
                     change_fields.space_ring_image = true
                 end
+            elseif item_type == ItemDefine.EItemSmallType.GhostRelic then
+                if not itemImages.ghost_relic_image then
+                    itemImages.ghost_relic_image = {}
+                end
+                if itemImages.ghost_relic_image[config_id] then
+                    if not update_msg.update_images.ghost_relic_image then
+                        update_msg.update_images.ghost_relic_image = {}
+                    end
+                    update_msg.update_images.ghost_relic_image[config_id] = itemImages.ghost_relic_image[config_id]
+                    change_fields.ghost_relic_image = true
+                end
             else
                 if itemImages.item_image[config_id] then
                     if not update_msg.update_images.item_image then
@@ -258,6 +269,19 @@ function ItemImage.AddItemImage(config_id, change_image_ids, use_item)
         else
             return ErrorCode.ItemImageExist
         end
+    elseif item_type == ItemDefine.EItemSmallType.GhostRelic then
+        if not itemImages.ghost_relic_image then
+            itemImages.ghost_relic_image = {}
+        end
+        if not itemImages.ghost_relic_image[config_id] then
+            local itemImage_info = ItemDef.newImage()
+            itemImage_info.config_id = config_id
+            itemImages.ghost_relic_image[config_id] = itemImage_info
+
+            table.insert(change_image_ids, config_id)
+        else
+            return ErrorCode.ItemImageExist
+        end
     elseif item_type == ItemDefine.EItemSmallType.PlayItem
         or item_type == ItemDefine.EItemSmallType.DurabItem
         or item_type == ItemDefine.EItemSmallType.Tool then
@@ -376,6 +400,8 @@ function ItemImage.GetImage(config_id)
         return itemImages.skin_image[config_id], item_type
     elseif item_type == ItemDefine.EItemSmallType.SpaceRing then
         return itemImages.space_ring_image[config_id], item_type
+    elseif item_type == ItemDefine.EItemSmallType.GhostRelic then
+        return itemImages.ghost_relic_image and itemImages.ghost_relic_image[config_id] or nil, item_type
     else
         return itemImages.item_image[config_id], item_type
     end
@@ -421,6 +447,11 @@ function ItemImage.CheckImageValid(config_id)
         return false
     elseif item_type == ItemDefine.EItemSmallType.SpaceRing then
         if not itemImages.space_ring_image[config_id] then
+            return false
+        end
+        return true
+    elseif item_type == ItemDefine.EItemSmallType.GhostRelic then
+        if not itemImages.ghost_relic_image or not itemImages.ghost_relic_image[config_id] then
             return false
         end
         return true
@@ -1002,6 +1033,7 @@ function ItemImage.OtherGetImagesData()
         magic_item_image = item_images.magic_item_image,
         human_diagrams_image = item_images.human_diagrams_image,
         space_ring_image = item_images.space_ring_image,
+        ghost_relic_image = item_images.ghost_relic_image,
     }
 
     return ret

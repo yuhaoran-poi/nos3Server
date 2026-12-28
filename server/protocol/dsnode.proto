@@ -6,6 +6,7 @@ import "bag.proto";
 import "role.proto";
 import "gods.proto";
 import "aweitem.proto";
+import "ghost.proto";
 import "guild.proto";
 
 message PBGameChangeRoleInfo
@@ -18,6 +19,17 @@ message PBGameChangeRoleInfo
     map<int32, int64> magic_item_exp    = 6;    //法器增加经验
     map<int32, int64> digrams_cards_exp = 7;    //八卦牌增加经验
     map<int32, int64> space_ring_exp = 8;       //空间戒指增加经验
+    map<int64, int32> ghost_relic_durability = 9; //诡器耐久值
+    map<int32, int64> ghost_relic_exp = 10;       //诡器增加经验
+}
+
+// 局末灵宠寿命与捕获统计上报
+message PBGhostSettleChange
+{
+    int64 ghost_uniqid = 1;
+    int32 life_cost    = 2; //本次对局累计扣减阴寿
+    int32 death_cnt    = 3; //阵亡次数
+    int32 capture_cnt  = 4; //成功捕获次数
 }
 
 message PBInGameKillMonster
@@ -82,10 +94,20 @@ message PBGameSettle
     map<int32, int32> game_consume_items = 36; // 局内消耗的道具(局内道具id -> 数量, 局内id局外无配置, 仅用于任务埋点88)
     map<int32, int32> ghost_king_kills = 37;   // 局内击杀鬼王统计(鬼王id -> 击杀次数, 竞速榜按鬼王分榜用)
     repeated int32 mode_tags = 38;             // 本局生效的词条ID列表(开局时实际生效的词条, 未开词条为空; 竞速榜难度分=ΣAllTag.tagscore)
+    PBGhostSettleChange ghost_change = 39;     // 局末出战灵宠阴寿结算(12.A一次性落库)
     int64 guild_boss_team_dmg = 40;            // 宗门讨伐全队总直伤
     int64 guild_boss_score = 41;               // 宗门讨伐个人有效得分
     int32 guild_boss_break_cnt = 42;           // 宗门讨伐本局破盾管数
     int32 guild_boss_stay_sec = 43;            // 宗门讨伐有效参战时长(秒)
+    int32 pvp_kills = 44;                      // [PVPVE] 有效PVP击杀数（同目标每局最多2次）
+    int32 pvp_assists = 45;                    // [PVPVE] 有效PVP助攻数
+    int32 pvp_yangqi_breaks = 46;              // [PVPVE] 成功破阳次数
+    int64 loot_value_from_pvp = 47;            // [PVPVE] 从敌方战利品盒缴获估值
+    int32 squad_rank = 48;                     // [PVPVE] 小队名次
+    int32 is_solo_entry = 49;                  // [PVPVE] 是否纯独狼进局(1=是)
+    int32 durability_capped = 50;              // [PVPVE] 单局耐久损耗是否触发封顶(1=是)
+    int64 pvp_net_booty_value = 51;            // [PVPVE] 净带出战利品估值（剔除原带入装备与道具栏）
+    PBBag safebox_bag = 52;                    // [PVPVE] 结算后独立回写局外乾坤匣物品（不混入BootyItems防双倍刷物）
 }
 
 // 玩家进入主城
@@ -389,6 +411,40 @@ message PBDsTestGameSettleRspCmd
     string settle_str = 6;  // 结算字符串
 }
 
+// DS获取玩家出战灵宠及诡器槽11词条快照
+message PBGetDsUserBattleGhostReqCmd
+{
+    int32 dsid      = 1;
+    int64 quest_uid = 2;
+}
+
+message PBGetDsUserBattleGhostRspCmd
+{
+    int32 code                = 1;
+    string error              = 2;
+    int32 dsid                = 3;
+    int64 quest_uid           = 4;
+    PBGhostData battle_ghost  = 5;
+    repeated PBTag relic_tags = 6; // 宿主角色equip_schemes[11]诡器词条
+}
+
+// v13: 主城DS 12槽私密斗灵台权威结算上报(ticket_id一次性防重放消费)
+message PBDsGhostArenaSettleReqCmd
+{
+    int32 dsid           = 1;
+    int64 uid            = 2;
+    int64 ticket_id      = 3;
+    int32 winner         = 4; // 1=我方 2=敌方
+    int32 duration_ticks = 5;
+}
+
+message PBDsGhostArenaSettleRspCmd
+{
+    int32 code      = 1;
+    string error    = 2;
+    int64 ticket_id = 3;
+}
+
 // DS获取玩家11条宗门永久技能快照
 message PBGetDsUserGuildSkillReqCmd
 {
@@ -405,7 +461,7 @@ message PBGetDsUserGuildSkillRspCmd
     PBUserGuildSkillData skill_data = 5;
 }
 
-// DS获取宗门讨伐当周双词条与建筑加成
+// DS获取宗门讨伐当周双词条与镇妖台/灵脉祭坛建筑加成
 message PBGetDsGuildBossBuffReqCmd
 {
     int32 dsid     = 1;

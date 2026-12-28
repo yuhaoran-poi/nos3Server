@@ -81,6 +81,27 @@ local ItemDef = {
         ChosenChestGift = 62,       --天选宝箱免费领取令
         HeavenlyRewardCoinClaim = 64,  --天赏币(HeavenlyRewardCoin)累充一键领取
         GMFinishAntiqueEquip = 65,     --GM一键古董装备鉴定/开光满(测试)
+        -- 灵宠系统与斗灵台(66..85)
+        GhostCapture = 66,             --局内捕捉获得魂魄/灵宠
+        GhostSummon = 67,              --召唤生成灵宠
+        GhostUnseal = 68,              --开启封灵魂瓮
+        GhostSealToUrn = 69,           --成品灵宠封灵入瓮
+        GhostFeedQuality = 70,         --喂养副宠提品
+        GhostFuse = 71,                --灵宠融合
+        GhostLearnBook = 72,           --学习被动技能书
+        GhostRestoreLife = 73,         --延寿丹恢复阴寿
+        GhostDecompose = 74,           --分解灵宠/封灵魂瓮
+        GhostExpandBag = 75,           --灵宠背包扩容
+        GhostHallUnlock = 76,          --养灵殿解锁席位
+        GhostHallIncense = 77,         --养灵殿点聚阴香
+        GhostHallPatrolReward = 78,    --养灵殿领取夜游奖励
+        GhostBookMerge = 79,           --被动技能书10合1大回收
+        GhostRelicWear = 80,           --穿戴诡器(槽位11)
+        GhostRelicTakeoff = 81,        --卸下诡器(槽位11)
+        GhostRelicLight = 82,          --诡器开光/强化
+        GhostBattleSettle = 83,        --对局结算灵宠寿命/奖励
+        GhostGalleryHeal = 84,         --养灵殿温养回寿
+        GhostArenaReward = 85,         --斗灵台单局/首晋奖励
     },
     TabooWordInlay = {
         RoleType = 1000,
@@ -146,6 +167,35 @@ local defaultPBSpaceRing = {
     repair_strong_cnt = 0,
     tags = {},
     ability_tag = {},
+}
+
+local defaultPBGhostRelic = {
+    cur_durability = 0,
+    strong_value = 0,
+    tabooword_id = 0,
+    light_cnt = 0,
+    repair_strong_cnt = 0,
+    tags = {},
+    ability_tag = {},
+}
+
+local defaultPBSealedGhost = {
+    config_id = 0,
+    uniqid = 0,
+    quality = 1,
+    life = 0,
+    max_life = 0,
+    trade_cnt = 0,
+    is_locked = false,
+    nick_name = "",
+    skin_id = 0,
+    nature = 0,
+    unlocked_passive_slots = 6,
+    inherit_rates = { health_rate = 10000, atk_rate = 10000, yangqi_rate = 10000, def_rate = 10000 },
+    pet_passives = {},
+    equipped_active_skills = {},
+    is_variant = false,
+    exp = 0,
 }
 
 -- 道具数据
@@ -218,6 +268,7 @@ local defaultPBUserImage = {
     space_ring_image = {},
     item_wear_skin = {},
     composite_formula = {},
+    ghost_relic_image = {},
 }
 
 local defaultPBAntique = {
@@ -290,6 +341,16 @@ end
 --- @return PBSpaceRing
 function ItemDef.newSpaceRing()
     return LuaExt.const(table.copy(defaultPBSpaceRing))
+end
+
+--- @return PBGhostRelic
+function ItemDef.newGhostRelic()
+    return LuaExt.const(table.copy(defaultPBGhostRelic))
+end
+
+--- @return PBSealedGhost
+function ItemDef.newSealedGhost()
+    return LuaExt.const(table.copy(defaultPBSealedGhost))
 end
 
 --- @return PBItemData
@@ -395,6 +456,7 @@ function ItemDef.newItemDataFromData(itemdata, itype, item_type)
             new_data.special_info.durab_item = LuaExt.const(table.copy(defaultPBDurabItem))
             new_data.special_info.durab_item.cur_durability = itemdata.special_info.durab_item.cur_durability
             new_data.special_info.durab_item.strong_value = itemdata.special_info.durab_item.strong_value
+            new_data.special_info.durab_item.repair_strong_cnt = itemdata.special_info.durab_item.repair_strong_cnt or 0
         end
         if itemdata.special_info.magic_item and next(itemdata.special_info.magic_item) ~= nil then
             new_data.special_info.magic_item = LuaExt.const(table.copy(defaultPBMagicItem))
@@ -402,17 +464,20 @@ function ItemDef.newItemDataFromData(itemdata, itype, item_type)
             new_data.special_info.magic_item.strong_value = itemdata.special_info.magic_item.strong_value
             new_data.special_info.magic_item.tabooword_id = itemdata.special_info.magic_item.tabooword_id
             new_data.special_info.magic_item.light_cnt = itemdata.special_info.magic_item.light_cnt
+            new_data.special_info.magic_item.repair_strong_cnt = itemdata.special_info.magic_item.repair_strong_cnt or 0
             new_data.special_info.magic_item.tags = itemdata.special_info.magic_item.tags
             new_data.special_info.magic_item.ability_tag = itemdata.special_info.magic_item.ability_tag
         end
-        if itemdata.special_info.diagrams_card and next(itemdata.special_info.diagrams_card) ~= nil then
-            new_data.special_info.diagrams_card = LuaExt.const(table.copy(defaultPBDiagramsCard))
-            new_data.special_info.diagrams_card.cur_durability = itemdata.special_info.diagrams_card.cur_durability
-            new_data.special_info.diagrams_card.strong_value = itemdata.special_info.diagrams_card.strong_value
-            new_data.special_info.diagrams_card.tabooword_id = itemdata.special_info.diagrams_card.tabooword_id
-            new_data.special_info.diagrams_card.light_cnt = itemdata.special_info.diagrams_card.light_cnt
-            new_data.special_info.diagrams_card.tags = itemdata.special_info.diagrams_card.tags
-            new_data.special_info.diagrams_card.ability_tag = itemdata.special_info.diagrams_card.ability_tag
+        local src_diagrams = itemdata.special_info.diagrams_item or itemdata.special_info.diagrams_card
+        if src_diagrams and next(src_diagrams) ~= nil then
+            new_data.special_info.diagrams_item = LuaExt.const(table.copy(defaultPBDiagramsCard))
+            new_data.special_info.diagrams_item.cur_durability = src_diagrams.cur_durability
+            new_data.special_info.diagrams_item.strong_value = src_diagrams.strong_value
+            new_data.special_info.diagrams_item.tabooword_id = src_diagrams.tabooword_id
+            new_data.special_info.diagrams_item.light_cnt = src_diagrams.light_cnt
+            new_data.special_info.diagrams_item.repair_strong_cnt = src_diagrams.repair_strong_cnt or 0
+            new_data.special_info.diagrams_item.tags = src_diagrams.tags
+            new_data.special_info.diagrams_item.ability_tag = src_diagrams.ability_tag
         end
         if itemdata.special_info.antique_item and next(itemdata.special_info.antique_item) ~= nil then
             new_data.special_info.antique_item = LuaExt.const(table.copy(defaultPBAntique))
@@ -430,8 +495,22 @@ function ItemDef.newItemDataFromData(itemdata, itype, item_type)
             new_data.special_info.space_ring.strong_value = itemdata.special_info.space_ring.strong_value
             new_data.special_info.space_ring.tabooword_id = itemdata.special_info.space_ring.tabooword_id
             new_data.special_info.space_ring.light_cnt = itemdata.special_info.space_ring.light_cnt
+            new_data.special_info.space_ring.repair_strong_cnt = itemdata.special_info.space_ring.repair_strong_cnt or 0
             new_data.special_info.space_ring.tags = itemdata.special_info.space_ring.tags
             new_data.special_info.space_ring.ability_tag = itemdata.special_info.space_ring.ability_tag
+        end
+        if itemdata.special_info.sealed_ghost and next(itemdata.special_info.sealed_ghost) ~= nil then
+            new_data.special_info.sealed_ghost = table.copy(itemdata.special_info.sealed_ghost)
+        end
+        if itemdata.special_info.ghost_relic and next(itemdata.special_info.ghost_relic) ~= nil then
+            new_data.special_info.ghost_relic = LuaExt.const(table.copy(defaultPBGhostRelic))
+            new_data.special_info.ghost_relic.cur_durability = itemdata.special_info.ghost_relic.cur_durability
+            new_data.special_info.ghost_relic.strong_value = itemdata.special_info.ghost_relic.strong_value
+            new_data.special_info.ghost_relic.tabooword_id = itemdata.special_info.ghost_relic.tabooword_id
+            new_data.special_info.ghost_relic.light_cnt = itemdata.special_info.ghost_relic.light_cnt
+            new_data.special_info.ghost_relic.repair_strong_cnt = itemdata.special_info.ghost_relic.repair_strong_cnt
+            new_data.special_info.ghost_relic.tags = table.copy(itemdata.special_info.ghost_relic.tags or {})
+            new_data.special_info.ghost_relic.ability_tag = table.copy(itemdata.special_info.ghost_relic.ability_tag or {})
         end
     end
 

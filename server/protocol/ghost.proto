@@ -15,11 +15,41 @@ message PBGhostData
 	int64 uniqid			= 2;	//唯一ID
 	int32 star_level		= 3;	//星级
 	int64 exp				= 4;	//经验值
-	map<int32, PBItemData> digrams_cards	= 5;	//八卦牌
-	repeated PBSkill passive_skills			= 6;	//被动技能
-	repeated PBSkill active_skills			= 7;	//主动技能
+	map<int32, PBItemData> digrams_cards	= 5;	//八卦牌(旧线保留字段)
+	repeated PBSkill passive_skills			= 6;	//被动技能(旧线保留字段)
+	repeated PBSkill active_skills			= 7;	//主动技能(旧线保留字段)
 	repeated PBAttribute attrs				= 8;	//属性
-	int32 nature			= 9;	//性格
+	int32 nature			= 9;	//性格(0..47)
+	// --- v2 灵宠系统扩展字段 (Tag 10..22, 向前兼容) ---
+	int32 quality					= 10;	//品阶(1凡..7不朽)
+	int32 life					= 11;	//当前阴寿
+	int32 max_life					= 12;	//阴寿上限
+	int32 trade_cnt					= 13;	//剩余可交易次数(1可交易/0绑定)
+	bool is_locked					= 14;	//防误删加锁标记
+	string nick_name				= 15;	//自定义昵称
+	int32 skin_id					= 16;	//当前穿戴皮肤ID(0=原皮)
+	int32 unlocked_passive_slots			= 17;	//当前被动槽位上限(常规6..18,变异8..20)
+	PBGhostInheritRates inherit_rates		= 18;	//四项独立万分比继承率
+	repeated PBGhostPassiveSkill pet_passives	= 19;	//已打被动技能书列表
+	repeated int32 equipped_active_skills		= 20;	//已装备主动技ID(<=5)
+	int32 pet_state					= 21;	//0空闲/1出战/2养灵殿/3零寿休眠
+	bool is_variant					= 22;	//是否变异体(仅+2被动槽,不加资质)
+}
+
+// 养灵殿单个席位(纯时间戳结算,无常驻定时器)
+message PBGhostHallSlot
+{
+	int32 slot_id		= 1;	//1..6
+	int64 ghost_uniqid	= 2;	//0=空席
+	int32 mode		= 3;	//0静置/1温养回寿/2夜游差遣
+	int64 start_ts		= 4;	//开始时间戳(秒)
+	int64 last_settle_ts	= 5;	//上次温养结算时间戳(秒)
+	int64 patrol_end_ts	= 6;	//夜游结束时间戳(秒)
+	int32 patrol_tier_idx	= 7;	//1=4h/2=8h/3=12h
+	int32 daily_healed	= 8;	//当日已温养回寿点数
+	int32 daily_incense	= 9;	//当日是否已点聚阴香(0/1)
+	int32 daily_reset_ymd	= 10;	//自然日YYYYMMDD
+	int64 incense_end_ts	= 11;	//聚阴香4h翻倍结束时间戳(秒)
 }
 
 // 鬼宠图鉴
@@ -46,6 +76,12 @@ message PBUserGhostDatas
 	map<int64, PBGhostData> ghost_list	= 3;	//	有key则覆盖
 	map<int32, PBGhostImage> ghost_image_list	= 4;	//	有key则覆盖
 	map<int32, PBMonsterTags> mode_monster_tags	= 5;
+	// --- v2 灵宠系统扩展字段 (Tag 6..10, 向前兼容) ---
+	int32 bag_capacity				= 6;	//灵宠背包容量(默认4,最高32)
+	int32 expand_lv					= 7;	//已扩容次数(0..15)
+	repeated int64 del_ghost_uniqids		= 8;	//增量删除通知ID列表
+	map<int32, PBGhostHallSlot> gallery_slots	= 9;	//养灵殿6席位
+	int32 unlocked_gallery_slot			= 10;	//已解锁席位数量(初始1,最高6)
 }
 
 // 鬼宠葫芦
@@ -166,4 +202,184 @@ message PBRefreshMonsterTagsRspCmd
 	int64 uid		= 3;
 	int32 mode_difficulty_id	= 4;
 	PBMonsterTags now_tags	= 5;
+}
+
+// ==================== 灵宠系统 v2 业务协议 ====================
+
+// 切换出战灵宠 (uniqid=0表示卸下出战)
+message PBGhostSetBattleReqCmd
+{
+	int64 uid		= 1;
+	int64 ghost_uniqid	= 2;
+}
+message PBGhostSetBattleRspCmd
+{
+	int32 code		= 1;
+	string error		= 2;
+	int64 battle_ghost_uniqid	= 3;
+	int32 battle_ghost_id		= 4;
+}
+
+// 喂养副宠提品(支持背包灵宠 + 仓库封灵魂瓮;绑定副宠不传染可交易主宠)
+message PBGhostFeedQualityReqCmd
+{
+	int64 uid			= 1;
+	int64 main_uniqid		= 2;
+	repeated int64 food_uniqids	= 3;	//背包副宠ID
+	repeated int64 urn_uniqids	= 4;	//仓库封灵魂瓮ID
+}
+message PBGhostFeedQualityRspCmd
+{
+	int32 code		= 1;
+	string error		= 2;
+	PBGhostData main_ghost	= 3;
+}
+
+// 灵宠融合(按book_item_id去重;绑定副宠不传染可交易主宠;不重掷继承率)
+message PBGhostFuseReqCmd
+{
+	int64 uid		= 1;
+	int64 main_uniqid	= 2;
+	int64 sub_uniqid	= 3;
+}
+message PBGhostFuseRspCmd
+{
+	int32 code		= 1;
+	string error		= 2;
+	PBGhostData main_ghost	= 3;
+}
+
+// 打被动技能书(直传lock_slot_indices单次临时锁槽,打完即释放)
+message PBGhostLearnSkillBookReqCmd
+{
+	int64 uid			= 1;
+	int64 ghost_uniqid		= 2;
+	int32 book_item_id		= 3;	//技能书ID(95011..95227)
+	repeated int32 lock_slot_indices	= 4;	//临时锁定槽位索引(0起,<=5格)
+}
+message PBGhostLearnSkillBookRspCmd
+{
+	int32 code		= 1;
+	string error		= 2;
+	PBGhostData ghost	= 3;
+	int32 replaced_slot	= 4;	//-1=新增,否则为覆盖槽位索引
+}
+
+// 延寿丹恢复阴寿
+message PBGhostRestoreLifeReqCmd
+{
+	int64 uid		= 1;
+	int64 ghost_uniqid	= 2;
+	int32 item_id		= 3;	//延寿丹ID(34201..34210)
+	int32 item_count	= 4;
+}
+message PBGhostRestoreLifeRspCmd
+{
+	int32 code		= 1;
+	string error		= 2;
+	PBGhostData ghost	= 3;
+}
+
+// 分解背包灵宠或仓库封灵魂瓮
+message PBGhostDecomposeReqCmd
+{
+	int64 uid			= 1;
+	repeated int64 ghost_uniqids	= 2;
+	repeated int64 urn_uniqids	= 3;
+}
+message PBGhostDecomposeRspCmd
+{
+	int32 code		= 1;
+	string error		= 2;
+	map<int32, int64> rewards	= 3;
+}
+
+// 加锁/解锁/改名 (op=1锁定 toggle_lock, op=2改名 nick_name)
+message PBGhostLockOrRenameReqCmd
+{
+	int64 uid		= 1;
+	int64 ghost_uniqid	= 2;
+	int32 op		= 3;
+	bool is_locked		= 4;
+	string nick_name	= 5;
+}
+message PBGhostLockOrRenameRspCmd
+{
+	int32 code		= 1;
+	string error		= 2;
+	PBGhostData ghost	= 3;
+}
+
+// 灵宠背包扩容(4->32格)
+message PBGhostExpandBagReqCmd
+{
+	int64 uid	= 1;
+}
+message PBGhostExpandBagRspCmd
+{
+	int32 code		= 1;
+	string error		= 2;
+	int32 bag_capacity	= 3;
+	int32 expand_lv		= 4;
+}
+
+// 养灵殿统一路由 (op=1解锁席位,2入/出殿,3开启/结算温养,4聚阴香,5发起夜游,6领夜游奖励slot_id=0全收)
+message PBGhostGalleryOpReqCmd
+{
+	int64 uid		= 1;
+	int32 op		= 2;
+	int32 slot_id		= 3;
+	int64 ghost_uniqid	= 4;
+	int32 patrol_tier_idx	= 5;	//1=4h/2=8h/3=12h
+}
+message PBGhostGalleryOpRspCmd
+{
+	int32 code				= 1;
+	string error				= 2;
+	int32 unlocked_gallery_slot		= 3;
+	map<int32, PBGhostHallSlot> slots	= 4;
+	map<int32, int64> rewards		= 5;
+	repeated PBGhostData updated_ghosts	= 6;
+}
+
+// 成品灵宠封灵入瓮(扣20精魄,强制skin_id=0,入仓库882001..882005)
+message PBGhostSealToUrnReqCmd
+{
+	int64 uid		= 1;
+	int64 ghost_uniqid	= 2;
+}
+message PBGhostSealToUrnRspCmd
+{
+	int32 code		= 1;
+	string error		= 2;
+	int64 removed_ghost_id	= 3;
+	PBItemData urn_item	= 4;
+}
+
+// 主动技能切换(V1预留)
+message PBGhostActiveSkillSwitchReqCmd
+{
+	int64 uid			= 1;
+	int64 ghost_uniqid		= 2;
+	repeated int32 skill_ids	= 3;
+}
+message PBGhostActiveSkillSwitchRspCmd
+{
+	int32 code		= 1;
+	string error		= 2;
+	PBGhostData ghost	= 3;
+}
+
+// 被动技能书全档10合1大回收
+message PBGhostMergeBookReqCmd
+{
+	int64 uid			= 1;
+	map<int32, int32> book_counts	= 2;	//item_id -> 投入数量(总数须=10且同tier∈[1..6])
+}
+message PBGhostMergeBookRspCmd
+{
+	int32 code		= 1;
+	string error		= 2;
+	int32 new_book_item_id	= 3;
+	int32 cost_coin_32	= 4;
 }

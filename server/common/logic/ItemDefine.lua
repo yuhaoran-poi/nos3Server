@@ -23,6 +23,7 @@ local ItemDefine = {
     GrowthItem = { start = 41000, End = 50999 },
     StackMagicItem = { start = 51000, End = 75999 },
     StackAntique = { start = 77000, End = 82000 },     -- 鉴定前的可堆叠古董
+    StackGhostRelic = { start = 83000, End = 94999 },  -- 诡器打造/未鉴定堆叠件
     GhostSkillBook = { start = 95000, End = 95999 },
     HumanStackDiagrams = { start = 96000, End = 105999 },
     GhostStackDiagrams = { start = 106000, End = 115999 },
@@ -39,14 +40,16 @@ local ItemDefine = {
     MagicItem = { start = 600000, End = 624999 },
     Antique = { start = 625000, End = 629999 },
     HumanDiagrams = { start = 630000, End = 639999 },
-    GhostDiagrams = { start = 640000, End = 649999 },
+    GhostDiagrams = { start = 640000, End = 649999 },  -- 旧线枚举保留(新物品640001..640006已改造为诡器GhostRelic)
+    GhostRelic = { start = 640000, End = 649999 },     -- 诡器(槽位11新装备)
     SpaceRing = { start = 650000, End = 659999 },
     SkinCard = { start = 661000, End = 880999 },
     UniqueGift = { start = 881000, End = 881999 },
+    SealedGhost = { start = 882000, End = 882999 },    -- 封灵魂瓮(use_type=11)
     HeadSkin = { start = 1015000, End = 1015499 },
     HeadFrameSkin = { start = 1015500, End = 1015999 },
     AweItem = { start = 1016000, End = 1016499 },
-    TitleSkin = { start = 1016600, End = 1017599 },
+    TitleSkin = { start = 1016600, End = 1016999 },    -- 收缩End至1016999, 避免与GhostID(1017000..1017999)冲突
     GhostSkin = { start = 1070000, End = 1119999 },
     TreasureChest = { start = 1120000, End = 1129999 },
     RoleSkin = { start = 1132000, End = 1301999 },
@@ -89,6 +92,9 @@ local ItemDefine = {
         SkinTryCard = 34,
         UniqueGift = 35,
         SkinPiece = 36,
+        SealedGhost = 37,
+        StackGhostRelic = 38,
+        GhostRelic = 39,
         Other = 255,
     },
 
@@ -132,6 +138,8 @@ function ItemDefine.GetItemType(nConfigId)
         return ItemDefine.EItemSmallType.StackMagicItem
     elseif nConfigId >= ItemDefine.StackAntique.start and nConfigId <= ItemDefine.StackAntique.End then
         return ItemDefine.EItemSmallType.StackAntique
+    elseif nConfigId >= ItemDefine.StackGhostRelic.start and nConfigId <= ItemDefine.StackGhostRelic.End then
+        return ItemDefine.EItemSmallType.StackGhostRelic
     elseif nConfigId >= ItemDefine.GhostSkillBook.start and nConfigId <= ItemDefine.GhostSkillBook.End then
         return ItemDefine.EItemSmallType.GhostSkillBook
     elseif nConfigId >= ItemDefine.HumanStackDiagrams.start and nConfigId <= ItemDefine.HumanStackDiagrams.End then
@@ -166,8 +174,8 @@ function ItemDefine.GetItemType(nConfigId)
         return ItemDefine.EItemSmallType.AweItem
     elseif nConfigId >= ItemDefine.HumanDiagrams.start and nConfigId <= ItemDefine.HumanDiagrams.End then
         return ItemDefine.EItemSmallType.HumanDiagrams
-    elseif nConfigId >= ItemDefine.GhostDiagrams.start and nConfigId <= ItemDefine.GhostDiagrams.End then
-        return ItemDefine.EItemSmallType.GhostDiagrams
+    elseif nConfigId >= ItemDefine.GhostRelic.start and nConfigId <= ItemDefine.GhostRelic.End then
+        return ItemDefine.EItemSmallType.GhostRelic
     elseif nConfigId >= ItemDefine.RoleSkin.start and nConfigId <= ItemDefine.RoleSkin.End then
         return ItemDefine.EItemSmallType.RoleSkin
     elseif nConfigId >= ItemDefine.GhostSkin.start and nConfigId <= ItemDefine.GhostSkin.End then
@@ -176,6 +184,8 @@ function ItemDefine.GetItemType(nConfigId)
         return ItemDefine.EItemSmallType.SpaceRing
     elseif nConfigId >= ItemDefine.UniqueGift.start and nConfigId <= ItemDefine.UniqueGift.End then
         return ItemDefine.EItemSmallType.UniqueGift
+    elseif nConfigId >= ItemDefine.SealedGhost.start and nConfigId <= ItemDefine.SealedGhost.End then
+        return ItemDefine.EItemSmallType.SealedGhost
     elseif nConfigId >= ItemDefine.ItemSkin.start and nConfigId <= ItemDefine.ItemSkin.End then
         return ItemDefine.EItemSmallType.ItemSkin
     elseif nConfigId >= ItemDefine.HeadSkin.start and nConfigId <= ItemDefine.HeadSkin.End then
@@ -203,6 +213,8 @@ function ItemDefine.GetItemPosType(nConfigId)
         return ItemDefine.EItemBigType.StackItem -- 鉴定前的可堆叠古董属于可堆叠物品
     elseif nItemType == ItemDefine.EItemSmallType.SkinPiece then
         return ItemDefine.EItemBigType.StackItem
+    elseif nItemType == ItemDefine.EItemSmallType.StackGhostRelic then
+        return ItemDefine.EItemBigType.StackItem
     elseif nItemType == ItemDefine.EItemSmallType.DurabItem then
         return ItemDefine.EItemBigType.UnStackItem
     elseif nItemType == ItemDefine.EItemSmallType.Tool then
@@ -215,11 +227,15 @@ function ItemDefine.GetItemPosType(nConfigId)
         return ItemDefine.EItemBigType.Skin
     elseif nItemType == ItemDefine.EItemSmallType.SpaceRing then
         return ItemDefine.EItemBigType.UniqueItem
+    elseif nItemType == ItemDefine.EItemSmallType.GhostRelic then
+        return ItemDefine.EItemBigType.UniqueItem
     elseif nItemType == ItemDefine.EItemSmallType.SkinTryCard then
         return ItemDefine.EItemBigType.StackItem
     elseif nItemType == ItemDefine.EItemSmallType.SkinCard then
         return ItemDefine.EItemBigType.UnStackItem
     elseif nItemType == ItemDefine.EItemSmallType.UniqueGift then
+        return ItemDefine.EItemBigType.UnStackItem
+    elseif nItemType == ItemDefine.EItemSmallType.SealedGhost then
         return ItemDefine.EItemBigType.UnStackItem
     elseif nItemType == ItemDefine.EItemSmallType.ItemSkin then
         return ItemDefine.EItemBigType.Skin
@@ -397,6 +413,9 @@ function ItemDefine.GetItemDataFromIdCount(item_list, coin_list, stack_items, un
                     elseif item_small_type == ItemDefine.EItemSmallType.SkinCard then
                         table.insert(unstack_items, new_item)
                     elseif item_small_type == ItemDefine.EItemSmallType.UniqueGift then
+                        table.insert(unstack_items, new_item)
+                    elseif item_small_type == ItemDefine.EItemSmallType.SealedGhost then
+                        new_item.special_info.sealed_ghost = ItemDef.newSealedGhost()
                         table.insert(unstack_items, new_item)
                     end
                 end
@@ -577,6 +596,19 @@ function ItemDefine.GetItemDataFromIdCount(item_list, coin_list, stack_items, un
                             end
                         end
                         -- end
+                        table.insert(unstack_items, new_item)
+
+                    elseif item_small_type == ItemDefine.EItemSmallType.GhostRelic then
+                        new_item.special_info.ghost_relic = ItemDef.newGhostRelic()
+                        new_item.special_info.ghost_relic.cur_durability = uniqitem_cfg.durability
+                        new_item.special_info.ghost_relic.strong_value = uniqitem_cfg.sturdy
+                        if mod_params and mod_params[uniqitem_cfg.id] and table.size(mod_params[uniqitem_cfg.id]) > 0 then
+                            local params = mod_params[uniqitem_cfg.id][1]
+                            if params and params[1] and params[1].cur_durability then
+                                new_item.special_info.ghost_relic.cur_durability = params[1].cur_durability
+                                table.remove(mod_params[uniqitem_cfg.id], 1)
+                            end
+                        end
                         table.insert(unstack_items, new_item)
 
                     end

@@ -37,6 +37,10 @@ message PBDsCreateData
 	repeated int64 uids = 8;
     PBMonsterTags mode_monster_tags = 9;
     map<int64, int32> energy_paid_full = 10;   // [精力] uid->开局实扣精力值(10=足额, 0~9=不足额实扣数; 无条目=非门票模式未扣; DS按此判定是否发放宝箱)
+    map<int64, int32> uid_squad_id = 11;       // [PVPVE] uid->逻辑小队编号(1..4)
+    string mode_rule_id = 12;                  // [PVPVE] 规则表主键 "5001_1" / "5001_2"
+    map<int64, int32> safebox_max_weight_map = 13; // [PVPVE] uid->乾坤匣安全箱最大负重(万分位: 50000/150000/320000)
+    map<int64, int32> uid_solo_flag = 14;      // [PVPVE] uid->是否纯独狼进局(1=独狼享团灭豁免与+15%正分补偿)
 }
 
 // 客户端和服务器直接通信的消息
