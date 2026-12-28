@@ -8,6 +8,7 @@ local GameCfg = common.GameCfg
 local ErrorCode = common.ErrorCode
 local CmdCode = common.CmdCode
 local CmdEnum = common.CmdEnum
+local Database = common.Database
 local ChatLogic = require("common.logic.ChatLogic")
 ---@type user_context
 local context = ...
@@ -18,6 +19,9 @@ local WORLD_CHAT_MAX_SIZE_CONFID = 2
 local CHAT_MIN_CD_CONFID = 3
 local CHAT_REPEAT_CONFID = 4
 local CHAT_TEMP_BAN_CONFID = 5
+local CHAT_REPORT_CHANNEL_TYPE = 99
+local CHAT_REPORT_WINDOW_CONFID = 7
+local CHAT_REPORT_COOLDOWN_CONFID = 10
 
 local REPEAT_WINDOW_SEC = 60
 local STRANGER_BROADCAST_WINDOW_SEC = 60
@@ -113,6 +117,9 @@ end
 function ChatProxy.PBChatReqCmd(req)
     local scope <close> = chat_lock()
     local channel_type = req.msg.channel_type
+    if channel_type == CHAT_REPORT_CHANNEL_TYPE then
+        return ChatProxy.HandleChatReport(req)
+    end
     local msg_content = req.msg.msg_content
     local msg_attach = req.msg.msg_attach
     local to_uid = req.msg.to_uid
@@ -400,8 +407,86 @@ function ChatProxy.PBChatReqCmd(req)
         end
     end
 
+    -- 标记近期成功发言（供举报真实性校验使用，非阻塞 Redis 写入）
+    local report_window = 86400
+    if GameCfg.ChatChannelConfig and GameCfg.ChatChannelConfig[CHAT_REPORT_WINDOW_CONFID] then
+        report_window = tonumber(GameCfg.ChatChannelConfig[CHAT_REPORT_WINDOW_CONFID].value) or 86400
+    end
+    if context.addr_db_redis and context.uid then
+        Database.RedisMarkChatSpoke(context.addr_db_redis, context.uid, report_window)
+    end
+
     context.R2C(CmdCode.PBChatRspCmd, { code = ErrorCode.None }, req)
     return { code = ErrorCode.None }
+end
+
+-- 处理聊天举报请求（复用 PBChatReqCmd ChannelType=99，零 proto 改动）
+-- msg_content 编码格式: "<source_channel>|<reason_type>|<msg_send_time>|<msg_snapshot>"
+function ChatProxy.HandleChatReport(req)
+    local now_ts = moon.time()
+    local user_attr = scripts.UserModel.GetUserAttr()
+    local gm_ban_chat_ts = context.gm_ban_chat_ts or 0
+    if gm_ban_chat_ts > now_ts or (user_attr.chat_ban and (user_attr.chat_ban_time or 0) > now_ts) then
+        context.R2C(CmdCode.PBChatRspCmd, { code = ErrorCode.ChatReportBannedReporter }, req)
+        return { code = ErrorCode.ChatReportBannedReporter }
+    end
+
+    local target_uid = math.tointeger(req.msg.to_uid) or 0
+    if target_uid <= 0 then
+        context.R2C(CmdCode.PBChatRspCmd, { code = ErrorCode.ChatInvalidParam }, req)
+        return { code = ErrorCode.ChatInvalidParam }
+    end
+    if target_uid == context.uid then
+        context.R2C(CmdCode.PBChatRspCmd, { code = ErrorCode.ChatReportSelf }, req)
+        return { code = ErrorCode.ChatReportSelf }
+    end
+
+    local raw_content = type(req.msg.msg_content) == "string" and req.msg.msg_content or ""
+    local src_ch_str, reason_str, send_ts_str, snapshot = string.match(raw_content, "^(%d+)|(%d+)|(%-?%d+)|(.*)$")
+    if not src_ch_str then
+        context.R2C(CmdCode.PBChatRspCmd, { code = ErrorCode.ChatInvalidParam }, req)
+        return { code = ErrorCode.ChatInvalidParam }
+    end
+    local source_channel = tonumber(src_ch_str) or 0
+    local reason_type = tonumber(reason_str) or 4
+    local msg_send_time = tonumber(send_ts_str) or 0
+    if source_channel == ChatEnum.EChannelType.CHANNEL_TYPE_SYSTEM then
+        context.R2C(CmdCode.PBChatRspCmd, { code = ErrorCode.ChatInvalidParam }, req)
+        return { code = ErrorCode.ChatInvalidParam }
+    end
+    if reason_type < 1 or reason_type > 4 then
+        reason_type = 4
+    end
+
+    local cooldown_sec = 10
+    if GameCfg.ChatChannelConfig and GameCfg.ChatChannelConfig[CHAT_REPORT_COOLDOWN_CONFID] then
+        cooldown_sec = tonumber(GameCfg.ChatChannelConfig[CHAT_REPORT_COOLDOWN_CONFID].value) or 10
+    end
+    if context.last_chat_report_ts and (now_ts - context.last_chat_report_ts) < cooldown_sec then
+        context.R2C(CmdCode.PBChatRspCmd, { code = ErrorCode.ChatReportCooldown }, req)
+        return { code = ErrorCode.ChatReportCooldown }
+    end
+
+    local res, err = cluster.call(3999, "mailmgr", "Mailmgr.ReportChatPlayer", {
+        reporter_uid = context.uid,
+        target_uid = target_uid,
+        channel_type = source_channel,
+        reason_type = reason_type,
+        msg_send_time = msg_send_time,
+        msg_content = snapshot or "",
+    })
+    if err or type(res) ~= "table" then
+        moon.error(string.format("ChatProxy.HandleChatReport rpc failed: reporter=%s target=%d err=%s",
+            tostring(context.uid), target_uid, tostring(err)))
+        context.R2C(CmdCode.PBChatRspCmd, { code = ErrorCode.ServerInternalError }, req)
+        return { code = ErrorCode.ServerInternalError }
+    end
+    local code = res.code or ErrorCode.None
+    if code == ErrorCode.None then
+        context.last_chat_report_ts = now_ts
+    end
+    context.R2C(CmdCode.PBChatRspCmd, { code = code }, req)
+    return res
 end
 
 function ChatProxy.OnChatMsg(channel_msgs)

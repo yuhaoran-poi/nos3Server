@@ -6,5 +6,10 @@ return {
 [2] = { id=2,value=1000 },
 [3] = { id=3,value=1 },
 [4] = { id=4,value=3 },
-[5] = { id=5,value=300 }
+[5] = { id=5,value=300 },
+[6] = { id=6,value=3 },
+[7] = { id=7,value=86400 },
+[8] = { id=8,value=3600 },
+[9] = { id=9,value=10 },
+[10] = { id=10,value=10 }
 }

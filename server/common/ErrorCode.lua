@@ -411,6 +411,20 @@ local ErrorCode = {
     ChatChannelCreateFailed = 1333,
     --- 重复发送聊天
     ChatRepeat = 1334,
+    --- 不能举报自己
+    ChatReportSelf = 1335,
+    --- 近期已举报过该玩家
+    ChatReportDuplicate = 1336,
+    --- 举报过于频繁
+    ChatReportCooldown = 1337,
+    --- 今日举报次数已达上限
+    ChatReportDailyLimit = 1338,
+    --- 该玩家近期未发言，无法举报
+    ChatReportNoRecentMsg = 1339,
+    --- 举报目标玩家不存在
+    ChatReportTargetNotFound = 1340,
+    --- 禁言期间无法发起举报
+    ChatReportBannedReporter = 1341,
 
     --- 匹配相关错误码
     --- 已有匹配房间

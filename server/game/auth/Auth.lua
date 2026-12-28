@@ -608,6 +608,28 @@ Auth.Init = function()
         end
     end
 
+    -- 兼容老库: 启动时幂等创建聊天举报审计日志表 chat_report_log
+    local rpt_ok, rpt_err = moon.call("lua", context.addr_db_game, [[
+        CREATE TABLE IF NOT EXISTS chat_report_log (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            reporter_uid BIGINT UNSIGNED NOT NULL COMMENT '举报人UID',
+            target_uid BIGINT UNSIGNED NOT NULL COMMENT '被举报人UID',
+            channel_type INT NOT NULL DEFAULT 0 COMMENT '聊天频道类型',
+            reason_type TINYINT NOT NULL DEFAULT 4 COMMENT '举报原因(1广告刷屏 2辱骂攻击 3诈骗违规 4其他)',
+            msg_content VARCHAR(512) NOT NULL DEFAULT '' COMMENT '被举报原话快照',
+            msg_send_time BIGINT NOT NULL DEFAULT 0 COMMENT '原话发送时间戳(秒)',
+            triggered_ban TINYINT(1) NOT NULL DEFAULT 0 COMMENT '本次是否触发自动禁言',
+            ban_duration INT NOT NULL DEFAULT 0 COMMENT '触发的自动禁言时长(秒)',
+            create_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '举报时间',
+            PRIMARY KEY (id),
+            INDEX idx_target_time (target_uid, create_time),
+            INDEX idx_reporter_time (reporter_uid, create_time)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='聊天举报审计日志表'
+    ]])
+    if not rpt_ok or rpt_ok.badresult then
+        error("Failed to create chat_report_log table: " .. tostring(rpt_ok and rpt_ok.message or rpt_err))
+    end
+
     fishsteam.CheckFishSteam()
     local rgubTicket =
     "0802109F8796D208180420522A800115B4E251CF811321A10799CD612658F6393A7B449AEFF9D523A2B4E6405CF8580DEF4434A4E8D9FB4E89DB45E5F201DFC8D74360272AEE9B95081550F5098039E6BD12B35E3AAFD2612E7612423AFBF919F3FB010CC7D26467BEA334D1DCDB7C626F87CF4AB26F516125FBE503F04456E2B59CE69B4AE5A83E798A153A97111C"

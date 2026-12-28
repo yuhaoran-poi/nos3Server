@@ -6,6 +6,7 @@ local GameCfg = common.GameCfg --游戏配置
 local Database = common.Database
 local ErrorCode = common.ErrorCode
 local lock = require("moon.queue")()
+local report_lock = require("moon.queue")()
 local httpc = require("moon.http.client")
 local json = require("json")
 local crypt = require("crypt")
@@ -126,6 +127,111 @@ function Mailmgr.SetUserChatBants(user_id, ban_chat_ts)
     context.send_user(user_id, "ChatProxy.GMBanChat", ban_chat_ts)
     moon.info(string.format("Mailmgr.SetUserChatBants ok: uid=%d ban_chat_ts=%d", user_id, ban_chat_ts))
     return true
+end
+
+local function get_chat_cfg_int(conf_id, default_val)
+    if GameCfg and GameCfg.ChatChannelConfig and GameCfg.ChatChannelConfig[conf_id] then
+        local v = tonumber(GameCfg.ChatChannelConfig[conf_id].value)
+        if v and v > 0 then
+            return math.floor(v)
+        end
+    end
+    return default_val
+end
+
+-- 跨服单点处理聊天举报：按举报人去重、统计窗口内满阈值自动禁言（不缩短已有更长 GM 禁言）、留存审计日志
+function Mailmgr.ReportChatPlayer(data)
+    local scope <close> = report_lock()
+    if type(data) ~= "table" then
+        return { code = ErrorCode.ChatInvalidParam }
+    end
+    local reporter_uid = math.tointeger(data.reporter_uid) or 0
+    local target_uid = math.tointeger(data.target_uid) or 0
+    local channel_type = math.tointeger(data.channel_type) or 0
+    local reason_type = math.tointeger(data.reason_type) or 4
+    local msg_send_time = math.tointeger(data.msg_send_time) or 0
+    local msg_content = type(data.msg_content) == "string" and data.msg_content or ""
+
+    if reason_type < 1 or reason_type > 4 then
+        reason_type = 4
+    end
+    if reporter_uid <= 0 or target_uid <= 0 or channel_type == 6 then
+        return { code = ErrorCode.ChatInvalidParam }
+    end
+    if reporter_uid == target_uid then
+        return { code = ErrorCode.ChatReportSelf }
+    end
+
+    local threshold = get_chat_cfg_int(6, 3)
+    local window_sec = get_chat_cfg_int(7, 86400)
+    local auto_ban_sec = get_chat_cfg_int(8, 3600)
+    local daily_limit = get_chat_cfg_int(9, 10)
+    local now_ts = moon.time()
+    local day_key = os.date("%Y%m%d", now_ts)
+
+    local daily_cnt = Database.RedisGetChatReportDailyCount(context.addr_db_redis, day_key, reporter_uid)
+    if daily_cnt >= daily_limit then
+        return { code = ErrorCode.ChatReportDailyLimit }
+    end
+
+    local acc_res = Database.getuserchatbants(context.addr_db_game, target_uid)
+    if not acc_res or acc_res.badresult or #acc_res == 0 then
+        return { code = ErrorCode.ChatReportTargetNotFound }
+    end
+    local cur_ban_chat_ts = tonumber(acc_res[1].ban_chat_ts) or 0
+
+    if not Database.RedisHasChatSpoke(context.addr_db_redis, target_uid) then
+        return { code = ErrorCode.ChatReportNoRecentMsg }
+    end
+
+    local is_dup, report_cnt, r_err = Database.RedisAddChatReportTarget(
+        context.addr_db_redis, target_uid, reporter_uid, window_sec)
+    if r_err then
+        return { code = ErrorCode.ServerInternalError }
+    end
+    if is_dup then
+        return { code = ErrorCode.ChatReportDuplicate }
+    end
+
+    Database.RedisIncrChatReportDailyCount(context.addr_db_redis, day_key, reporter_uid)
+
+    local triggered_ban = false
+    local applied_ban_duration = 0
+    local target_ban_ts = 0
+    if report_cnt >= threshold then
+        triggered_ban = true
+        applied_ban_duration = auto_ban_sec
+        -- 严格取 max，避免自动禁言覆盖/缩短运营手动设置的更长 GM 禁言
+        target_ban_ts = math.max(cur_ban_chat_ts, now_ts + auto_ban_sec)
+        local ok_ban, ban_err = Mailmgr.SetUserChatBants(target_uid, target_ban_ts)
+        if not ok_ban then
+            moon.error(string.format("Mailmgr.ReportChatPlayer auto ban failed: target=%d err=%s",
+                target_uid, tostring(ban_err)))
+            return { code = ErrorCode.ServerInternalError }
+        end
+        Database.RedisClearChatReportTarget(context.addr_db_redis, target_uid)
+    end
+
+    Database.insert_chat_report_log(context.addr_db_game, {
+        reporter_uid = reporter_uid,
+        target_uid = target_uid,
+        channel_type = channel_type,
+        reason_type = reason_type,
+        msg_content = msg_content,
+        msg_send_time = msg_send_time,
+        triggered_ban = triggered_ban,
+        ban_duration = applied_ban_duration,
+    })
+
+    moon.info(string.format("Mailmgr.ReportChatPlayer ok: reporter=%d target=%d ch=%d reason=%d cnt=%d/%d triggered=%s ban_ts=%d",
+        reporter_uid, target_uid, channel_type, reason_type, report_cnt, threshold,
+        tostring(triggered_ban), target_ban_ts))
+    return {
+        code = ErrorCode.None,
+        triggered_ban = triggered_ban,
+        count = report_cnt,
+        ban_end_ts = target_ban_ts,
+    }
 end
 
 function Mailmgr.Shutdown()

@@ -362,6 +362,137 @@ function _M.setuserchatbants(addr, user_id, ban_chat_ts)
     return moon.call("lua", addr, cmd)
 end
 
+function _M.getuserchatbants(addr, user_id)
+    local cmd = string.format([[
+        SELECT user_id, ban_chat_ts FROM mgame.account WHERE user_id = %d LIMIT 1;
+    ]], user_id)
+    return moon.call("lua", addr, cmd)
+end
+
+local function escape_chat_report_sql(s)
+    if type(s) ~= "string" then
+        return ""
+    end
+    s = s:gsub("%z", ""):gsub("[\r\n]", " ")
+    if #s > 480 then
+        s = s:sub(1, 480)
+        -- 避免截断多字节 UTF-8 字符尾部
+        while #s > 0 do
+            local b = string.byte(s, #s)
+            if b < 0x80 or b >= 0xC0 then
+                if b >= 0xC0 then
+                    s = s:sub(1, #s - 1)
+                end
+                break
+            end
+            s = s:sub(1, #s - 1)
+        end
+    end
+    return (s:gsub("\\", "\\\\"):gsub("'", "\\'"))
+end
+
+function _M.insert_chat_report_log(addr, log)
+    local reporter_uid = math.tointeger(log.reporter_uid) or 0
+    local target_uid = math.tointeger(log.target_uid) or 0
+    local channel_type = math.tointeger(log.channel_type) or 0
+    local reason_type = math.tointeger(log.reason_type) or 4
+    local msg_send_time = math.tointeger(log.msg_send_time) or 0
+    local triggered_ban = log.triggered_ban and 1 or 0
+    local ban_duration = math.tointeger(log.ban_duration) or 0
+    local msg_content = escape_chat_report_sql(log.msg_content or "")
+    local cmd = string.format([[
+        INSERT INTO mgame.chat_report_log
+            (reporter_uid, target_uid, channel_type, reason_type, msg_content, msg_send_time, triggered_ban, ban_duration)
+        VALUES (%d, %d, %d, %d, '%s', %d, %d, %d);
+    ]], reporter_uid, target_uid, channel_type, reason_type, msg_content, msg_send_time, triggered_ban, ban_duration)
+    moon.send("lua", addr, cmd)
+end
+
+-- 标记玩家近期在聊天频道成功发言（非阻塞 SETEX，用于举报真实性校验）
+function _M.RedisMarkChatSpoke(addr_db_redis, uid, ttl_sec)
+    if not addr_db_redis or not uid then
+        return
+    end
+    redis_send(addr_db_redis, "SETEX", "chat:spoke:" .. tostring(uid), math.max(60, tonumber(ttl_sec) or 86400), tostring(moon.time()))
+end
+
+-- 校验玩家在统计窗口内是否曾成功发言
+function _M.RedisHasChatSpoke(addr_db_redis, uid)
+    if not addr_db_redis or not uid then
+        return false
+    end
+    local res, err = redis_call(addr_db_redis, "EXISTS", "chat:spoke:" .. tostring(uid))
+    if res == false then
+        moon.error("RedisHasChatSpoke failed:", tostring(err))
+        return false
+    end
+    return tonumber(res) == 1
+end
+
+-- 获取举报人当日已举报次数
+function _M.RedisGetChatReportDailyCount(addr_db_redis, day_key, reporter_uid)
+    if not addr_db_redis or not reporter_uid then
+        return 0
+    end
+    local key = string.format("chat:report_daily:%s:%s", tostring(day_key), tostring(reporter_uid))
+    local res, err = redis_call(addr_db_redis, "GET", key)
+    if res == false then
+        moon.error("RedisGetChatReportDailyCount failed:", tostring(err))
+        return 0
+    end
+    return tonumber(res) or 0
+end
+
+-- 递增举报人当日举报次数（保留 25 小时自动过期）
+function _M.RedisIncrChatReportDailyCount(addr_db_redis, day_key, reporter_uid)
+    if not addr_db_redis or not reporter_uid then
+        return
+    end
+    local key = string.format("chat:report_daily:%s:%s", tostring(day_key), tostring(reporter_uid))
+    redis_send(addr_db_redis, "INCR", key)
+    redis_send(addr_db_redis, "EXPIRE", key, 90000)
+end
+
+-- 向被举报人的去重集合中添加举报人 UID
+-- 返回: is_duplicate(bool), current_count(int), err(string|nil)
+function _M.RedisAddChatReportTarget(addr_db_redis, target_uid, reporter_uid, window_sec)
+    if not addr_db_redis or not target_uid or not reporter_uid then
+        return false, 0, "invalid redis params"
+    end
+    local key = "chat:report_uids:" .. tostring(target_uid)
+    local is_member, m_err = redis_call(addr_db_redis, "SISMEMBER", key, tostring(reporter_uid))
+    if is_member == false then
+        moon.error("RedisAddChatReportTarget SISMEMBER failed:", tostring(m_err))
+        return false, 0, tostring(m_err)
+    end
+    if tonumber(is_member) == 1 then
+        return true, 0, nil
+    end
+    local added, a_err = redis_call(addr_db_redis, "SADD", key, tostring(reporter_uid))
+    if added == false then
+        moon.error("RedisAddChatReportTarget SADD failed:", tostring(a_err))
+        return false, 0, tostring(a_err)
+    end
+    local ttl = redis_call(addr_db_redis, "TTL", key)
+    if tonumber(ttl) and tonumber(ttl) < 0 then
+        redis_send(addr_db_redis, "EXPIRE", key, math.max(60, tonumber(window_sec) or 86400))
+    end
+    local cnt, c_err = redis_call(addr_db_redis, "SCARD", key)
+    if cnt == false then
+        moon.error("RedisAddChatReportTarget SCARD failed:", tostring(c_err))
+        return false, 1, nil
+    end
+    return false, tonumber(cnt) or 1, nil
+end
+
+-- 清空被举报人的当前统计窗口举报计数集合（触发自动禁言后重置）
+function _M.RedisClearChatReportTarget(addr_db_redis, target_uid)
+    if not addr_db_redis or not target_uid then
+        return
+    end
+    redis_send(addr_db_redis, "DEL", "chat:report_uids:" .. tostring(target_uid))
+end
+
 -- 获取用户方法
 function _M.loaduser(addr, uid)
     local cmd = string.format([[
