@@ -1448,7 +1448,8 @@ function GuildProxy.OnGuildBossSettle(settle_info)
     local raw_score = settle_info.guild_boss_score or 0
     local break_cnt = settle_info.guild_boss_break_cnt or 0
     local stay_sec = settle_info.guild_boss_stay_sec or 0
-    local direct_dmg = settle_info.damage_value or 0
+    -- State.NoDie 锁血至 1.1 后常规面板扣血量 damage_value 可能为 0，须结合个人实测得分 raw_score 判定有效输出
+    local direct_dmg = math.max(tonumber(settle_info.damage_value) or 0, raw_score)
 
     -- 按账户等级段匹配四档与服务端反作弊硬帽
     local tier_rows = {}

@@ -177,9 +177,12 @@ function Room.PBCreateRoomReqCmd(req)
 end
 
 function Room.PBSearchRoomReqCmd(req)
+    local user_attr = scripts.UserModel.GetUserAttr()
+    local self_gid = (user_attr and user_attr.guild_id) or 0
     if req.msg.roomid and req.msg.roomid ~= 0 then
         local res, err = clusterd.call(3999, "roommgr", "Roommgr.SearchRooms", {
             roomid = req.msg.roomid,
+            guild_id = self_gid,
         })
         --
         if err then
@@ -196,6 +199,7 @@ function Room.PBSearchRoomReqCmd(req)
             difficulty = req.msg.difficulty or 0,
             start_idx = req.msg.start_idx or 0,
             page_size = 100,
+            guild_id = self_gid,
         })
         if err then
             return context.S2C(context.net_id, CmdCode["PBSearchRoomRspCmd"], {
@@ -1232,6 +1236,34 @@ function Room.OnEnterDs(res, room_res)
     moon.warn("OnEnterDs ", context.net_id, context.uid)
     context.S2C(context.net_id, CmdCode["PBEnterDsRoomSyncCmd"], res, 0)
 
+    -- 快照本局开局时是否存在真实同宗队友（供结算时聚义堂组队协战与同宗组队差事 94 准确核验，避免中途队友先退房丢失）
+    context.last_ds_has_guildmate = false
+    local attr = scripts.UserModel and scripts.UserModel.GetUserAttr and scripts.UserModel.GetUserAttr() or nil
+    local self_gid = (attr and attr.guild_id) or 0
+    local check_roomid = (res and res.roomid) or context.roomid or 0
+    if self_gid > 0 and check_roomid > 0 then
+        local ok_ri, ri = pcall(clusterd.call, 3999, "roommgr", "Roommgr.GetRoomInfo", {
+            uid = context.uid,
+            roomid = check_roomid,
+        })
+        if ok_ri and ri and ri.member_datas then
+            for _, md in pairs(ri.member_datas) do
+                local muid = md and md.mem_info and md.mem_info.uid or 0
+                if muid > 0 and muid ~= context.uid then
+                    local mgid = (md.mem_info and md.mem_info.guild_id) or 0
+                    if mgid <= 0 then
+                        local ok_g, qgid = pcall(clusterd.call, 3999, "guildmgr", "GuildMgr.GetUserGuildId", muid)
+                        mgid = (ok_g and tonumber(qgid)) or 0
+                    end
+                    if mgid == self_gid then
+                        context.last_ds_has_guildmate = true
+                        break
+                    end
+                end
+            end
+        end
+    end
+
     -- 重新随机模式怪物词条
     if room_res and room_res.master_id == context.uid
         and room_res.chapter and room_res.difficulty then
@@ -1460,6 +1492,7 @@ function Room.GameSettle(settle_info)
     -- end
 
     local is_pvpve_settle = (RoomDef.GetModeIdFromChapterId(settle_info.chapter_id or 0) == RoomDef.GameMode.PVPVE_MODE)
+    local is_guild_boss_settle = (settle_info.chapter_id == 4001)
     local has_pvpve_safebox_items = is_pvpve_settle and settle_info.safebox_bag and settle_info.safebox_bag.items and table.size(settle_info.safebox_bag.items) > 0
     local mod_params = {}
     if settle_info.booty_items or settle_info.booty_use_items or settle_info.remain_items
@@ -1719,13 +1752,13 @@ function Room.GameSettle(settle_info)
         scripts.Bag.SaveAndLog(bag_change_log, ItemDef.ChangeReason.BattleSettle)
     end
 
-    if settle_info.account_experience and settle_info.account_experience > 0 then
-        -- 增加账户经验
+    if not is_guild_boss_settle and settle_info.account_experience and settle_info.account_experience > 0 then
+        -- 增加账户经验（宗门鬼王 4001 免票不限次，经验/奖励独立走 OnGuildBossSettle，不重复刷常规经验）
         scripts.User.AddAccountExp(settle_info.account_experience)
     end
 
     local cur_role_id = 0
-    if settle_info.game_role_change and table.size(settle_info.game_role_change) > 0 then
+    if not is_guild_boss_settle and settle_info.game_role_change and table.size(settle_info.game_role_change) > 0 then
         local change_roles = {}
         local change_image_ids = {}
         for _, role_change in pairs(settle_info.game_role_change) do
@@ -1810,13 +1843,13 @@ function Room.GameSettle(settle_info)
         if scripts.Rank and scripts.Rank.OnPvpveSettle then
             scripts.Rank.OnPvpveSettle(settle_info, delta_score, new_score)
         end
-    elseif settle_info.grade_id and settle_info.change_score then
-        -- 变更段位积分
+    elseif not is_guild_boss_settle and settle_info.grade_id and settle_info.change_score then
+        -- 变更段位积分（宗门鬼王 4001 免票不限次，不混入常规 PVE 段位分）
         scripts.Grade.ChangeScore(settle_info.change_score)
     end
 
     -- [精力] 宝箱是否发放由 DS 按开局注入的实扣结果(PBDsCreateData.energy_paid_full)判定, 服务器不再介入
-    if settle_info.reward_boxs and table.size(settle_info.reward_boxs) > 0 then
+    if not is_guild_boss_settle and settle_info.reward_boxs and table.size(settle_info.reward_boxs) > 0 then
         -- 按照宝箱处理
         for _, item_simple in pairs(settle_info.reward_boxs) do
             moon.info(string.format("GameSettle AddTreasure uid=%d config_id=%d item_count=%d", context.uid,
@@ -2368,7 +2401,9 @@ function Room.GameSettle(settle_info)
             settle_info.settle_simple_data)
     end
 
-    -- 宗门鬼王讨伐结算 (chapter 4001) 与同宗组队差事 (condition 94；排除 PVPVE 避免跨模式混发)
+    -- 宗门鬼王讨伐结算 (chapter 4001) 与同宗组队差事/聚义堂协战 (condition 94；排除 PVPVE 避免跨模式混发)
+    local snapshot_has_guildmate = (context.last_ds_has_guildmate == true)
+    context.last_ds_has_guildmate = nil
     if settle_info and scripts.GuildProxy then
         if settle_info.chapter_id == 4001 then
             if context.with_econ_lock then
@@ -2378,19 +2413,28 @@ function Room.GameSettle(settle_info)
             else
                 pcall(scripts.GuildProxy.OnGuildBossSettle, settle_info)
             end
-        elseif settle_info.is_team == 1 and settle_info.chapter_id ~= 5001 then
+        end
+        local valid_team_clear = (settle_info.chapter_id == 4001 and (settle_info.guild_boss_stay_sec or 0) >= 60)
+            or (settle_info.chapter_id ~= 4001 and (settle_info.is_complete or 0) == 1)
+        if settle_info.is_team == 1 and settle_info.chapter_id ~= 5001 and valid_team_clear then
             local attr = scripts.UserModel.GetUserAttr()
             if attr and attr.guild_id and attr.guild_id > 0 then
                 -- 校验本局存在真实同宗队友后，才计入同宗差事与聚义堂协战领取次数
-                local has_guildmate = false
-                if settle_info.settle_simple_data and settle_info.settle_simple_data.players then
-                    for _, pd in pairs(settle_info.settle_simple_data.players) do
-                        local puid = pd and pd.uid or 0
-                        if puid > 0 and puid ~= context.uid then
-                            local ok_g, other_gid = pcall(clusterd.call, 3999, "guildmgr", "GuildMgr.GetUserGuildId", puid)
-                            if ok_g and other_gid == attr.guild_id then
-                                has_guildmate = true
-                                break
+                local has_guildmate = snapshot_has_guildmate or (settle_info.chapter_id == 4001)
+                if not has_guildmate and context.roomid and context.roomid > 0 then
+                    local ok_ri, ri = pcall(clusterd.call, 3999, "roommgr", "Roommgr.GetRoomInfo", {
+                        uid = context.uid,
+                        roomid = context.roomid,
+                    })
+                    if ok_ri and ri and ri.member_datas then
+                        for _, md in pairs(ri.member_datas) do
+                            local puid = md and md.mem_info and md.mem_info.uid or 0
+                            if puid > 0 and puid ~= context.uid then
+                                local ok_g, other_gid = pcall(clusterd.call, 3999, "guildmgr", "GuildMgr.GetUserGuildId", puid)
+                                if ok_g and other_gid == attr.guild_id then
+                                    has_guildmate = true
+                                    break
+                                end
                             end
                         end
                     end
