@@ -1753,8 +1753,38 @@ function Ghost.GetBattleGhostInfo()
         if role_data and role_data.equip_schemes and role_data.cur_scheme_idx then
             local scheme = role_data.equip_schemes[role_data.cur_scheme_idx]
             local relic = scheme and scheme.equips and scheme.equips[11]
-            if relic and relic.special_info and relic.special_info.ghost_relic and relic.special_info.ghost_relic.tags then
-                relic_tags = table.copy(relic.special_info.ghost_relic.tags)
+            if relic and relic.special_info and relic.special_info.ghost_relic then
+                if relic.special_info.ghost_relic.tags then
+                    relic_tags = table.copy(relic.special_info.ghost_relic.tags)
+                end
+                -- 诡器(640001..640006)双轨成长结算：
+                -- 1) 图鉴强化升级(item_lv 1..60) -> 基础固定值：生命上限(95011) + 防御力(95081)
+                -- 2) 图鉴升星突破(star_level 0..5) -> 升星固定值：攻击力(95041) + 韧性攻击(95061)
+                local cfg_id = relic.config_id or 0
+                local tier_idx = math.max(1, math.min(6, cfg_id - 640000))
+                if cfg_id >= 640001 and cfg_id <= 640006 then
+                    local img_lv, img_star = 1, 0
+                    if scripts.ItemImage and scripts.ItemImage.GetImageData then
+                        local img_data = scripts.ItemImage.GetImageData(cfg_id)
+                        if img_data then
+                            img_lv = math.max(1, math.min(60, img_data.item_lv or 1))
+                            img_star = math.max(0, math.min(5, img_data.star_level or 0))
+                        end
+                    end
+                    local BASE_HP  = { 300, 650, 1200, 2000, 3200, 4800 }
+                    local BASE_DEF = { 25,  55,  100,  170,  270,  400  }
+                    local STAR_ATK = { 12,  26,  48,   80,   128,  192  } -- 每星固定攻击 (5星满: 60..960)
+                    local STAR_YQ  = { 8,   17,  31,   52,   84,   126  } -- 每星固定韧性攻击 (5星满: 40..630)
+                    local lv_mult = 1.0 + (img_lv - 1) * 0.02 -- 1级=100%, 60级=218%
+                    local flat_hp  = math.floor(BASE_HP[tier_idx] * lv_mult)
+                    local flat_def = math.floor(BASE_DEF[tier_idx] * lv_mult)
+                    table.insert(relic_tags, { tag_id = 95011, value = flat_hp * 10000 })
+                    table.insert(relic_tags, { tag_id = 95081, value = flat_def * 10000 })
+                    if img_star > 0 then
+                        table.insert(relic_tags, { tag_id = 95041, value = (STAR_ATK[tier_idx] * img_star) * 10000 })
+                        table.insert(relic_tags, { tag_id = 95061, value = (STAR_YQ[tier_idx] * img_star) * 10000 })
+                    end
+                end
             end
         end
     end
