@@ -102,6 +102,24 @@ local ItemDef = {
         GhostBattleSettle = 83,        --对局结算灵宠寿命/奖励
         GhostGalleryHeal = 84,         --养灵殿温养回寿
         GhostArenaReward = 85,         --斗灵台单局/首晋奖励
+        -- 宗门系统(86..97)
+        GuildGeneral = 86,             --宗门通用操作/扣费
+        GuildReward = 87,              --宗门通用奖励
+        GuildCreate = 88,              --创建宗门(含回滚)
+        GuildRename = 89,              --宗门改名(含回滚)
+        GuildModifyBadge = 90,         --修改宗印(含回滚)
+        GuildDonate = 91,              --宗门供奉/加饷
+        GuildShopBuy = 92,             --宗门百宝阁兑换
+        GuildAppraiseLock = 93,        --鉴宝斋锁定/解锁
+        GuildAppraisePut = 94,         --鉴宝斋上架(含回滚)
+        GuildAppraiseTake = 95,        --鉴宝斋取回
+        GuildDivination = 96,          --灵签阁求签/重卜
+        GuildWarSettle = 97,           --宗门鬼王讨伐结算
+        -- PVPVE 模式(98..101)
+        PvpveEntryFee = 98,            --PVPVE 入场费扣除
+        PvpveRefund = 99,              --PVPVE 入场费退回
+        PvpveSafeBoxTake = 100,        --PVPVE 乾坤匣取回仓库
+        PvpveSafeBoxBuy = 101,         --PVPVE 乾坤匣解锁/续费
     },
     TabooWordInlay = {
         RoleType = 1000,

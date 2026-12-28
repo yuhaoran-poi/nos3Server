@@ -151,6 +151,18 @@ function Usermgr.getAddrUserByUid(uid)
     return context.user_node[uid]
 end
 
+--- 转发消息到指定在线用户（供宗门邀请/审批/踢人/实时同步使用）
+---@param uid number 目标用户ID
+---@param handler_name string 目标服务方法名
+function Usermgr.SendToUser(uid, handler_name, ...)
+    local info = context.user_node[uid]
+    if not info or not info.nid or not info.addr_user or info.addr_user == 0 then
+        return false
+    end
+    cluster.send(info.nid, info.addr_user, handler_name, ...)
+    return true
+end
+
 --- 获取在线用户列表
 ---@param _uids table 用户ID列表，格式为 {uid1, uid2, ...}
 ---@return table 在线用户列表，格式为 {uid1 = {node_id1,addr_user1}, uid2 = {node_id2,addr_user2}, ...}

@@ -1530,6 +1530,7 @@ function handlers.BattleRound(uid, player_name)
     local my_csvs, opp_csvs = {}, {}
     for _, mu in ipairs(battle_ticket.my_units or {}) do my_csvs[#my_csvs + 1] = fmt_unit_csv(mu) end
     for _, ou in ipairs(battle_ticket.opp_units or {}) do opp_csvs[#opp_csvs + 1] = fmt_unit_csv(ou) end
+    battle_ticket.bet_prep_sec = math.min(60, math.max(0, math.floor(tonumber(battle_ticket.bet_prep_sec) or 0)))
     local canonical_str = table.concat({
         ARENA_TICKET_SECRET,
         tostring(math.floor(battle_ticket.ticket_id or 0)),
@@ -1549,6 +1550,7 @@ function handlers.BattleRound(uid, player_name)
         tostring(math.floor(battle_ticket.opp_extra_talisman_casts or 0)),
         tostring(math.floor(battle_ticket.opp_qi_speed_pm or 0)),
         tostring(math.floor(battle_ticket.opp_fabao_dmg_mult_pm or 0)),
+        tostring(math.floor(battle_ticket.bet_prep_sec or 0)),
         battle_ticket.artifacts_json or "[]",
         battle_ticket.opp_artifacts_json or "[]",
         "MY:" .. table.concat(my_csvs, ";"),

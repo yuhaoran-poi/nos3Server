@@ -185,8 +185,8 @@ local function push_match_state_to_uids(uids, base_state)
     moon.async(function()
         for _, muid in ipairs(uids) do
             local ok_u, ures = pcall(cluster.call, CmdEnum.FixedNodeId.MANAGER, "usermgr", "Usermgr.getAddrUserByUid", muid)
-            if ok_u and ures and ures.node and ures.addr_user and ures.addr_user > 0 then
-                pcall(cluster.send, ures.node, ures.addr_user, "GuildWarProxy.OnGuildWarMatchStatePush", base_state)
+            if ok_u and ures and ures.nid and ures.addr_user and ures.addr_user > 0 then
+                pcall(cluster.send, ures.nid, ures.addr_user, "GuildWarProxy.OnGuildWarMatchStatePush", base_state)
             end
         end
     end)
@@ -614,8 +614,8 @@ function M.OnDsMatchSettle(settle)
             moon.async(function()
                 local delivered = false
                 local ok_u, ures = pcall(cluster.call, CmdEnum.FixedNodeId.MANAGER, "usermgr", "Usermgr.getAddrUserByUid", puid)
-                if ok_u and ures and ures.node and ures.addr_user and ures.addr_user > 0 then
-                    local ok_d, ret_d = pcall(cluster.call, ures.node, ures.addr_user, "GuildWarProxy.OnGuildWarSettleReward", settle_sync)
+                if ok_u and ures and ures.nid and ures.addr_user and ures.addr_user > 0 then
+                    local ok_d, ret_d = pcall(cluster.call, ures.nid, ures.addr_user, "GuildWarProxy.OnGuildWarSettleReward", settle_sync)
                     delivered = ok_d and (ret_d == true)
                 end
                 if not delivered then

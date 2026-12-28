@@ -18,6 +18,7 @@ local json = require("json")
 local crypt = require("crypt")
 local protocol = require("common.protocol_pb")
 local RoomDef = require("common.def.RoomDef")
+local GuildDef = require("common.def.GuildDef")
 local ChatLogic = require("common.logic.ChatLogic")
 local CommonCfgDef = require("common.def.CommonCfgDef")
 local serverconf = require("serverconf")
@@ -1119,6 +1120,7 @@ function Roommgr.SearchOpenRooms(req)
         local game_mode = RoomDef.GetModeIdFromChapterId(room.room_data.chapter)
         if room and not room.is_dissolved and #room.players > 0 and room.room_data.state == 0
             and room.room_data.is_open == 1
+            and ((room.room_data.guild_id or 0) == 0 or (req.guild_id or 0) == room.room_data.guild_id)
             and not context.ban_game_modes[game_mode]
             and count_online_players(room) > 0
             and is_master_online(room) then
@@ -1519,8 +1521,9 @@ function Roommgr.ModRoom(req)
     if target_chapter == 4001 then
         local host_gid = 0
         for _, p in pairs(room.players) do
-            if p.uid == room.master_id then
-                host_gid = p.guild_id or 0
+            local puid = (p.mem_info and p.mem_info.uid) or p.uid
+            if puid == room.master_id then
+                host_gid = (p.mem_info and p.mem_info.guild_id) or p.guild_id or 0
                 break
             end
         end
@@ -1538,7 +1541,8 @@ function Roommgr.ModRoom(req)
             }
         end
         for _, p in pairs(room.players) do
-            if (p.guild_id or 0) ~= host_gid then
+            local pgid = (p.mem_info and p.mem_info.guild_id) or p.guild_id or 0
+            if pgid ~= host_gid then
                 return {
                     code = ErrorCode.GuildBossMemberMismatch,
                     error = "存在非同宗成员，无法切换为宗门鬼王讨伐",
@@ -1553,6 +1557,8 @@ function Roommgr.ModRoom(req)
             end
         end
         room.room_data.guild_id = host_gid
+    else
+        room.room_data.guild_id = 0
     end
     local target_max_players = get_room_max_players(target_chapter)
     local cur_player_cnt = table.size(room.players)
@@ -2487,6 +2493,14 @@ function Roommgr.InviteMember(req)
         return { code = ErrorCode.RoomMemberNotFound, error = "玩家已在房间内" }
     end
 
+    -- 宗门专属房/鬼王讨伐房: 发出邀请时即拦截跨宗玩家 (1048)
+    if room.room_data.guild_id and room.room_data.guild_id > 0 then
+        local ok_g, invite_gid = pcall(cluster.call, 3999, "guildmgr", "GuildMgr.GetUserGuildId", req.invite_uid)
+        if not ok_g or (tonumber(invite_gid) or 0) ~= room.room_data.guild_id then
+            return { code = ErrorCode.GuildBossMemberMismatch, error = "非同宗成员无法加入宗门专属房间" }
+        end
+    end
+
     -- 查询被邀请玩家是否已在其他房间游戏中
     local other_roomid = context.uid_roomid[req.invite_uid]
     if other_roomid and other_roomid > 0 then
@@ -2787,6 +2801,14 @@ function Roommgr.RandomMapAndBoss(room_data)
     -- [随机鬼王] 鬼王入侵不再按 GameModeBoss 时间窗每日固定一只, 改走下方 GameChapter.bossid 权重随机;
     -- 要恢复每日固定制, 取消下面整段注释即可
     local sure_boss = false
+    -- 宗门鬼王讨伐 (chapter 4001): 锁定为当日轮换镇守鬼王，与客户端鬼王灵脉面板及个人档位碎片礼盒严格一致
+    if room_data.chapter == 4001 and GuildDef and GuildDef.GetTodayBossRotation then
+        local rot = GuildDef.GetTodayBossRotation()
+        if rot and rot.boss_id and rot.boss_id > 0 then
+            room_data.boss_id = rot.boss_id
+            sure_boss = true
+        end
+    end
     --[[ 鬼王入侵模式(每日固定鬼王, 已停用)
     local game_mode_cfg = GameCfg.GameMode[RoomDef.GameMode.BOSS_MODE]
     if game_mode_cfg
@@ -2909,14 +2931,35 @@ function Roommgr.GetMasterAndChapter(room_id)
         table.insert(mem_uids, member.mem_info.uid)
     end
 
+    -- 宗门鬼王讨伐 (chapter 4001 / guild_id > 0): 开局前实时向 guildmgr 二次复核全员同宗归属，封堵进房后退宗/被踢竞态
+    if room.room_data.chapter == 4001 or (room.room_data.guild_id and room.room_data.guild_id > 0) then
+        local ok_hg, real_host_gid = pcall(cluster.call, 3999, "guildmgr", "GuildMgr.GetUserGuildId", room.master_id)
+        local host_gid = (ok_hg and tonumber(real_host_gid)) or room.room_data.guild_id or 0
+        if host_gid <= 0 then
+            return { code = ErrorCode.GuildNotInGuild, error = "请先加入宗门", error_uid = room.master_id }
+        end
+        room.room_data.guild_id = host_gid
+        for _, member in pairs(room.players) do
+            local muid = member.mem_info and member.mem_info.uid or 0
+            local ok_mg, real_mgid = pcall(cluster.call, 3999, "guildmgr", "GuildMgr.GetUserGuildId", muid)
+            local mgid = (ok_mg and tonumber(real_mgid)) or (member.mem_info and member.mem_info.guild_id) or 0
+            if member.mem_info then
+                member.mem_info.guild_id = mgid
+            end
+            if mgid ~= host_gid then
+                return { code = ErrorCode.GuildBossMemberMismatch, error = "存在非同宗成员，无法开启宗门鬼王讨伐", error_uid = muid }
+            end
+        end
+    end
+
     local conf_idx = 0
     for idx, tmp_conf in pairs(GameCfg.GameChapter) do
         if tmp_conf.chapterid == room.room_data.chapter
             and tmp_conf.difficulty == room.room_data.difficulty then
             conf_idx = idx
 
-            -- 检查玩家账户经验是否满足
-            if tmp_conf.playerlvlimits and tmp_conf.playerlvlimits > 0 then
+            -- 检查玩家账户经验是否满足（宗门讨伐 4001 只要已加入同一宗门即可随同门参战）
+            if room.room_data.chapter ~= 4001 and tmp_conf.playerlvlimits and tmp_conf.playerlvlimits > 0 then
                 for _, player in pairs(room.players) do
                     if not player.mem_info.account_exp
                         or player.mem_info.account_exp < tmp_conf.playerlvlimits then
@@ -3007,11 +3050,15 @@ function Roommgr.StartGame(req)
         return { code = ErrorCode.ParamInvalid, error = "PVPVE 请通过匹配入口开局" }
     end
 
-    -- 检查所有玩家准备状态(0-yield, 防止在 state=1 置位前让出导致解散房/双开局竞态)
+    -- 检查所有玩家准备状态与宗门专属房一致性(0-yield, 防止在 state=1 置位前让出导致解散房/双开局竞态)
+    local req_gid = room.room_data.guild_id or 0
     for _, player in pairs(room.players) do
         if player.is_ready ~= 1 then
             moon.warn("Roommgr.StartGame uid, is_ready", player.mem_info.uid, player.is_ready)
             return { code = ErrorCode.RoomNotAllReady, error = "存在未准备玩家", error_uid = player.mem_info.uid }
+        end
+        if (room.room_data.chapter == 4001 or req_gid > 0) and (req_gid <= 0 or (player.mem_info and player.mem_info.guild_id or 0) ~= req_gid) then
+            return { code = ErrorCode.GuildBossMemberMismatch, error = "存在非同宗成员，无法开启宗门鬼王讨伐", error_uid = player.mem_info and player.mem_info.uid or 0 }
         end
     end
 

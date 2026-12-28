@@ -676,7 +676,7 @@ function PvpveMatch.EscrowDeductTicket(match_id, fee)
             scripts.Bag.RollBackWithChange(bag_change_log)
             return { ok = false, error = "deduct_failed" }
         end
-        scripts.Bag.SaveAndLog(bag_change_log, ItemDef.ChangeReason.GameStartCost or 50)
+        scripts.Bag.SaveAndLog(bag_change_log, ItemDef.ChangeReason.PvpveEntryFee or 98)
         return { ok = true }
     end)
     if not locked_ok then
@@ -702,7 +702,7 @@ function PvpveMatch.EscrowRefundTicket(match_id, fee, reason)
                 context.uid, match_id, fee, tostring(reason)))
             return { ok = false }
         end
-        scripts.Bag.SaveAndLog(bag_change_log, ItemDef.ChangeReason.GetMailAttach or 6)
+        scripts.Bag.SaveAndLog(bag_change_log, ItemDef.ChangeReason.PvpveRefund or 99)
         moon.warn(string.format("[PVPVE] EscrowRefundTicket ok uid=%d match=%d fee=%d reason=%s",
             context.uid, match_id, fee, tostring(reason)))
         return { ok = true }
@@ -853,7 +853,7 @@ function PvpveMatch.PBPvpveSafeBoxOpReqCmd(req)
             else
                 sb_item.common_info.item_count = max_cnt - take_cnt
             end
-            scripts.Bag.SaveAndLog(bag_change_log, ItemDef.ChangeReason.MoveItem or 1)
+            scripts.Bag.SaveAndLog(bag_change_log, ItemDef.ChangeReason.PvpveSafeBoxTake or 100)
             mark_user_attr_dirty()
             return { code = ErrorCode.None, msg = "" }
 
@@ -892,7 +892,7 @@ function PvpveMatch.PBPvpveSafeBoxOpReqCmd(req)
                 moved_any = true
             end
             if moved_any then
-                scripts.Bag.SaveAndLog(bag_change_log, ItemDef.ChangeReason.MoveItem or 1)
+                scripts.Bag.SaveAndLog(bag_change_log, ItemDef.ChangeReason.PvpveSafeBoxTake or 100)
                 mark_user_attr_dirty()
             end
             return { code = ErrorCode.None, msg = "" }
@@ -944,7 +944,7 @@ function PvpveMatch.PBPvpveSafeBoxOpReqCmd(req)
                     scripts.Bag.RollBackWithChange(bag_change_log)
                     return { code = derr, msg = "扣费失败" }
                 end
-                scripts.Bag.SaveAndLog(bag_change_log, ItemDef.ChangeReason.ShopBuy or 2)
+                scripts.Bag.SaveAndLog(bag_change_log, ItemDef.ChangeReason.PvpveSafeBoxBuy or 101)
             end
             local days = tonumber(tcfg.duration_days) or 30
             local old_exp = tonumber((attr.safebox_expire_ts or {})[target]) or 0

@@ -1913,6 +1913,7 @@
 ---@field public opp_talisman_id integer @敌方御主锦囊符(1定身符/2霹雳弹/3回春符)
 ---@field public opp_extra_talisman_casts integer @敌方天师法阵4件额外施放次数
 ---@field public opp_qi_speed_pm integer @敌方灵气蓄气速率万分比
+---@field public sign_token string @服务端下发 SHA1 签名，DS 强验票防篡改
 
 
 ---@class PBGhostArenaBattleRoundReqCmd
@@ -5679,7 +5680,6 @@
 ---@field GuildDivinationConfig GuildDivinationConfig_cfg[]
 ---@field GuildDonateConfig GuildDonateConfig_cfg[]
 ---@field GuildShopConfig GuildShopConfig_cfg[]
----@field GuildSkillConfig GuildSkillConfig_cfg[]
 ---@field GuildWarDeployConfig GuildWarDeployConfig_cfg[]
 ---@field GuildWarScaleConfig GuildWarScaleConfig_cfg[]
 ---@field HumanRole HumanRole_cfg[]

@@ -94,10 +94,22 @@ local function grant_arena_rewards_inner(rewards)
         scripts.Bag.SaveAndLog(bag_log, ItemDef.ChangeReason.GhostArenaReward)
     elseif not ok then
         -- 修复审计缺陷 #2: 满仓时自动走系统邮件补发, 杜绝静默丢奖!
+        -- Mail.RecvImmediateMail 要求 items_simple 为 map<int32, PBItemSimple> ({config_id, item_count})
+        local mail_simple = {}
+        for cid, item_data in pairs(si) do
+            local ci = item_data and item_data.common_info
+            local cnt = ci and ci.item_count or item_data.item_count or 0
+            if cnt > 0 then
+                mail_simple[cid] = {
+                    config_id = (ci and ci.config_id) or cid,
+                    item_count = cnt,
+                }
+            end
+        end
         local mail_cfg = CommonCfgDef.getConf("DungeonAwardEmailId")
         local mail_cfg_id = (mail_cfg and mail_cfg.value) or 2000001
         if scripts.Mail and scripts.Mail.RecvImmediateMail then
-            local sent = scripts.Mail.RecvImmediateMail(mail_cfg_id, si, ui, sc, nil, true)
+            local sent = scripts.Mail.RecvImmediateMail(mail_cfg_id, mail_simple, ui, sc, nil, true)
             if sent then
                 moon.info("[GhostArena] bag full, rewards sent via mail uid=", context.uid, "mail_cfg=", mail_cfg_id)
             else
@@ -264,7 +276,7 @@ function GhostArena.PBGhostArenaBattleRoundReqCmd(req)
         }, stub_id)
     end
     local attr = scripts.UserModel.GetUserAttr()
-    local player_name = (attr and attr.nickname) or ("玩家" .. tostring(context.uid))
+    local player_name = (attr and attr.nick_name) or ("玩家" .. tostring(context.uid))
     local res = moon.call("lua", addr, "BattleRound", context.uid, player_name)
     if res and res.code == ErrorCode.None and res.run_finished then
         if res.rewards then

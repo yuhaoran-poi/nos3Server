@@ -135,14 +135,28 @@ local function add_coins(coin_map, reason)
         scripts.Bag.RollBackWithChange(change_log)
         return code, change_log
     end
-    scripts.Bag.SaveAndLog(change_log, reason or "guild", false)
+    scripts.Bag.SaveAndLog(change_log, tonumber(reason) or ItemDef.ChangeReason.GuildGeneral, false)
     return ErrorCode.None, change_log
 end
 
 --- 安全发放宗门物品奖励（使用 ItemDefine 构建合法绑定物品，绝不写非法 is_bound 字段；满仓自动转邮件补发）
 local function grant_guild_rewards_or_mail(item_list, coin_list, reason)
+    local norm_coins = {}
+    for _, c in ipairs(coin_list or {}) do
+        if type(c) == "table" then
+            local cid = c.coin_id or c.id
+            local ccnt = c.coin_count or c.count or 0
+            if cid and ccnt > 0 then
+                norm_coins[#norm_coins + 1] = { coin_id = cid, coin_count = ccnt }
+            end
+        end
+    end
     local si, ui, sc = {}, {}, {}
-    ItemDefine.GetItemDataFromIdCount(item_list or {}, coin_list or {}, si, ui, sc)
+    local ok_build, err_build = ItemDefine.GetItemDataFromIdCount(item_list or {}, norm_coins, si, ui, sc)
+    if ok_build == false then
+        moon.error("[GuildProxy] GetItemDataFromIdCount failed uid=", context.uid, "reason=", tostring(reason), "err=", tostring(err_build))
+        return false
+    end
     local bag_log = {}
     local ok = true
     if table.size(si) + table.size(ui) > 0 then
@@ -163,14 +177,25 @@ local function grant_guild_rewards_or_mail(item_list, coin_list, reason)
     end
     if ok then
         if table.size(bag_log) > 0 then
-            scripts.Bag.SaveAndLog(bag_log, reason or "guild_reward", false)
+            scripts.Bag.SaveAndLog(bag_log, tonumber(reason) or ItemDef.ChangeReason.GuildReward, false)
         end
         return true
+    end
+    local mail_simple = {}
+    for cid, item_data in pairs(si) do
+        local ci = item_data and item_data.common_info
+        local cnt = ci and ci.item_count or item_data.item_count or 0
+        if cnt > 0 then
+            mail_simple[cid] = {
+                config_id = (ci and ci.config_id) or cid,
+                item_count = cnt,
+            }
+        end
     end
     local mail_cfg = CommonCfgDef.getConf("DungeonAwardEmailId")
     local mail_cfg_id = (mail_cfg and mail_cfg.value) or 2000001
     if scripts.Mail and scripts.Mail.RecvImmediateMail then
-        scripts.Mail.RecvImmediateMail(mail_cfg_id, si, ui, sc, nil, true)
+        scripts.Mail.RecvImmediateMail(mail_cfg_id, mail_simple, ui, sc, nil, true)
         moon.info("[GuildProxy] bag full, sent rewards via mail uid=", context.uid, "reason=", tostring(reason))
         return true
     end
@@ -185,7 +210,7 @@ local function add_guild_contribute(amount, reason, skip_bag_grant)
         return ErrorCode.None
     end
     if not skip_bag_grant then
-        local code = add_coins({ [COIN_CONTRIB] = amt }, reason or "guild_contrib")
+        local code = add_coins({ [COIN_CONTRIB] = amt }, tonumber(reason) or ItemDef.ChangeReason.GuildReward)
         if code ~= ErrorCode.None then
             return code
         end
@@ -393,7 +418,9 @@ end
 function GuildProxy.Init()
     local loaded, err = Database.load_user_guild_ext(context.addr_db_user, context.uid)
     if err then
-        moon.warn("GuildProxy.Init load_user_guild_ext err:", context.uid, tostring(err))
+        moon.error("GuildProxy.Init load_user_guild_ext err:", context.uid, tostring(err))
+        context.db_init_failed = true
+        return
     end
     guild_ext = loaded or GuildDef.newPBUserGuildExtDB(context.uid)
     guild_ext.uid = context.uid
@@ -415,7 +442,7 @@ function GuildProxy.Start()
             moon.info("[GuildProxy] reconcile offline join uid=", context.uid, "old_gid=", cur_gid, "real_gid=", real_gid)
             local gnode, gaddr = get_guild_addr(real_gid)
             if gnode and gaddr then
-                local ok_info, ginfo = pcall(cluster.call, gnode, gaddr, "Guild.GetBasicInfo", context.uid)
+                local ok_info, ginfo = pcall(cluster.call, gnode, gaddr, "Guild.GetDetail", context.uid)
                 if ok_info and ginfo and ginfo.code == ErrorCode.None and ginfo.info then
                     apply_guild_joined(real_gid, ginfo.info.name, ginfo.info.badge_char, ginfo.info.show_uid, ginfo.my_duty or EGuildDuty.eGD_Disciple)
                 else
@@ -447,7 +474,7 @@ function GuildProxy.Offline()
 end
 
 function GuildProxy.TimingSave()
-    if not guild_ext then return end
+    if not guild_ext or context.db_init_failed then return end
     local ok, err = pcall(Database.save_user_guild_ext, context.addr_db_user, context.uid, guild_ext)
     if not ok then
         moon.error("GuildProxy.TimingSave failed:", context.uid, tostring(err))
@@ -553,7 +580,7 @@ function GuildProxy.PBGuildCreateGuildReqCmd(req)
     end
 
     -- 先扣灵石 (Coin 3)，创建失败原子回滚，杜绝先建宗后扣费失败导致的白嫖宗门
-    local pay_code, pay_log = add_coins({ [cost_coin] = -cost_num }, "guild_create")
+    local pay_code, pay_log = add_coins({ [cost_coin] = -cost_num }, ItemDef.ChangeReason.GuildCreate)
     if pay_code ~= ErrorCode.None then
         return r2c("PBGuildCreateGuildRspCmd", { code = pay_code }, req)
     end
@@ -562,7 +589,7 @@ function GuildProxy.PBGuildCreateGuildReqCmd(req)
         context.uid, req.msg.name or "", req.msg.badge_char or "")
     if not res or res.code ~= ErrorCode.None then
         scripts.Bag.RollBackWithChange(pay_log)
-        scripts.Bag.SaveAndLog(pay_log, "guild_create_rollback", false)
+        scripts.Bag.SaveAndLog(pay_log, ItemDef.ChangeReason.GuildCreate, false)
         return r2c("PBGuildCreateGuildRspCmd", {
             code = (res and res.code) or ErrorCode.GuildCreateFailed,
             error = (res and res.error) or tostring(err),
@@ -751,14 +778,14 @@ function GuildProxy.PBGuildModifyNameReqCmd(req)
     if scripts.Bag.GetCoinCount(cost_coin) < cost_num then
         return r2c("PBGuildModifyNameRspCmd", { code = ErrorCode.CoinNotEnough }, req)
     end
-    local pay_code, change_log = add_coins({ [cost_coin] = -cost_num }, "guild_rename")
+    local pay_code, change_log = add_coins({ [cost_coin] = -cost_num }, ItemDef.ChangeReason.GuildRename)
     if pay_code ~= ErrorCode.None then
         return r2c("PBGuildModifyNameRspCmd", { code = pay_code }, req)
     end
     local res = call_guild("Guild.ModifyName", context.uid, req.msg.new_name or "")
     if not res or res.code ~= ErrorCode.None then
         scripts.Bag.RollBackWithChange(change_log)
-        scripts.Bag.SaveAndLog(change_log, "guild_rename_rollback", false)
+        scripts.Bag.SaveAndLog(change_log, ItemDef.ChangeReason.GuildRename, false)
         return r2c("PBGuildModifyNameRspCmd", res or { code = ErrorCode.ServerInternalError }, req)
     end
     return r2c("PBGuildModifyNameRspCmd", { code = ErrorCode.None }, req)
@@ -777,7 +804,7 @@ function GuildProxy.PBGuildModifyBadgeReqCmd(req)
     local change_log = nil
     if cost_num > 0 then
         local pay_code
-        pay_code, change_log = add_coins({ [cost_coin] = -cost_num }, "guild_modify_badge")
+        pay_code, change_log = add_coins({ [cost_coin] = -cost_num }, ItemDef.ChangeReason.GuildModifyBadge)
         if pay_code ~= ErrorCode.None then
             return r2c("PBGuildModifyBadgeRspCmd", { code = pay_code }, req)
         end
@@ -786,7 +813,7 @@ function GuildProxy.PBGuildModifyBadgeReqCmd(req)
     if not res or res.code ~= ErrorCode.None then
         if change_log then
             scripts.Bag.RollBackWithChange(change_log)
-            scripts.Bag.SaveAndLog(change_log, "guild_modify_badge_rollback", false)
+            scripts.Bag.SaveAndLog(change_log, ItemDef.ChangeReason.GuildModifyBadge, false)
         end
         return r2c("PBGuildModifyBadgeRspCmd", res or { code = ErrorCode.ServerInternalError }, req)
     end
@@ -863,13 +890,13 @@ function GuildProxy.PBGuildClaimWeekChestReqCmd(req)
     for rid, rcnt in pairs(cfg.award or {}) do
         if rcnt and rcnt > 0 then
             if GameCfg.Coin and GameCfg.Coin[rid] then
-                coin_list[#coin_list + 1] = { id = rid, count = rcnt }
+                coin_list[#coin_list + 1] = { coin_id = rid, coin_count = rcnt }
             else
                 item_list[#item_list + 1] = { id = rid, count = rcnt }
             end
         end
     end
-    grant_guild_rewards_or_mail(item_list, coin_list, "guild_week_chest")
+    grant_guild_rewards_or_mail(item_list, coin_list, ItemDef.ChangeReason.GuildReward)
     return r2c("PBGuildClaimWeekChestRspCmd", {
         code = ErrorCode.None,
         new_mask = guild_ext.week_chest_mask,
@@ -994,7 +1021,7 @@ function GuildProxy.PBGuildDonateReqCmd(req)
         used_cnt = guild_ext.donate_coin_cnt
     end
     scripts.Bag.DealCoins({ [COIN_CONTRIB] = { coin_id = COIN_CONTRIB, coin_count = cfg.add_contribute or 0 } }, change_log, false)
-    scripts.Bag.SaveAndLog(change_log, "guild_donate", false)
+    scripts.Bag.SaveAndLog(change_log, ItemDef.ChangeReason.GuildDonate, false)
     add_guild_contribute(cfg.add_contribute or 0, "guild_donate", true)
     add_week_active(10)
     mark_ext_dirty()
@@ -1286,7 +1313,7 @@ function GuildProxy.PBGuildShopBuyReqCmd(req)
 
     quota_tbl[cfg_id] = bought + count
     mark_ext_dirty()
-    scripts.Bag.SaveAndLog(change_log, "guild_shop_buy", false)
+    scripts.Bag.SaveAndLog(change_log, ItemDef.ChangeReason.GuildShopBuy, false)
     return r2c("PBGuildShopBuyRspCmd", {
         code = ErrorCode.None,
         cfg_id = cfg_id,
@@ -1397,7 +1424,7 @@ function GuildProxy.PBGuildBossClaimMilestoneReqCmd(req)
     mark_ext_dirty()
     add_guild_contribute(mcfg.reward_contribute or 0, "guild_boss_milestone", false)
     local box_cnt = ({ 1, 2, 3, 5 })[mid] or 1
-    grant_guild_rewards_or_mail({ { id = 354054, count = box_cnt } }, {}, "guild_boss_milestone_box")
+    grant_guild_rewards_or_mail({ { id = 354054, count = box_cnt } }, {}, ItemDef.ChangeReason.GuildReward)
     return r2c("PBGuildBossClaimMilestoneRspCmd", {
         code = ErrorCode.None,
         new_mask = guild_ext.boss_milestone_mask,
@@ -1471,7 +1498,7 @@ function GuildProxy.OnGuildBossSettle(settle_info)
 
     if add_contrib > 0 or add_lingbi > 0 then
         if add_lingbi > 0 then
-            add_coins({ [COIN_LINGBI] = add_lingbi }, "guild_boss_settle")
+            add_coins({ [COIN_LINGBI] = add_lingbi }, ItemDef.ChangeReason.GuildReward)
         end
         if add_contrib > 0 then
             add_guild_contribute(add_contrib, "guild_boss_settle", false)
@@ -1480,7 +1507,7 @@ function GuildProxy.OnGuildBossSettle(settle_info)
     if add_boss_boxes > 0 then
         local rot_cfg = GuildDef.GetTodayBossRotation and GuildDef.GetTodayBossRotation() or nil
         local select_box_id = (rot_cfg and rot_cfg.select_box_id) or 354055
-        grant_guild_rewards_or_mail({ { id = select_box_id, count = add_boss_boxes } }, {}, "guild_boss_settle_box")
+        grant_guild_rewards_or_mail({ { id = select_box_id, count = add_boss_boxes } }, {}, ItemDef.ChangeReason.GuildReward)
     end
 
     -- 正差值增量更新周榜与里程碑 (Q21-A)
@@ -1535,12 +1562,12 @@ function GuildProxy.PBGuildClaimSupplyReqCmd(req)
     local item_list = {}
     local coin_list = {}
     if (res.total_lingbi or 0) > 0 then
-        coin_list[#coin_list + 1] = { id = COIN_LINGBI, count = res.total_lingbi }
+        coin_list[#coin_list + 1] = { coin_id = COIN_LINGBI, coin_count = res.total_lingbi }
     end
     if (res.total_boxes or 0) > 0 then
         item_list[#item_list + 1] = { id = 354019, count = res.total_boxes }
     end
-    grant_guild_rewards_or_mail(item_list, coin_list, "guild_daily_supply")
+    grant_guild_rewards_or_mail(item_list, coin_list, ItemDef.ChangeReason.GuildReward)
     return r2c("PBGuildClaimSupplyRspCmd", {
         code = ErrorCode.None,
         claimed_days = res.claimed_days or 1,
@@ -1582,7 +1609,7 @@ function GuildProxy.PBGuildClaimTeamAssistReqCmd(req)
     end
     guild_ext.team_assist_cnt_today = used + 1
     mark_ext_dirty()
-    add_coins({ [COIN_ENHANCE] = stones_each }, "guild_team_assist")
+    add_coins({ [COIN_ENHANCE] = stones_each }, ItemDef.ChangeReason.GuildReward)
     add_guild_contribute(30, "guild_team_assist", false)
     return r2c("PBGuildClaimTeamAssistRspCmd", {
         code = ErrorCode.None,
@@ -1634,9 +1661,9 @@ local function set_cangku_uniq_lock(uniq_id, locked)
         return
     end
     cangku.uniq_item_lock = cangku.uniq_item_lock or {}
-    cangku.uniq_item_lock[uniq_id] = locked and true or nil
+    cangku.uniq_item_lock[uniq_id] = locked and 1 or nil
     if scripts.Bag and scripts.Bag.SaveAndLog then
-        scripts.Bag.SaveAndLog({}, locked and "guild_appraise_lock" or "guild_appraise_unlock", false)
+        scripts.Bag.SaveAndLog({}, ItemDef.ChangeReason.GuildAppraiseLock, false)
     end
 end
 
@@ -1657,7 +1684,7 @@ function GuildProxy.PBGuildAppraisePutReqCmd(req)
     if scripts.Bag.GetCoinCount(COIN_LINGBI) < prepaid_fee then
         return r2c("PBGuildAppraisePutRspCmd", { code = ErrorCode.CoinNotEnough }, req)
     end
-    local pay_code, change_log = add_coins({ [COIN_LINGBI] = -prepaid_fee }, "guild_appraise_put")
+    local pay_code, change_log = add_coins({ [COIN_LINGBI] = -prepaid_fee }, ItemDef.ChangeReason.GuildAppraisePut)
     if pay_code ~= ErrorCode.None then
         return r2c("PBGuildAppraisePutRspCmd", { code = pay_code }, req)
     end
@@ -1666,7 +1693,7 @@ function GuildProxy.PBGuildAppraisePutReqCmd(req)
     if not res or res.code ~= ErrorCode.None then
         set_cangku_uniq_lock(item_uniq_id, false)
         scripts.Bag.RollBackWithChange(change_log)
-        scripts.Bag.SaveAndLog(change_log, "guild_appraise_put_rollback", false)
+        scripts.Bag.SaveAndLog(change_log, ItemDef.ChangeReason.GuildAppraisePut, false)
         return r2c("PBGuildAppraisePutRspCmd", res or { code = ErrorCode.ServerInternalError }, req)
     end
     return r2c("PBGuildAppraisePutRspCmd", { code = ErrorCode.None, item = res.item }, req)
@@ -1701,7 +1728,7 @@ function GuildProxy.PBGuildAppraiseTakeReqCmd(req)
     end
     set_cangku_uniq_lock(res.item_uniq_id or 0, false)
     if (res.refund_fee or 0) > 0 then
-        add_coins({ [COIN_LINGBI] = res.refund_fee }, "guild_appraise_withdraw_refund")
+        add_coins({ [COIN_LINGBI] = res.refund_fee }, ItemDef.ChangeReason.GuildAppraiseTake)
     elseif not is_withdraw then
         -- 鉴定完成取出：按项目真实古董配置表 AntiqueItem / AntiquePriceTagChangeRate 结算并完整落盘同步
         local bagdata = scripts.UserModel and scripts.UserModel.GetBagData and scripts.UserModel.GetBagData()
@@ -1755,7 +1782,7 @@ function GuildProxy.PBGuildAppraiseTakeReqCmd(req)
                     end
                 end
                 local change_log = { [BagDef.BagType.Cangku] = { [target_pos] = old_copy } }
-                scripts.Bag.SaveAndLog(change_log, "guild_appraise_take", false)
+                scripts.Bag.SaveAndLog(change_log, ItemDef.ChangeReason.GuildAppraiseTake, false)
             end
         end
     end
@@ -1792,7 +1819,7 @@ function GuildProxy.PBGuildDivinationDrawReqCmd(req)
             return r2c("PBGuildDivinationDrawRspCmd", { code = ErrorCode.CoinNotEnough }, req)
         end
         local pay_code
-        pay_code, change_log = add_coins({ [COIN_CONTRIB] = -reroll_cost }, "guild_divination_reroll")
+        pay_code, change_log = add_coins({ [COIN_CONTRIB] = -reroll_cost }, ItemDef.ChangeReason.GuildDivination)
         if pay_code ~= ErrorCode.None then
             return r2c("PBGuildDivinationDrawRspCmd", { code = pay_code }, req)
         end
@@ -1801,7 +1828,7 @@ function GuildProxy.PBGuildDivinationDrawReqCmd(req)
     if not res or res.code ~= ErrorCode.None then
         if change_log then
             scripts.Bag.RollBackWithChange(change_log)
-            scripts.Bag.SaveAndLog(change_log, "guild_divination_rollback", false)
+            scripts.Bag.SaveAndLog(change_log, ItemDef.ChangeReason.GuildDivination, false)
         end
         return r2c("PBGuildDivinationDrawRspCmd", res or { code = ErrorCode.ServerInternalError }, req)
     end
@@ -1833,7 +1860,7 @@ function GuildProxy.PBGuildDivinationInteractReqCmd(req)
         return r2c("PBGuildDivinationInteractRspCmd", res or { code = ErrorCode.ServerInternalError }, req)
     end
     if (res.add_lingbi or 0) > 0 then
-        add_coins({ [COIN_LINGBI] = res.add_lingbi }, "guild_divination_interact")
+        add_coins({ [COIN_LINGBI] = res.add_lingbi }, ItemDef.ChangeReason.GuildDivination)
     end
     if (res.add_contrib or 0) > 0 then
         add_guild_contribute(res.add_contrib, "guild_divination_interact", false)

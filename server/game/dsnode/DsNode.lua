@@ -925,11 +925,11 @@ function DsNode.PBDsGhostArenaSettleReqCmd(req)
     -- 多 Game 节点容错：若本节点 ghost_arena 查无战票，经 usermgr 定位玩家所在节点并跨节点转发结算
     if res and res.code == ErrorCode.ParamInvalid and res.error == "战票不存在或已结算" then
         local ok_u, ures = pcall(clusterd.call, 3999, "usermgr", "Usermgr.getAddrUserByUid", uid)
-        if ok_u and ures and ures.node and ures.node ~= 0 then
-            local ok_r, remote_res = pcall(clusterd.call, ures.node, "ghost_arena", "SettleFromDs", ticket_id, uid, msg.winner or 2, msg.duration_ticks or 1)
+        if ok_u and ures and ures.nid and ures.nid ~= 0 then
+            local ok_r, remote_res = pcall(clusterd.call, ures.nid, "ghost_arena", "SettleFromDs", ticket_id, uid, msg.winner or 2, msg.duration_ticks or 1)
             if ok_r and remote_res then
                 res = remote_res
-                target_node = ures.node
+                target_node = ures.nid
             end
         end
     end

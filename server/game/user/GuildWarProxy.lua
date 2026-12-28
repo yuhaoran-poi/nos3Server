@@ -5,6 +5,7 @@ local cluster = require("cluster")
 local ErrorCode = common.ErrorCode
 local CmdCode = common.CmdCode
 local CmdEnum = common.CmdEnum
+local ItemDef = require("common.def.ItemDef")
 local GuildWarDeployConfig = require("static.table.GuildWarDeployConfig")
 
 ---@type user_context
@@ -112,7 +113,7 @@ function GuildWarProxy.OnGuildWarSettleReward(payload)
                 moon.error(string.format("GuildWarProxy.OnGuildWarSettleReward failed uid=%s code=%s", tostring(context.uid), tostring(code)))
                 return false
             end
-            scripts.Bag.SaveAndLog(change_log, "guild_war_settle", false)
+            scripts.Bag.SaveAndLog(change_log, ItemDef.ChangeReason.GuildWarSettle, false)
             return true
         end
         if context.with_econ_lock then

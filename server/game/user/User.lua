@@ -730,6 +730,7 @@ function User.OutPlay(out_data)
         User.ExitPlayDs()
         context.match_id = nil
         context.pvpve_squad_id = nil
+        context.pvpve_locked = nil
         context.lock_item_role = 0
         if context.pvpve_implicit_room then
             context.pvpve_implicit_room = nil

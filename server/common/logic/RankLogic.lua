@@ -527,7 +527,8 @@ function RankLogic.GetAllRankTypes()
     local boards = GameCfg.RankBoard
     if boards then
         for rank_type, cfg in pairs(boards) do
-            if cfg.category == RankDef.Category.GHOST_ARENA and not is_ghost_arena_enabled() then
+            if (cfg.category == RankDef.Category.GHOST_ARENA and not is_ghost_arena_enabled())
+                or cfg.category == RankDef.Category.GUILD_WAR then
                 goto continue_rank_type
             end
             local rank_info = {
@@ -896,7 +897,7 @@ function RankLogic.UpdatePlayerRankInternal(rank_type, uid, player_data, force)
                 player_data = table.copy(player_data)
                 player_data.value = (existing_data.value or 0) + (player_data.value or 0)
             end
-            if rank_type == 1301 then
+            if rank_type == 1501 then
                 if (player_data.value or 0) <= 0 then
                     if existing_data then
                         rank.ps[rank_key] = nil
