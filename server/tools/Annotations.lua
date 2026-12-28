@@ -154,6 +154,88 @@
 ---@field public ticket_num integer @发放的令数量(=第1档价)
 
 
+---@class PBInviteFriendEntry
+---@field public uid integer @受邀好友UID
+---@field public nick_name string @昵称
+---@field public max_level integer @历史最高账号等级
+
+
+---@class PBInviteClaimedKey
+---@field public reward_id integer @InviteRewardConfig.id
+---@field public target_uid integer @type=2时为达标好友UID; 其余为0
+
+
+---@class PBInviteFriendInfo
+---@field public uid integer
+---@field public inviter_uid integer @我的邀请人UID(0=未绑定)
+---@field public inviter_name string @我的邀请人昵称
+---@field public total_bound_history integer @历史累计成功邀请人数(不因移除倒扣)
+---@field public full_achieved_history integer @历史累计满档(40级)好友人数(不因移除倒扣)
+---@field public weekly_cycle_used integer @本周已领循环达标次数
+---@field public cycle_score integer @当前循环积分
+---@field public cycle_boxes_opened integer @累计开启循环古董礼盒次数
+---@field public invitees PBInviteFriendEntry[] @当前活跃列表(最多5人)
+---@field public claimed_records PBInviteClaimedKey[] @已领取记录
+
+
+---@class PBGetInviteInfoReqCmd
+---@field public uid integer
+
+
+---@class PBGetInviteInfoRspCmd
+---@field public code integer
+---@field public error string
+---@field public uid integer
+---@field public info PBInviteFriendInfo
+
+
+---@class PBBindInviterReqCmd
+---@field public uid integer
+---@field public inviter_uid integer @邀请方角色UID
+
+
+---@class PBBindInviterRspCmd
+---@field public code integer
+---@field public error string
+---@field public uid integer
+---@field public info PBInviteFriendInfo
+
+
+---@class PBRemoveInviteeReqCmd
+---@field public uid integer
+---@field public invitee_uid integer
+
+
+---@class PBRemoveInviteeRspCmd
+---@field public code integer
+---@field public error string
+---@field public uid integer
+---@field public removed_uid integer
+---@field public info PBInviteFriendInfo
+
+
+---@class PBClaimInviteRewardReqCmd
+---@field public uid integer
+---@field public reward_id integer @InviteRewardConfig.id(单领时填)
+---@field public target_uid integer @type=2按人头领奖时填受邀好友UID, 其余填0
+---@field public claim_all_tiers integer @1=一键领取全部可领好友等级达标奖励
+---@field public open_cycle_box integer @1=消耗循环积分开启循环古董礼盒
+
+
+---@class PBClaimInviteRewardRspCmd
+---@field public code integer
+---@field public error string
+---@field public uid integer
+---@field public granted_score integer @本次附赠循环积分
+---@field public sent_by_mail integer @1=含唯一道具(飞剑坐骑)或背包满已转邮件发放
+---@field public info PBInviteFriendInfo
+
+
+---@class PBInviteInfoSyncCmd
+---@field public uid integer
+---@field public info PBInviteFriendInfo
+
+
 ---@class PBAuctionData
 ---@field public start_price integer @起拍价格
 ---@field public buyout_price integer @一口价
@@ -1210,6 +1292,48 @@
 ---@class PBFriendData
 ---@field public uid integer
 ---@field public notes string @备注
+---@field public intimacy integer @亲密度(永不衰减)
+---@field public week_intimacy integer @本周对局已获亲密度
+---@field public relation_type integer @亲密关系类型 0=无 1=道侣 2=金兰 3=挚友
+---@field public relation_level integer @亲密关系等级 0~4
+---@field public relation_create_time integer @建立关系时间戳
+---@field public unbind_expire_time integer @单方申请解除自动生效时间戳(0=无)
+---@field public unbind_requester_uid integer @发起解除方uid(0=无)
+---@field public gifted_today boolean @今日是否已免费互赠香火
+---@field public show_on_card boolean @是否在个人名片展示该关系
+
+
+---@class PBFriendRelationApplyData
+---@field public uid integer
+---@field public relation_type integer @1=道侣 2=金兰 3=挚友
+---@field public apply_time integer
+---@field public nick_name string
+---@field public head_icon integer
+---@field public head_frame integer
+
+
+---@class PBRecentPlayerData
+---@field public uid integer
+---@field public nick_name string
+---@field public head_icon integer
+---@field public head_frame integer
+---@field public account_level integer
+---@field public guild_name string
+---@field public game_mode integer
+---@field public chapter integer
+---@field public difficulty integer
+---@field public play_time integer
+
+
+---@class PBFriendRelationPublicItem
+---@field public uid integer
+---@field public nick_name string
+---@field public head_icon integer
+---@field public head_frame integer
+---@field public relation_type integer
+---@field public relation_level integer
+---@field public intimacy integer
+---@field public show_on_card boolean
 
 
 ---@class PBApplyFriendData
@@ -1235,6 +1359,9 @@
 ---@field public friend_groups table<integer, PBFriendGroupData> @好友分组 有key则执行PBFriendGroupData更新
 ---@field public apply_friends table<integer, PBApplyFriendData> @申请好友 有key则执行覆盖
 ---@field public black_list table<integer, PBFriendData> @黑名单   有key则执行覆盖
+---@field public relation_applies table<integer, PBFriendRelationApplyData> @待处理亲密关系申请
+---@field public recent_players PBRecentPlayerData[] @最近同玩列表(仅同队PVE/PVPVE,最多20条)
+---@field public relation_privacy integer @0=允许他人查看亲密关系 1=隐藏
 
 
 ---@class PBGetFriendInfoReqCmd
@@ -1348,6 +1475,121 @@
 ---@field public uid integer
 ---@field public group_id integer
 ---@field public group_name string
+
+
+---@class PBFriendDailyGiftReqCmd
+---@field public uid integer
+---@field public target_uid integer
+
+
+---@class PBFriendDailyGiftRspCmd
+---@field public code integer
+---@field public error string
+---@field public uid integer
+---@field public target_uid integer
+---@field public add_intimacy integer
+---@field public new_intimacy integer
+
+
+---@class PBFriendSendGiftReqCmd
+---@field public uid integer
+---@field public target_uid integer
+---@field public item_id integer
+---@field public count integer
+
+
+---@class PBFriendSendGiftRspCmd
+---@field public code integer
+---@field public error string
+---@field public uid integer
+---@field public target_uid integer
+---@field public item_id integer
+---@field public count integer
+---@field public add_intimacy integer
+---@field public new_intimacy integer
+
+
+---@class PBFriendApplyRelationReqCmd
+---@field public uid integer
+---@field public target_uid integer
+---@field public relation_type integer @1=道侣 2=金兰 3=挚友
+
+
+---@class PBFriendApplyRelationRspCmd
+---@field public code integer
+---@field public error string
+---@field public uid integer
+---@field public target_uid integer
+---@field public relation_type integer
+
+
+---@class PBFriendDealRelationApplyReqCmd
+---@field public uid integer
+---@field public quest_uid integer
+---@field public deal_type integer @1=同意 2=拒绝
+
+
+---@class PBFriendDealRelationApplyRspCmd
+---@field public code integer
+---@field public error string
+---@field public uid integer
+---@field public quest_uid integer
+---@field public deal_type integer
+---@field public relation_type integer
+
+
+---@class PBFriendUnbindRelationReqCmd
+---@field public uid integer
+---@field public target_uid integer
+---@field public op_type integer @1=发起或同意解除 2=撤销己方解除申请
+
+
+---@class PBFriendUnbindRelationRspCmd
+---@field public code integer
+---@field public error string
+---@field public uid integer
+---@field public target_uid integer
+---@field public op_type integer
+---@field public unbind_expire_time integer @0=已立即解除 >0=等待自动生效时间戳
+
+
+---@class PBFriendSetRelationShowReqCmd
+---@field public uid integer
+---@field public set_type integer @1=设置总隐私开关(relation_privacy) 2=设置某好友名片展示(target_uid+show_on_card)
+---@field public relation_privacy integer @0=公开 1=隐藏
+---@field public target_uid integer
+---@field public show_on_card boolean
+
+
+---@class PBFriendSetRelationShowRspCmd
+---@field public code integer
+---@field public error string
+---@field public uid integer
+---@field public relation_privacy integer
+---@field public target_uid integer
+---@field public show_on_card boolean
+
+
+---@class PBFriendGetRelationProfileReqCmd
+---@field public uid integer
+---@field public target_uid integer
+
+
+---@class PBFriendGetRelationProfileRspCmd
+---@field public code integer
+---@field public error string
+---@field public target_uid integer
+---@field public relation_privacy integer @0=公开 1=隐藏
+---@field public relations PBFriendRelationPublicItem[]
+
+
+---@class PBFriendIntimacyChangeSyncCmd
+---@field public target_uid integer
+---@field public add_intimacy integer
+---@field public new_intimacy integer
+---@field public relation_type integer
+---@field public relation_level integer
+---@field public reason integer @1=PVE结算 2=PVPVE结算 3=每日互赠 4=道具送礼 5=关系变更
 
 
 ---@class PBFriendDeleteGroupReqCmd
@@ -5687,6 +5929,8 @@
 ---@field IllustratedGuide IllustratedGuide_cfg[]
 ---@field ImmediatelyEmailTemplateConfig ImmediatelyEmailTemplateConfig_cfg[]
 ---@field Init Init_cfg[]
+---@field InviteConfig InviteConfig_cfg[]
+---@field InviteRewardConfig InviteRewardConfig_cfg[]
 ---@field Item Item_cfg[]
 ---@field ItemSkin ItemSkin_cfg[]
 ---@field LightConvert LightConvert_cfg[]

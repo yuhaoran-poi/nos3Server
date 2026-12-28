@@ -193,3 +193,106 @@ message PBGetChosenTreasureChestGiftRspCmd
     int32 box_id    = 4;
     int32 ticket_num = 5;   // 发放的令数量(=第1档价)
 }
+
+// =============== 邀友同行(InviteFriend) ===============
+// 对应服务端模块: game/user/InviteFriend.lua + manager/invitemgr/Invitemgr.lua
+// 规则: 10级以下新玩家填邀请方角色UID绑定; 同时最多5席且随时可移除; 重磅飞剑坐骑(500027)放满档40级累计
+
+message PBInviteFriendEntry
+{
+    int64 uid       = 1;    // 受邀好友UID
+    string nick_name = 2;   // 昵称
+    int32 max_level = 3;    // 历史最高账号等级
+}
+
+message PBInviteClaimedKey
+{
+    int32 reward_id = 1;    // InviteRewardConfig.id
+    int64 target_uid = 2;   // type=2时为达标好友UID; 其余为0
+}
+
+message PBInviteFriendInfo
+{
+    int64 uid                   = 1;
+    int64 inviter_uid           = 2;    // 我的邀请人UID(0=未绑定)
+    string inviter_name         = 3;    // 我的邀请人昵称
+    int32 total_bound_history   = 4;    // 历史累计成功邀请人数(不因移除倒扣)
+    int32 full_achieved_history = 5;    // 历史累计满档(40级)好友人数(不因移除倒扣)
+    int32 weekly_cycle_used     = 6;    // 本周已领循环达标次数
+    int32 cycle_score           = 7;    // 当前循环积分
+    int32 cycle_boxes_opened    = 8;    // 累计开启循环古董礼盒次数
+    repeated PBInviteFriendEntry invitees       = 9;    // 当前活跃列表(最多5人)
+    repeated PBInviteClaimedKey claimed_records = 10;   // 已领取记录
+}
+
+// 拉取邀友同行完整数据
+message PBGetInviteInfoReqCmd
+{
+    int64 uid = 1;
+}
+
+message PBGetInviteInfoRspCmd
+{
+    int32 code      = 1;
+    string error    = 2;
+    int64 uid       = 3;
+    PBInviteFriendInfo info = 4;
+}
+
+// 10级以下新玩家填写邀请方UID进行1步绑定
+message PBBindInviterReqCmd
+{
+    int64 uid           = 1;
+    int64 inviter_uid   = 2;    // 邀请方角色UID
+}
+
+message PBBindInviterRspCmd
+{
+    int32 code      = 1;
+    string error    = 2;
+    int64 uid       = 3;
+    PBInviteFriendInfo info = 4;
+}
+
+// 邀请人随时移除列表中的受邀好友以释放席位
+message PBRemoveInviteeReqCmd
+{
+    int64 uid           = 1;
+    int64 invitee_uid   = 2;
+}
+
+message PBRemoveInviteeRspCmd
+{
+    int32 code      = 1;
+    string error    = 2;
+    int64 uid       = 3;
+    int64 removed_uid = 4;
+    PBInviteFriendInfo info = 5;
+}
+
+// 领取邀友同行奖励(支持单领/按人头领/一键领取好友达标/开启循环古董礼盒)
+message PBClaimInviteRewardReqCmd
+{
+    int64 uid           = 1;
+    int32 reward_id     = 2;    // InviteRewardConfig.id(单领时填)
+    int64 target_uid    = 3;    // type=2按人头领奖时填受邀好友UID, 其余填0
+    int32 claim_all_tiers = 4;  // 1=一键领取全部可领好友等级达标奖励
+    int32 open_cycle_box  = 5;  // 1=消耗循环积分开启循环古董礼盒
+}
+
+message PBClaimInviteRewardRspCmd
+{
+    int32 code      = 1;
+    string error    = 2;
+    int64 uid       = 3;
+    int32 granted_score = 4;    // 本次附赠循环积分
+    int32 sent_by_mail  = 5;    // 1=含唯一道具(飞剑坐骑)或背包满已转邮件发放
+    PBInviteFriendInfo info = 6;
+}
+
+// 服务端主动推送: 新好友绑定/好友升级达标
+message PBInviteInfoSyncCmd
+{
+    int64 uid = 1;
+    PBInviteFriendInfo info = 2;
+}

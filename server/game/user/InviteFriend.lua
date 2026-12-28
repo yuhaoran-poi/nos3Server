@@ -1,0 +1,370 @@
+--[[
+邀友同行(InviteFriend) 玩家侧协议模块
+对应协议: protocol/activity.proto (PBGetInviteInfoReqCmd / PBBindInviterReqCmd / PBRemoveInviteeReqCmd / PBClaimInviteRewardReqCmd / PBInviteInfoSyncCmd)
+对应配置: InviteConfig / InviteRewardConfig
+]]
+
+local moon = require("moon")
+local clusterd = require("cluster")
+local common = require("common")
+local json = require("json")
+local GameCfg = common.GameCfg
+local ErrorCode = common.ErrorCode
+local CmdCode = common.CmdCode
+local ProtoEnum = require("tools.ProtoEnum")
+local ItemDefine = require("common.logic.ItemDefine")
+local BagDef = require("common.def.BagDef")
+local ItemDef = require("common.def.ItemDef")
+
+---@type user_context
+local context = ...
+local scripts = context.scripts
+
+---@class InviteFriend
+local InviteFriend = {}
+
+local REWARD_TYPE_COUNT  = 1 -- 累计邀请人数(基础档)
+local REWARD_TYPE_TIER   = 2 -- 好友等级达标(按人头循环)
+local REWARD_TYPE_GROWTH = 3 -- 受邀新玩家成长档
+local REWARD_TYPE_GRAND  = 4 -- 好友满档(40级)累计重磅大奖(飞剑坐骑500027)
+
+local function get_cfg()
+    return (GameCfg.InviteConfig and GameCfg.InviteConfig[1]) or {
+        new_player_max_level = 9,
+        new_player_max_reg_days = 0,
+        max_active_slots = 5,
+        weekly_cycle_limit = 30,
+        cycle_box_cost = 100,
+        full_tier_level = 40,
+        cycle_box_rewards = { [354019] = 2, [354045] = 1 },
+    }
+end
+
+local function get_reward_cfg(rid)
+    return GameCfg.InviteRewardConfig and GameCfg.InviteRewardConfig[rid] or nil
+end
+
+local function query_self_basic()
+    local q = {
+        ProtoEnum.UserAttrType.nick_name,
+        ProtoEnum.UserAttrType.account_level,
+        ProtoEnum.UserAttrType.account_create_time,
+    }
+    local res = scripts.User.QueryUserAttr(q)
+    local attr = (res and res.user_attr) or {}
+    return attr[ProtoEnum.UserAttrType.nick_name] or "",
+        attr[ProtoEnum.UserAttrType.account_level] or 1,
+        attr[ProtoEnum.UserAttrType.account_create_time] or 0
+end
+
+local function has_claimed(view, reward_id, target_uid)
+    for _, rec in ipairs(view.claimed_records or {}) do
+        if rec.reward_id == reward_id and rec.target_uid == (target_uid or 0) then
+            return true
+        end
+    end
+    return false
+end
+
+local function merge_items(dst, src)
+    if not src then return end
+    for item_id, cnt in pairs(src) do
+        local id = tonumber(item_id)
+        local n = tonumber(cnt) or 0
+        if id and n > 0 then
+            dst[id] = (dst[id] or 0) + n
+        end
+    end
+end
+
+-- 发放常规道具与唯一坐骑道具(背包满或含唯一坐骑时走邮件安全兜底)
+local function grant_invite_rewards(normal_map, unique_map)
+    local sent_by_mail = 0
+    local all_normal = {}
+    merge_items(all_normal, normal_map)
+
+    if next(all_normal) ~= nil then
+        local box_list = {}
+        for item_id, cnt in pairs(all_normal) do
+            box_list[item_id] = { id = item_id, count = cnt, pos = 0 }
+        end
+        local stack_items, unstack_items, deal_coins = {}, {}, {}
+        local ok = ItemDefine.GetItemDataFromIdCount(box_list, {}, stack_items, unstack_items, deal_coins)
+        if not ok then
+            moon.error(string.format("[InviteFriend] GetItemDataFromIdCount err uid=%s items=%s",
+                tostring(context.uid), json.encode(all_normal)))
+            return ErrorCode.ServerInternalError, 0
+        end
+
+        local check_code = scripts.Bag.CheckEmptyEnough(BagDef.BagType.Cangku, box_list, 0)
+        if check_code == ErrorCode.None then
+            local bag_change_log = {}
+            local add_code = scripts.Bag.AddItems(BagDef.BagType.Cangku, stack_items, unstack_items, bag_change_log)
+            if add_code == ErrorCode.None then
+                scripts.Bag.SaveAndLog(bag_change_log, ItemDef.ChangeReason.ActivityReward or ItemDef.ChangeReason.WeekRotationReward)
+            else
+                scripts.Bag.RollBackWithChange(bag_change_log)
+                -- 兜底走邮件
+                sent_by_mail = 1
+                if scripts.Mail and scripts.Mail.RecvImmediateMail then
+                    scripts.Mail.RecvImmediateMail(0, all_normal, {}, {}, {}, true)
+                end
+            end
+        else
+            -- 仓库满自动转邮件发放
+            sent_by_mail = 1
+            if scripts.Mail and scripts.Mail.RecvImmediateMail then
+                scripts.Mail.RecvImmediateMail(0, all_normal, {}, {}, {}, true)
+            end
+        end
+    end
+
+    -- 唯一道具/飞剑坐骑(500027): 走专属发放/邮件附件确保安全到账
+    if unique_map and next(unique_map) ~= nil then
+        sent_by_mail = 1
+        if scripts.Mail and scripts.Mail.RecvImmediateMail then
+            scripts.Mail.RecvImmediateMail(0, unique_map, {}, {}, {}, true)
+        else
+            moon.warn(string.format("[InviteFriend] unique reward mail fallback missing uid=%s unique=%s",
+                tostring(context.uid), json.encode(unique_map)))
+        end
+    end
+
+    return ErrorCode.None, sent_by_mail
+end
+
+function InviteFriend.Online()
+    -- 登录时主动同步一次最新邀友数据(覆盖离线期间受邀好友绑定或升级变化)
+    local ok, view = pcall(clusterd.call, 3999, "invitemgr", "Invitemgr.GetPlayerInviteView", context.uid)
+    if ok and view and rawget(CmdCode, "PBInviteInfoSyncCmd") then
+        context.S2C(context.net_id, CmdCode.PBInviteInfoSyncCmd, { uid = context.uid, info = view }, 0)
+    end
+end
+
+function InviteFriend.OnInviteStatePush(view)
+    if view and rawget(CmdCode, "PBInviteInfoSyncCmd") then
+        context.S2C(context.net_id, CmdCode.PBInviteInfoSyncCmd, { uid = context.uid, info = view }, 0)
+    end
+end
+
+function InviteFriend.OnAccountLevelUp(new_level)
+    local nick_name = query_self_basic()
+    clusterd.send(3999, "invitemgr", "Invitemgr.OnPlayerLevelUp", context.uid, new_level, nick_name)
+end
+
+-- 拉取邀友同行完整信息
+function InviteFriend.PBGetInviteInfoReqCmd(req)
+    local rsp = { code = ErrorCode.None, error = "", uid = context.uid }
+    local ok, view = pcall(clusterd.call, 3999, "invitemgr", "Invitemgr.GetPlayerInviteView", context.uid)
+    if not ok or not view then
+        rsp.code = ErrorCode.ServerInternalError
+        rsp.error = "邀友服务暂不可用"
+        return context.S2C(context.net_id, CmdCode.PBGetInviteInfoRspCmd, rsp, req.msg_context.stub_id)
+    end
+    rsp.info = view
+    return context.S2C(context.net_id, CmdCode.PBGetInviteInfoRspCmd, rsp, req.msg_context.stub_id)
+end
+
+-- 10级以下新玩家填写邀请方UID进行1步绑定
+function InviteFriend.PBBindInviterReqCmd(req)
+    local rsp = { code = ErrorCode.None, error = "", uid = context.uid }
+    local inviter_uid = req.msg and req.msg.inviter_uid or 0
+    if inviter_uid <= 0 or inviter_uid == context.uid then
+        rsp.code = ErrorCode.ParamInvalid
+        rsp.error = "无效的邀请码"
+        return context.S2C(context.net_id, CmdCode.PBBindInviterRspCmd, rsp, req.msg_context.stub_id)
+    end
+
+    local my_name, my_level, my_reg_ts = query_self_basic()
+
+    -- 查询目标邀请人是否存在并获取其昵称
+    local inviter_name = ""
+    local ok_q, target_attr = pcall(clusterd.call, 3999, "usermgr", "Usermgr.QueryUserAttrByUid", inviter_uid, { ProtoEnum.UserAttrType.nick_name })
+    if ok_q and type(target_attr) == "table" and target_attr[ProtoEnum.UserAttrType.nick_name] then
+        inviter_name = target_attr[ProtoEnum.UserAttrType.nick_name]
+    end
+
+    local ok, code, err_msg, view = pcall(
+        clusterd.call, 3999, "invitemgr", "Invitemgr.BindInviter",
+        context.uid, my_name, my_level, my_reg_ts, inviter_uid, inviter_name
+    )
+    if not ok then
+        rsp.code = ErrorCode.ServerInternalError
+        rsp.error = "绑定失败，请稍后重试"
+        return context.S2C(context.net_id, CmdCode.PBBindInviterRspCmd, rsp, req.msg_context.stub_id)
+    end
+
+    rsp.code = code
+    rsp.error = err_msg or ""
+    rsp.info = view
+    return context.S2C(context.net_id, CmdCode.PBBindInviterRspCmd, rsp, req.msg_context.stub_id)
+end
+
+-- 邀请人随时移除列表中的受邀好友以释放席位
+function InviteFriend.PBRemoveInviteeReqCmd(req)
+    local rsp = { code = ErrorCode.None, error = "", uid = context.uid, removed_uid = 0 }
+    local invitee_uid = req.msg and req.msg.invitee_uid or 0
+    if invitee_uid <= 0 then
+        rsp.code = ErrorCode.ParamInvalid
+        rsp.error = "参数错误"
+        return context.S2C(context.net_id, CmdCode.PBRemoveInviteeRspCmd, rsp, req.msg_context.stub_id)
+    end
+
+    local ok, code, err_msg, view = pcall(
+        clusterd.call, 3999, "invitemgr", "Invitemgr.RemoveInvitee",
+        context.uid, invitee_uid
+    )
+    if not ok then
+        rsp.code = ErrorCode.ServerInternalError
+        rsp.error = "移除失败"
+        return context.S2C(context.net_id, CmdCode.PBRemoveInviteeRspCmd, rsp, req.msg_context.stub_id)
+    end
+
+    rsp.code = code
+    rsp.error = err_msg or ""
+    rsp.removed_uid = (code == ErrorCode.None) and invitee_uid or 0
+    rsp.info = view
+    return context.S2C(context.net_id, CmdCode.PBRemoveInviteeRspCmd, rsp, req.msg_context.stub_id)
+end
+
+-- 领奖统一入口(单领 / 一键领取全部好友达标 / 开启循环古董礼盒)
+function InviteFriend.PBClaimInviteRewardReqCmd(req)
+    local rsp = { code = ErrorCode.None, error = "", uid = context.uid, granted_score = 0, sent_by_mail = 0 }
+    local cfg = get_cfg()
+    local ok_v, view = pcall(clusterd.call, 3999, "invitemgr", "Invitemgr.GetPlayerInviteView", context.uid)
+    if not ok_v or not view then
+        rsp.code = ErrorCode.ServerInternalError
+        rsp.error = "服务暂不可用"
+        return context.S2C(context.net_id, CmdCode.PBClaimInviteRewardRspCmd, rsp, req.msg_context.stub_id)
+    end
+
+    local msg = req.msg or {}
+    local normal_rewards = {}
+    local unique_rewards = {}
+    local ops = { keys = {}, add_score = 0, cost_score = 0, add_weekly = 0, add_box_cnt = 0 }
+
+    -- 1. 开启循环古董礼盒
+    if msg.open_cycle_box == 1 then
+        local cost = cfg.cycle_box_cost or 100
+        if (view.cycle_score or 0) < cost then
+            rsp.code = ErrorCode.ParamInvalid
+            rsp.error = "循环积分不足"
+            return context.S2C(context.net_id, CmdCode.PBClaimInviteRewardRspCmd, rsp, req.msg_context.stub_id)
+        end
+        ops.cost_score = cost
+        ops.add_box_cnt = 1
+        merge_items(normal_rewards, cfg.cycle_box_rewards)
+
+    -- 2. 一键领取全部可领好友等级达标奖励
+    elseif msg.claim_all_tiers == 1 then
+        local weekly_limit = cfg.weekly_cycle_limit or 30
+        local rem = (weekly_limit > 0) and math.max(0, weekly_limit - (view.weekly_cycle_used or 0)) or 999
+        for _, fr in ipairs(view.invitees or {}) do
+            for rid, rcfg in pairs(GameCfg.InviteRewardConfig or {}) do
+                if rcfg.reward_type == REWARD_TYPE_TIER and rem > 0 then
+                    if (fr.max_level or 1) >= (rcfg.target_value or 0) and not has_claimed(view, rid, fr.uid) then
+                        table.insert(ops.keys, { reward_id = rid, target_uid = fr.uid })
+                        ops.add_weekly = ops.add_weekly + 1
+                        ops.add_score = ops.add_score + (rcfg.cycle_score or 0)
+                        merge_items(normal_rewards, rcfg.rewards)
+                        merge_items(unique_rewards, rcfg.unique_rewards)
+                        rem = rem - 1
+                    end
+                end
+            end
+        end
+        if #ops.keys == 0 then
+            rsp.code = ErrorCode.ParamInvalid
+            rsp.error = "暂无可领取的好友达标奖励"
+            return context.S2C(context.net_id, CmdCode.PBClaimInviteRewardRspCmd, rsp, req.msg_context.stub_id)
+        end
+
+    -- 3. 单项领取(type 1 / 2 / 3 / 4)
+    else
+        local rid = msg.reward_id or 0
+        local tuid = msg.target_uid or 0
+        local rcfg = get_reward_cfg(rid)
+        if not rcfg then
+            rsp.code = ErrorCode.ConfigError
+            rsp.error = "奖励配置不存在"
+            return context.S2C(context.net_id, CmdCode.PBClaimInviteRewardRspCmd, rsp, req.msg_context.stub_id)
+        end
+
+        if rcfg.reward_type == REWARD_TYPE_COUNT then
+            tuid = 0
+            if (view.total_bound_history or 0) < (rcfg.target_value or 0) then
+                rsp.code = ErrorCode.ParamInvalid
+                rsp.error = "累计邀请人数未达标"
+                return context.S2C(context.net_id, CmdCode.PBClaimInviteRewardRspCmd, rsp, req.msg_context.stub_id)
+            end
+        elseif rcfg.reward_type == REWARD_TYPE_GRAND then
+            tuid = 0
+            if (view.full_achieved_history or 0) < (rcfg.target_value or 0) then
+                rsp.code = ErrorCode.ParamInvalid
+                rsp.error = "满档好友人数未达标"
+                return context.S2C(context.net_id, CmdCode.PBClaimInviteRewardRspCmd, rsp, req.msg_context.stub_id)
+            end
+        elseif rcfg.reward_type == REWARD_TYPE_GROWTH then
+            tuid = 0
+            if (view.inviter_uid or 0) <= 0 then
+                rsp.code = ErrorCode.ParamInvalid
+                rsp.error = "绑定邀请码后方可领取"
+                return context.S2C(context.net_id, CmdCode.PBClaimInviteRewardRspCmd, rsp, req.msg_context.stub_id)
+            end
+            local _, my_lv = query_self_basic()
+            if my_lv < (rcfg.target_value or 0) then
+                rsp.code = ErrorCode.ParamInvalid
+                rsp.error = "账号等级未达标"
+                return context.S2C(context.net_id, CmdCode.PBClaimInviteRewardRspCmd, rsp, req.msg_context.stub_id)
+            end
+        elseif rcfg.reward_type == REWARD_TYPE_TIER then
+            local found_fr = nil
+            for _, fr in ipairs(view.invitees or {}) do
+                if fr.uid == tuid then
+                    found_fr = fr
+                    break
+                end
+            end
+            if not found_fr or (found_fr.max_level or 1) < (rcfg.target_value or 0) then
+                rsp.code = ErrorCode.ParamInvalid
+                rsp.error = "受邀好友等级未达标"
+                return context.S2C(context.net_id, CmdCode.PBClaimInviteRewardRspCmd, rsp, req.msg_context.stub_id)
+            end
+            ops.add_weekly = 1
+            ops.add_score = rcfg.cycle_score or 0
+        else
+            rsp.code = ErrorCode.ConfigError
+            rsp.error = "未知奖励类型"
+            return context.S2C(context.net_id, CmdCode.PBClaimInviteRewardRspCmd, rsp, req.msg_context.stub_id)
+        end
+
+        if has_claimed(view, rid, tuid) then
+            rsp.info = view
+            return context.S2C(context.net_id, CmdCode.PBClaimInviteRewardRspCmd, rsp, req.msg_context.stub_id)
+        end
+
+        table.insert(ops.keys, { reward_id = rid, target_uid = tuid })
+        merge_items(normal_rewards, rcfg.rewards)
+        merge_items(unique_rewards, rcfg.unique_rewards)
+    end
+
+    -- 先在中心节点原子提交已领记录, 防止并发重领
+    local ok_c, code, err_msg, new_view = pcall(clusterd.call, 3999, "invitemgr", "Invitemgr.CommitClaim", context.uid, ops)
+    if not ok_c or code ~= ErrorCode.None then
+        rsp.code = ok_c and code or ErrorCode.ServerInternalError
+        rsp.error = err_msg or "领取失败"
+        return context.S2C(context.net_id, CmdCode.PBClaimInviteRewardRspCmd, rsp, req.msg_context.stub_id)
+    end
+
+    local grant_code, sent_by_mail = grant_invite_rewards(normal_rewards, unique_rewards)
+    if grant_code ~= ErrorCode.None then
+        moon.error(string.format("[InviteFriend] grant failed after commit uid=%s code=%s", tostring(context.uid), tostring(grant_code)))
+    end
+
+    rsp.granted_score = ops.add_score or 0
+    rsp.sent_by_mail = sent_by_mail
+    rsp.info = new_view
+    return context.S2C(context.net_id, CmdCode.PBClaimInviteRewardRspCmd, rsp, req.msg_context.stub_id)
+end
+
+return InviteFriend

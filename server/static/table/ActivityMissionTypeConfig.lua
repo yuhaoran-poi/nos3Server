@@ -11,5 +11,6 @@ return {
 [4] = { id=4,type1=2,type2=1,start_time=0,end_time=0 },
 [5] = { id=5,type1=2,type2=1,start_time=0,end_time=0 },
 [6] = { id=6,type1=2,type2=1,start_time=0,end_time=0 },
-[7] = { id=7,type1=3,type2=1,start_time=0,end_time=0 }
+[7] = { id=7,type1=3,type2=1,start_time=0,end_time=0 },
+[8] = { id=8,type1=2,type2=1,start_time=0,end_time=0 }
 }

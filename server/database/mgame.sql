@@ -199,4 +199,36 @@ CREATE TABLE `userdata`  (
   PRIMARY KEY (`uid`) USING BTREE
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_bin ROW_FORMAT = Dynamic;
 
+-- ----------------------------
+-- Table structure for invite_relations (邀友同行绑定关系表)
+-- ----------------------------
+CREATE TABLE IF NOT EXISTS `invite_relations` (
+  `invitee_uid` bigint NOT NULL COMMENT '被邀请人UID(终生唯一, 不可二次绑定)',
+  `inviter_uid` bigint NOT NULL COMMENT '邀请人UID',
+  `invitee_name` varchar(64) NOT NULL DEFAULT '' COMMENT '被邀请人昵称快照',
+  `inviter_name` varchar(64) NOT NULL DEFAULT '' COMMENT '邀请人昵称快照',
+  `invitee_max_level` int NOT NULL DEFAULT 1 COMMENT '被邀请人历史最高账号等级',
+  `status` tinyint NOT NULL DEFAULT 1 COMMENT '1=活跃席位 2=已移除(释放席位但不可重绑)',
+  `full_counted` tinyint NOT NULL DEFAULT 0 COMMENT '是否已计入满档40级累计(防重复计数)',
+  `bind_time` bigint NOT NULL DEFAULT 0 COMMENT '绑定时间戳',
+  `remove_time` bigint NOT NULL DEFAULT 0 COMMENT '移除时间戳',
+  PRIMARY KEY (`invitee_uid`) USING BTREE,
+  INDEX `idx_inviter_status` (`inviter_uid`, `status`) USING BTREE
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic;
+
+-- ----------------------------
+-- Table structure for invite_player_state (邀友同行玩家个人领奖与循环积分状态表)
+-- ----------------------------
+CREATE TABLE IF NOT EXISTS `invite_player_state` (
+  `uid` bigint NOT NULL,
+  `total_bound_history` int NOT NULL DEFAULT 0 COMMENT '历史累计成功邀请人数',
+  `full_achieved_history` int NOT NULL DEFAULT 0 COMMENT '历史累计满档(40级)好友人数',
+  `cycle_score` int NOT NULL DEFAULT 0 COMMENT '当前循环积分',
+  `cycle_boxes_opened` int NOT NULL DEFAULT 0 COMMENT '累计开启循环礼盒次数',
+  `weekly_cycle_used` int NOT NULL DEFAULT 0 COMMENT '本周已领循环次数',
+  `weekly_reset_key` int NOT NULL DEFAULT 0 COMMENT '周重置锚点(YYYYWW)',
+  `claimed_json` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci COMMENT '已领记录JSON',
+  PRIMARY KEY (`uid`) USING BTREE
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic;
+
 SET FOREIGN_KEY_CHECKS = 1;

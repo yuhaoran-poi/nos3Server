@@ -1,5 +1,5 @@
 
-â
+„%
 activity.proto"‡
 PBWeekRotationView
 activity_id (R
@@ -131,7 +131,74 @@ $PBBuyChosenTreasureChestTicketRspCmd
 uid (Ruid
 box_id (RboxId
 
-ticket_num (R	ticketNumbproto3
+ticket_num (R	ticketNum"a
+PBInviteFriendEntry
+uid (Ruid
+	nick_name (	RnickName
+	max_level (RmaxLevel"P
+PBInviteClaimedKey
+	reward_id (RrewardId
+
+target_uid (R	targetUid"¹
+PBInviteFriendInfo
+uid (Ruid
+inviter_uid (R
+inviterUid!
+inviter_name (	RinviterName.
+total_bound_history (RtotalBoundHistory2
+full_achieved_history (RfullAchievedHistory*
+weekly_cycle_used (RweeklyCycleUsed
+cycle_score (R
+cycleScore,
+cycle_boxes_opened (RcycleBoxesOpened0
+invitees	 (2.PBInviteFriendEntryRinvitees<
+claimed_records
+ (2.PBInviteClaimedKeyRclaimedRecords")
+PBGetInviteInfoReqCmd
+uid (Ruid"|
+PBGetInviteInfoRspCmd
+code (Rcode
+error (	Rerror
+uid (Ruid'
+info (2.PBInviteFriendInfoRinfo"H
+PBBindInviterReqCmd
+uid (Ruid
+inviter_uid (R
+inviterUid"z
+PBBindInviterRspCmd
+code (Rcode
+error (	Rerror
+uid (Ruid'
+info (2.PBInviteFriendInfoRinfo"J
+PBRemoveInviteeReqCmd
+uid (Ruid
+invitee_uid (R
+inviteeUid"
+PBRemoveInviteeRspCmd
+code (Rcode
+error (	Rerror
+uid (Ruid
+removed_uid (R
+removedUid'
+info (2.PBInviteFriendInfoRinfo"·
+PBClaimInviteRewardReqCmd
+uid (Ruid
+	reward_id (RrewardId
+
+target_uid (R	targetUid&
+claim_all_tiers (RclaimAllTiers$
+open_cycle_box (RopenCycleBox"Ç
+PBClaimInviteRewardRspCmd
+code (Rcode
+error (	Rerror
+uid (Ruid#
+granted_score (RgrantedScore 
+sent_by_mail (R
+sentByMail'
+info (2.PBInviteFriendInfoRinfo"P
+PBInviteInfoSyncCmd
+uid (Ruid'
+info (2.PBInviteFriendInfoRinfobproto3
 ­K
 
 item.proto"@
@@ -3600,12 +3667,59 @@ skill_data (2.PBUserGuildSkillDataR	skillData"c
 break_bonus_bp
  (RbreakBonusBp*
 revive_speedup_ms (RreviveSpeedupMsbproto3
-Ü
+î=
 friend.proto
-user.proto"6
+user.proto"š
 PBFriendData
 uid (Ruid
-notes (	Rnotes"Î
+notes (	Rnotes
+intimacy (Rintimacy#
+week_intimacy (RweekIntimacy#
+relation_type (RrelationType%
+relation_level (RrelationLevel0
+relation_create_time (RrelationCreateTime,
+unbind_expire_time (RunbindExpireTime0
+unbind_requester_uid	 (RunbindRequesterUid!
+gifted_today
+ (RgiftedToday 
+show_on_card (R
+showOnCard"Ê
+PBFriendRelationApplyData
+uid (Ruid#
+relation_type (RrelationType
+
+apply_time (R	applyTime
+	nick_name (	RnickName
+	head_icon (RheadIcon
+
+head_frame (R	headFrame"·
+PBRecentPlayerData
+uid (Ruid
+	nick_name (	RnickName
+	head_icon (RheadIcon
+
+head_frame (R	headFrame#
+account_level (RaccountLevel
+
+guild_name (	R	guildName
+	game_mode (RgameMode
+chapter (Rchapter
+
+difficulty	 (R
+difficulty
+	play_time
+ (RplayTime"‘
+PBFriendRelationPublicItem
+uid (Ruid
+	nick_name (	RnickName
+	head_icon (RheadIcon
+
+head_frame (R	headFrame#
+relation_type (RrelationType%
+relation_level (RrelationLevel
+intimacy (Rintimacy 
+show_on_card (R
+showOnCard"Î
 PBApplyFriendData
 uid (Ruid
 	head_icon (RheadIcon
@@ -3627,12 +3741,15 @@ group_name (	R	groupNameI
 group_friends (2$.PBFriendGroupData.GroupFriendsEntryRgroupFriendsN
 GroupFriendsEntry
 key (Rkey#
-value (2.PBFriendDataRvalue:8"â
+value (2.PBFriendDataRvalue:8"ý
 PBUserFriendDatasI
 friend_groups (2$.PBUserFriendDatas.FriendGroupsEntryRfriendGroupsI
 apply_friends (2$.PBUserFriendDatas.ApplyFriendsEntryRapplyFriends@
 
-black_list (2!.PBUserFriendDatas.BlackListEntryR	blackListS
+black_list (2!.PBUserFriendDatas.BlackListEntryR	blackListR
+relation_applies (2'.PBUserFriendDatas.RelationAppliesEntryRrelationApplies:
+recent_players (2.PBRecentPlayerDataRrecentPlayers)
+relation_privacy (RrelationPrivacyS
 FriendGroupsEntry
 key (Rkey(
 value (2.PBFriendGroupDataRvalue:8S
@@ -3641,7 +3758,10 @@ black_list (2!.PBUserFriendDatas.BlackListEntryR	blackListS
 value (2.PBApplyFriendDataRvalue:8K
 BlackListEntry
 key (Rkey#
-value (2.PBFriendDataRvalue:8")
+value (2.PBFriendDataRvalue:8^
+RelationAppliesEntry
+key (Rkey0
+value (2.PBFriendRelationApplyDataRvalue:8")
 PBGetFriendInfoReqCmd
 uid (Ruid"¼
 PBGetFriendInfoRspCmd
@@ -3730,7 +3850,107 @@ group_name (	R	groupName"‘
 uid (Ruid
 group_id (RgroupId
 
-group_name (	R	groupName"H
+group_name (	R	groupName"J
+PBFriendDailyGiftReqCmd
+uid (Ruid
+
+target_uid (R	targetUid"º
+PBFriendDailyGiftRspCmd
+code (Rcode
+error (	Rerror
+uid (Ruid
+
+target_uid (R	targetUid!
+add_intimacy (RaddIntimacy!
+new_intimacy (RnewIntimacy"x
+PBFriendSendGiftReqCmd
+uid (Ruid
+
+target_uid (R	targetUid
+item_id (RitemId
+count (Rcount"è
+PBFriendSendGiftRspCmd
+code (Rcode
+error (	Rerror
+uid (Ruid
+
+target_uid (R	targetUid
+item_id (RitemId
+count (Rcount!
+add_intimacy (RaddIntimacy!
+new_intimacy (RnewIntimacy"s
+PBFriendApplyRelationReqCmd
+uid (Ruid
+
+target_uid (R	targetUid#
+relation_type (RrelationType"
+PBFriendApplyRelationRspCmd
+code (Rcode
+error (	Rerror
+uid (Ruid
+
+target_uid (R	targetUid#
+relation_type (RrelationType"m
+PBFriendDealRelationApplyReqCmd
+uid (Ruid
+	quest_uid (RquestUid
+	deal_type (RdealType"¼
+PBFriendDealRelationApplyRspCmd
+code (Rcode
+error (	Rerror
+uid (Ruid
+	quest_uid (RquestUid
+	deal_type (RdealType#
+relation_type (RrelationType"h
+PBFriendUnbindRelationReqCmd
+uid (Ruid
+
+target_uid (R	targetUid
+op_type (RopType"À
+PBFriendUnbindRelationRspCmd
+code (Rcode
+error (	Rerror
+uid (Ruid
+
+target_uid (R	targetUid
+op_type (RopType,
+unbind_expire_time (RunbindExpireTime"¸
+PBFriendSetRelationShowReqCmd
+uid (Ruid
+set_type (RsetType)
+relation_privacy (RrelationPrivacy
+
+target_uid (R	targetUid 
+show_on_card (R
+showOnCard"Ç
+PBFriendSetRelationShowRspCmd
+code (Rcode
+error (	Rerror
+uid (Ruid)
+relation_privacy (RrelationPrivacy
+
+target_uid (R	targetUid 
+show_on_card (R
+showOnCard"S
+ PBFriendGetRelationProfileReqCmd
+uid (Ruid
+
+target_uid (R	targetUid"Ñ
+ PBFriendGetRelationProfileRspCmd
+code (Rcode
+error (	Rerror
+
+target_uid (R	targetUid)
+relation_privacy (RrelationPrivacy9
+	relations (2.PBFriendRelationPublicItemR	relations"è
+PBFriendIntimacyChangeSyncCmd
+
+target_uid (R	targetUid!
+add_intimacy (RaddIntimacy!
+new_intimacy (RnewIntimacy#
+relation_type (RrelationType%
+relation_level (RrelationLevel
+reason (Rreason"H
 PBFriendDeleteGroupReqCmd
 uid (Ruid
 group_id (RgroupId"r

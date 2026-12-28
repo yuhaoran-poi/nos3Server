@@ -1101,6 +1101,9 @@ function User.AddAccountExp(add_exp)
     if new_level > old_level then
         -- 触发账户等级
         scripts.Mission.TriggerCondition(MissionDef.EConditionIds.ACCOUNT_LEVEL, {}, new_level)
+        if scripts.InviteFriend and scripts.InviteFriend.OnAccountLevelUp then
+            scripts.InviteFriend.OnAccountLevelUp(new_level)
+        end
     end
 
     local update_user_attr = {}
