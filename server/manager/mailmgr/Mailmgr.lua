@@ -1,5 +1,6 @@
 local moon = require("moon")
 local socket = require("moon.socket")
+local redisd = require("redisd")
 local common = require("common")
 local CmdCode = common.CmdCode
 local GameCfg = common.GameCfg --游戏配置
@@ -27,7 +28,36 @@ local maxplayers = 10
 local Mailmgr = {}
 
 function Mailmgr.Init()
+    if context.addr_db_game and context.addr_db_game > 0 then
+        local rpt_ok, rpt_err = moon.call("lua", context.addr_db_game, [[
+            CREATE TABLE IF NOT EXISTS chat_report_log (
+                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                reporter_uid BIGINT UNSIGNED NOT NULL COMMENT '举报人UID',
+                target_uid BIGINT UNSIGNED NOT NULL COMMENT '被举报人UID',
+                channel_type INT NOT NULL DEFAULT 0 COMMENT '聊天频道类型',
+                reason_type TINYINT NOT NULL DEFAULT 4 COMMENT '举报原因(1广告刷屏 2辱骂攻击 3诈骗违规 4其他)',
+                msg_content VARCHAR(512) NOT NULL DEFAULT '' COMMENT '被举报原话快照',
+                msg_send_time BIGINT NOT NULL DEFAULT 0 COMMENT '原话发送时间戳(秒)',
+                triggered_ban TINYINT(1) NOT NULL DEFAULT 0 COMMENT '本次是否触发自动禁言',
+                ban_duration INT NOT NULL DEFAULT 0 COMMENT '触发的自动禁言时长(秒)',
+                create_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '举报时间',
+                PRIMARY KEY (id),
+                INDEX idx_target_time (target_uid, create_time),
+                INDEX idx_reporter_time (reporter_uid, create_time)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='聊天举报审计日志表'
+        ]])
+        if not rpt_ok or rpt_ok.badresult then
+            moon.error("Mailmgr.Init ensure chat_report_log failed:", tostring(rpt_ok and rpt_ok.message or rpt_err))
+        end
+    end
     return 123
+end
+
+-- 跨节点同步玩家近期发言标记（兼容 Game 节点与 Mgr 节点连接不同 Redis 实例的部署架构）
+function Mailmgr.MarkChatSpoke(uid, ttl_sec)
+    if context.addr_db_redis and context.addr_db_redis > 0 and uid then
+        Database.RedisMarkChatSpoke(context.addr_db_redis, uid, ttl_sec)
+    end
 end
 
 function Mailmgr.Start()
@@ -199,17 +229,31 @@ function Mailmgr.ReportChatPlayer(data)
     local applied_ban_duration = 0
     local target_ban_ts = 0
     if report_cnt >= threshold then
-        triggered_ban = true
-        applied_ban_duration = auto_ban_sec
-        -- 严格取 max，避免自动禁言覆盖/缩短运营手动设置的更长 GM 禁言
-        target_ban_ts = math.max(cur_ban_chat_ts, now_ts + auto_ban_sec)
-        local ok_ban, ban_err = Mailmgr.SetUserChatBants(target_uid, target_ban_ts)
-        if not ok_ban then
-            moon.error(string.format("Mailmgr.ReportChatPlayer auto ban failed: target=%d err=%s",
-                target_uid, tostring(ban_err)))
-            return { code = ErrorCode.ServerInternalError }
+        -- 防止多人群起围猎同一条旧发言反复叠加自动禁言：自动禁言冷却期内仅留存审计日志，不重复续期禁言
+        local cd_key = "chat:report_autoban_cd:" .. tostring(target_uid)
+        local in_cd = false
+        if context.addr_db_redis and context.addr_db_redis > 0 then
+            local ok_cd, cd_val = pcall(redisd.call, context.addr_db_redis, "GET", cd_key)
+            if ok_cd and type(cd_val) == "string" and cd_val ~= "" then
+                in_cd = true
+            end
         end
-        Database.RedisClearChatReportTarget(context.addr_db_redis, target_uid)
+        if not in_cd then
+            triggered_ban = true
+            applied_ban_duration = auto_ban_sec
+            -- 严格取 max，避免自动禁言覆盖/缩短运营手动设置的更长 GM 禁言
+            target_ban_ts = math.max(cur_ban_chat_ts, now_ts + auto_ban_sec)
+            local ok_ban, ban_err = Mailmgr.SetUserChatBants(target_uid, target_ban_ts)
+            if not ok_ban then
+                moon.error(string.format("Mailmgr.ReportChatPlayer auto ban failed: target=%d err=%s",
+                    target_uid, tostring(ban_err)))
+                return { code = ErrorCode.ServerInternalError }
+            end
+            if context.addr_db_redis and context.addr_db_redis > 0 then
+                pcall(redisd.send, context.addr_db_redis, "SETEX", cd_key, math.max(60, auto_ban_sec), tostring(now_ts))
+            end
+            Database.RedisClearChatReportTarget(context.addr_db_redis, target_uid)
+        end
     end
 
     Database.insert_chat_report_log(context.addr_db_game, {

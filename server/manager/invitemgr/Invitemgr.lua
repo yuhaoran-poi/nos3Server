@@ -33,6 +33,42 @@ local KEY_LIST  = "invite:list:"
 local KEY_STATE = "invite:state:"
 
 function Invitemgr.Init()
+    if context.addr_db_game and context.addr_db_game > 0 then
+        local r1 = moon.call("lua", context.addr_db_game, [[
+            CREATE TABLE IF NOT EXISTS invite_relations (
+                invitee_uid BIGINT NOT NULL,
+                inviter_uid BIGINT NOT NULL,
+                invitee_name VARCHAR(64) NOT NULL DEFAULT '',
+                inviter_name VARCHAR(64) NOT NULL DEFAULT '',
+                invitee_max_level INT NOT NULL DEFAULT 1,
+                status TINYINT NOT NULL DEFAULT 1,
+                full_counted TINYINT NOT NULL DEFAULT 0,
+                bind_time BIGINT NOT NULL DEFAULT 0,
+                remove_time BIGINT NOT NULL DEFAULT 0,
+                PRIMARY KEY (invitee_uid),
+                INDEX idx_inviter_status (inviter_uid, status)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        ]])
+        if not r1 or r1.badresult then
+            moon.error("[Invitemgr] ensure invite_relations failed:", r1 and r1.message)
+        end
+        local r2 = moon.call("lua", context.addr_db_game, [[
+            CREATE TABLE IF NOT EXISTS invite_player_state (
+                uid BIGINT NOT NULL,
+                total_bound_history INT NOT NULL DEFAULT 0,
+                full_achieved_history INT NOT NULL DEFAULT 0,
+                cycle_score INT NOT NULL DEFAULT 0,
+                cycle_boxes_opened INT NOT NULL DEFAULT 0,
+                weekly_cycle_used INT NOT NULL DEFAULT 0,
+                weekly_reset_key INT NOT NULL DEFAULT 0,
+                claimed_json LONGTEXT,
+                PRIMARY KEY (uid)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        ]])
+        if not r2 or r2.badresult then
+            moon.error("[Invitemgr] ensure invite_player_state failed:", r2 and r2.message)
+        end
+    end
     return true
 end
 
@@ -41,6 +77,13 @@ function Invitemgr.Start()
     context.list_cache = {}
     context.state_cache = {}
     return true
+end
+
+local function sql_escape(s)
+    if type(s) ~= "string" then
+        return ""
+    end
+    return (s:gsub("\\", "\\\\"):gsub("'", "\\'"):gsub("%z", ""))
 end
 
 local function get_cfg()
@@ -59,59 +102,135 @@ local function get_cfg()
     }
 end
 
+-- 单调递增自然周序号(东八区周一00:00为锚点，彻底避免跨年周五如2027-01-01被二次重置)
 local function get_week_key(ts)
-    local t = os.date("*t", ts or moon.time())
-    -- 周一为每周起点 (YYYY * 100 + ISO周序号近似)
-    local yday = t.yday or 1
-    local wday = (t.wday == 1) and 7 or (t.wday - 1)
-    local week_no = math.floor((yday - wday + 10) / 7)
-    return (t.year or 2026) * 100 + week_no
+    local now = ts or moon.time()
+    -- 1970-01-01 00:00 UTC 为周四；东八区 +8h，再 -4天 对齐周一 00:00 (+197000 偏移避免与旧 YYYYWW 键冲突)
+    return 197000 + math.floor((now + 8 * 3600 - 4 * 86400) / 604800)
 end
 
 local function redis_call(...)
     if not context.addr_db_redis or context.addr_db_redis == 0 then
-        return nil
+        return nil, "no_redis_service"
     end
     local ok, res, err = pcall(redisd.call, context.addr_db_redis, ...)
-    if not ok or res == false then
-        moon.error("[Invitemgr] redis_call err:", res, err)
-        return nil
+    if not ok then
+        moon.error("[Invitemgr] redis_call pcall err:", res)
+        return nil, tostring(res)
     end
-    return res
+    if res == false then
+        moon.error("[Invitemgr] redis_call err:", err)
+        return nil, tostring(err or "redis_error")
+    end
+    return res, nil
+end
+
+local function db_query(sql)
+    if not context.addr_db_game or context.addr_db_game == 0 then
+        return nil, "no_db_game"
+    end
+    local ok, res, err = pcall(moon.call, "lua", context.addr_db_game, sql)
+    if not ok or not res or res.badresult then
+        moon.error("[Invitemgr] db_query err:", ok and (res and res.message or err) or res)
+        return nil, tostring(ok and (res and res.message or err) or res)
+    end
+    return res, nil
+end
+
+local function db_exec_async(sql)
+    if not context.addr_db_game or context.addr_db_game == 0 then
+        return
+    end
+    moon.async(function()
+        local ok, res, err = pcall(moon.call, "lua", context.addr_db_game, sql)
+        if not ok or not res or res.badresult then
+            moon.error("[Invitemgr] db_exec_async err:", ok and (res and res.message or err) or res)
+        end
+    end)
 end
 
 local function load_rel(invitee_uid)
     local cached = context.rel_cache[invitee_uid]
     if cached ~= nil then
-        return cached ~= false and cached or nil
+        return cached ~= false and cached or nil, nil
     end
-    local raw = redis_call("GET", KEY_REL .. tostring(invitee_uid))
+    local raw, r_err = redis_call("GET", KEY_REL .. tostring(invitee_uid))
     if type(raw) == "string" and raw ~= "" then
         local ok, dec = pcall(jdecode, raw)
         if ok and type(dec) == "table" then
             context.rel_cache[invitee_uid] = dec
-            return dec
+            return dec, nil
         end
     end
+    -- Redis 未命中或抖动时回退 MySQL 权威表(防 Redis 故障/驱逐导致终生唯一绑定被绕过)
+    local rows, db_err = db_query(string.format(
+        "SELECT invitee_uid, inviter_uid, invitee_name, inviter_name, invitee_max_level, status, full_counted, bind_time, remove_time FROM invite_relations WHERE invitee_uid = %d LIMIT 1;",
+        tonumber(invitee_uid) or 0))
+    if rows and #rows > 0 then
+        local r = rows[1]
+        local rel = {
+            invitee_uid = tonumber(r.invitee_uid) or invitee_uid,
+            inviter_uid = tonumber(r.inviter_uid) or 0,
+            invitee_name = r.invitee_name or "",
+            inviter_name = r.inviter_name or "",
+            invitee_max_level = tonumber(r.invitee_max_level) or 1,
+            status = tonumber(r.status) or STATUS_ACTIVE,
+            full_counted = tonumber(r.full_counted) or 0,
+            bind_time = tonumber(r.bind_time) or 0,
+            remove_time = tonumber(r.remove_time) or 0,
+        }
+        context.rel_cache[invitee_uid] = rel
+        if not r_err then
+            redis_call("SET", KEY_REL .. tostring(invitee_uid), jencode(rel))
+        end
+        return rel, nil
+    end
+    if r_err and db_err then
+        return nil, r_err
+    end
     context.rel_cache[invitee_uid] = false
-    return nil
+    return nil, nil
 end
 
 local function save_rel(rel)
     context.rel_cache[rel.invitee_uid] = rel
     redis_call("SET", KEY_REL .. tostring(rel.invitee_uid), jencode(rel))
+    db_exec_async(string.format([[
+        INSERT INTO invite_relations (invitee_uid, inviter_uid, invitee_name, inviter_name, invitee_max_level, status, full_counted, bind_time, remove_time)
+        VALUES (%d, %d, '%s', '%s', %d, %d, %d, %d, %d)
+        ON DUPLICATE KEY UPDATE
+            inviter_uid = VALUES(inviter_uid),
+            invitee_name = VALUES(invitee_name),
+            inviter_name = VALUES(inviter_name),
+            invitee_max_level = VALUES(invitee_max_level),
+            status = VALUES(status),
+            full_counted = VALUES(full_counted),
+            bind_time = VALUES(bind_time),
+            remove_time = VALUES(remove_time);
+    ]],
+        tonumber(rel.invitee_uid) or 0,
+        tonumber(rel.inviter_uid) or 0,
+        sql_escape(rel.invitee_name or ""),
+        sql_escape(rel.inviter_name or ""),
+        tonumber(rel.invitee_max_level) or 1,
+        tonumber(rel.status) or STATUS_ACTIVE,
+        tonumber(rel.full_counted) or 0,
+        tonumber(rel.bind_time) or 0,
+        tonumber(rel.remove_time) or 0))
 end
 
 local function load_active_list(inviter_uid)
     local cached = context.list_cache[inviter_uid]
     if cached then
-        return cached
+        return cached, nil
     end
     local list = {}
-    local raw = redis_call("GET", KEY_LIST .. tostring(inviter_uid))
+    local raw, r_err = redis_call("GET", KEY_LIST .. tostring(inviter_uid))
+    local loaded = false
     if type(raw) == "string" and raw ~= "" then
         local ok, dec = pcall(jdecode, raw)
         if ok and type(dec) == "table" then
+            loaded = true
             for _, uid in ipairs(dec) do
                 local n = tonumber(uid)
                 if n then
@@ -120,8 +239,30 @@ local function load_active_list(inviter_uid)
             end
         end
     end
+    if not loaded then
+        local rows, db_err = db_query(string.format(
+            "SELECT invitee_uid FROM invite_relations WHERE inviter_uid = %d AND status = %d;",
+            tonumber(inviter_uid) or 0, STATUS_ACTIVE))
+        if rows then
+            loaded = true
+            for _, r in ipairs(rows) do
+                local n = tonumber(r.invitee_uid)
+                if n then
+                    list[n] = true
+                end
+            end
+            if not r_err and next(list) ~= nil then
+                local arr = {}
+                for u, _ in pairs(list) do table.insert(arr, u) end
+                table.sort(arr)
+                redis_call("SET", KEY_LIST .. tostring(inviter_uid), jencode(arr))
+            end
+        elseif r_err and db_err then
+            return nil, r_err
+        end
+    end
     context.list_cache[inviter_uid] = list
-    return list
+    return list, nil
 end
 
 local function save_active_list(inviter_uid, list)
@@ -134,14 +275,67 @@ local function save_active_list(inviter_uid, list)
     redis_call("SET", KEY_LIST .. tostring(inviter_uid), jencode(arr))
 end
 
+local function persist_state_mysql(st)
+    db_exec_async(string.format([[
+        INSERT INTO invite_player_state (uid, total_bound_history, full_achieved_history, cycle_score, cycle_boxes_opened, weekly_cycle_used, weekly_reset_key, claimed_json)
+        VALUES (%d, %d, %d, %d, %d, %d, %d, '%s')
+        ON DUPLICATE KEY UPDATE
+            total_bound_history = VALUES(total_bound_history),
+            full_achieved_history = VALUES(full_achieved_history),
+            cycle_score = VALUES(cycle_score),
+            cycle_boxes_opened = VALUES(cycle_boxes_opened),
+            weekly_cycle_used = VALUES(weekly_cycle_used),
+            weekly_reset_key = VALUES(weekly_reset_key),
+            claimed_json = VALUES(claimed_json);
+    ]],
+        tonumber(st.uid) or 0,
+        tonumber(st.total_bound_history) or 0,
+        tonumber(st.full_achieved_history) or 0,
+        tonumber(st.cycle_score) or 0,
+        tonumber(st.cycle_boxes_opened) or 0,
+        tonumber(st.weekly_cycle_used) or 0,
+        tonumber(st.weekly_reset_key) or 0,
+        sql_escape(jencode(st.claimed or {}))))
+end
+
 local function load_state(uid)
     local st = context.state_cache[uid]
     if not st then
-        local raw = redis_call("GET", KEY_STATE .. tostring(uid))
+        local raw, r_err = redis_call("GET", KEY_STATE .. tostring(uid))
         if type(raw) == "string" and raw ~= "" then
             local ok, dec = pcall(jdecode, raw)
             if ok and type(dec) == "table" then
                 st = dec
+            end
+        end
+        if not st then
+            local rows, db_err = db_query(string.format(
+                "SELECT uid, total_bound_history, full_achieved_history, cycle_score, cycle_boxes_opened, weekly_cycle_used, weekly_reset_key, claimed_json FROM invite_player_state WHERE uid = %d LIMIT 1;",
+                tonumber(uid) or 0))
+            if rows and #rows > 0 then
+                local r = rows[1]
+                local claimed_tbl = {}
+                if type(r.claimed_json) == "string" and r.claimed_json ~= "" then
+                    local ok_c, dec_c = pcall(jdecode, r.claimed_json)
+                    if ok_c and type(dec_c) == "table" then
+                        claimed_tbl = dec_c
+                    end
+                end
+                st = {
+                    uid = tonumber(r.uid) or uid,
+                    total_bound_history = tonumber(r.total_bound_history) or 0,
+                    full_achieved_history = tonumber(r.full_achieved_history) or 0,
+                    cycle_score = tonumber(r.cycle_score) or 0,
+                    cycle_boxes_opened = tonumber(r.cycle_boxes_opened) or 0,
+                    weekly_cycle_used = tonumber(r.weekly_cycle_used) or 0,
+                    weekly_reset_key = tonumber(r.weekly_reset_key) or get_week_key(),
+                    claimed = claimed_tbl,
+                }
+                if not r_err then
+                    redis_call("SET", KEY_STATE .. tostring(uid), jencode(st))
+                end
+            elseif r_err and db_err then
+                return nil, r_err
             end
         end
         if not st then
@@ -164,20 +358,31 @@ local function load_state(uid)
         st.weekly_reset_key = wk
         st.weekly_cycle_used = 0
         redis_call("SET", KEY_STATE .. tostring(uid), jencode(st))
+        persist_state_mysql(st)
     end
     st.claimed = st.claimed or {}
-    return st
+    return st, nil
 end
 
 local function save_state(st)
     context.state_cache[st.uid] = st
     redis_call("SET", KEY_STATE .. tostring(st.uid), jencode(st))
+    persist_state_mysql(st)
 end
 
 local function build_view(uid)
-    local st = load_state(uid)
-    local my_rel = load_rel(uid)
-    local active_list = load_active_list(uid)
+    local st, st_err = load_state(uid)
+    if not st then
+        return nil, st_err
+    end
+    local my_rel, rel_err = load_rel(uid)
+    if rel_err then
+        return nil, rel_err
+    end
+    local active_list, list_err = load_active_list(uid)
+    if not active_list then
+        return nil, list_err
+    end
 
     local invitees = {}
     for invitee_uid, _ in pairs(active_list) do
@@ -252,19 +457,28 @@ function Invitemgr.BindInviter(invitee_uid, invitee_name, invitee_level, invitee
     end
 
     -- 终生唯一绑定(含曾经被移除的记录)
-    local exist = load_rel(invitee_uid)
+    local exist, rel_err = load_rel(invitee_uid)
+    if rel_err then
+        return ErrorCode.ServerInternalError, "存储服务繁忙，请稍后重试", nil
+    end
     if exist then
         return ErrorCode.ParamInvalid, "您已绑定过邀请人，不可重复绑定", nil
     end
 
     -- 防互邀闭环
-    local inviter_rel = load_rel(inviter_uid)
+    local inviter_rel, inv_rel_err = load_rel(inviter_uid)
+    if inv_rel_err then
+        return ErrorCode.ServerInternalError, "存储服务繁忙，请稍后重试", nil
+    end
     if inviter_rel and inviter_rel.inviter_uid == invitee_uid then
         return ErrorCode.ParamInvalid, "不可互相绑定邀请关系", nil
     end
 
     -- 检查邀请方活跃席位上限(最多5席)
-    local active_list = load_active_list(inviter_uid)
+    local active_list, list_err = load_active_list(inviter_uid)
+    if not active_list then
+        return ErrorCode.ServerInternalError, "存储服务繁忙，请稍后重试", nil
+    end
     local active_cnt = 0
     for _ in pairs(active_list) do
         active_cnt = active_cnt + 1
@@ -292,7 +506,10 @@ function Invitemgr.BindInviter(invitee_uid, invitee_name, invitee_level, invitee
     active_list[invitee_uid] = true
     save_active_list(inviter_uid, active_list)
 
-    local inviter_st = load_state(inviter_uid)
+    local inviter_st, st_err = load_state(inviter_uid)
+    if not inviter_st then
+        return ErrorCode.ServerInternalError, "存储服务繁忙，请稍后重试", nil
+    end
     inviter_st.total_bound_history = (inviter_st.total_bound_history or 0) + 1
     if is_full == 1 then
         inviter_st.full_achieved_history = (inviter_st.full_achieved_history or 0) + 1
@@ -309,7 +526,10 @@ end
 
 function Invitemgr.RemoveInvitee(inviter_uid, invitee_uid)
     local scope <close> = lock()
-    local active_list = load_active_list(inviter_uid)
+    local active_list, list_err = load_active_list(inviter_uid)
+    if not active_list then
+        return ErrorCode.ServerInternalError, "存储服务繁忙，请稍后重试", nil
+    end
     if not active_list[invitee_uid] then
         return ErrorCode.ParamInvalid, "该好友不在您的邀请列表中", nil
     end
@@ -348,11 +568,13 @@ function Invitemgr.OnPlayerLevelUp(invitee_uid, new_level, nick_name)
     local cfg = get_cfg()
     local full_lv = cfg.full_tier_level or 40
     if (rel.full_counted or 0) == 0 and (rel.invitee_max_level or 1) >= full_lv then
-        rel.full_counted = 1
         local inviter_st = load_state(rel.inviter_uid)
-        inviter_st.full_achieved_history = (inviter_st.full_achieved_history or 0) + 1
-        save_state(inviter_st)
-        changed = true
+        if inviter_st then
+            rel.full_counted = 1
+            inviter_st.full_achieved_history = (inviter_st.full_achieved_history or 0) + 1
+            save_state(inviter_st)
+            changed = true
+        end
     end
 
     if changed then
@@ -368,7 +590,10 @@ end
 function Invitemgr.CommitClaim(uid, ops)
     local scope <close> = lock()
     local cfg = get_cfg()
-    local st = load_state(uid)
+    local st, st_err = load_state(uid)
+    if not st then
+        return ErrorCode.ServerInternalError, "存储服务繁忙，请稍后重试", nil
+    end
 
     local add_weekly = ops.add_weekly or 0
     local weekly_limit = cfg.weekly_cycle_limit or 30
@@ -398,6 +623,24 @@ function Invitemgr.CommitClaim(uid, ops)
     save_state(st)
 
     return ErrorCode.None, "", build_view(uid)
+end
+
+-- 发奖入包异常时的原子补偿回滚(防止扣分/标记已领后玩家未拿到奖励)
+function Invitemgr.RollbackClaim(uid, ops)
+    local scope <close> = lock()
+    local st = load_state(uid)
+    if not st or type(ops) ~= "table" then
+        return nil
+    end
+    for _, item in ipairs(ops.keys or {}) do
+        local k = tostring(item.reward_id) .. "_" .. tostring(item.target_uid or 0)
+        st.claimed[k] = nil
+    end
+    st.weekly_cycle_used = math.max(0, (st.weekly_cycle_used or 0) - (ops.add_weekly or 0))
+    st.cycle_score = math.max(0, (st.cycle_score or 0) + (ops.cost_score or 0) - (ops.add_score or 0))
+    st.cycle_boxes_opened = math.max(0, (st.cycle_boxes_opened or 0) - (ops.add_box_cnt or 0))
+    save_state(st)
+    return build_view(uid)
 end
 
 return Invitemgr

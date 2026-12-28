@@ -472,32 +472,49 @@ function ItemImage.UpLvImage(config_id, add_exp)
         return ErrorCode.ItemNotExist
     end
 
+    local function get_sorted_lv_rows(up_exp_cfgs)
+        local keys = {}
+        for k, _ in pairs(up_exp_cfgs or {}) do
+            local nk = tonumber(k)
+            if nk then
+                table.insert(keys, nk)
+            end
+        end
+        table.sort(keys)
+        return keys
+    end
+
     local function check_add_exp(up_exp_cfgs, exps, remain_exp, quality)
-        -- 临时锁定6级品质
-        -- quality = 6
         local exp_key = "exp" .. (quality)
         local allexp_key = "allexp" .. (quality)
         local cost_key = "cost" .. (quality)
 
-        for _, cfg in pairs(up_exp_cfgs) do
-            if not cfg[exp_key] or not cfg[allexp_key] or not cfg[cost_key] then
+        local lv_keys = get_sorted_lv_rows(up_exp_cfgs)
+        local sim_exp = image_data.exp or 0
+        local prev_allexp = 0
+        for idx, lv in ipairs(lv_keys) do
+            local cfg = up_exp_cfgs[lv]
+            if not cfg or cfg[exp_key] == nil or cfg[allexp_key] == nil or cfg[cost_key] == nil then
                 return remain_exp
             end
-            if cfg[allexp_key] > image_data.exp then
-                if image_data.exp + add_exp >= cfg[allexp_key] then
-                    local canAdd = math.min(cfg[allexp_key] - image_data.exp, remain_exp)
-                    if not exps[cfg[cost_key]] then
-                        exps[cfg[cost_key]] = 0
-                    end
-                    exps[cfg[cost_key]] = exps[cfg[cost_key]] + canAdd
-                    remain_exp = remain_exp - canAdd
-                else
-                    if not exps[cfg[cost_key]] then
-                        exps[cfg[cost_key]] = 0
-                    end
-                    exps[cfg[cost_key]] = exps[cfg[cost_key]] + remain_exp
+            local cur_allexp = cfg[allexp_key] or 0
+            -- 第1级门槛为0，2级起必须严格递增；若出现0或不再递增代表已超过该品质最大等级上限(如白品10级封顶)
+            if idx >= 2 and cur_allexp <= prev_allexp then
+                break
+            end
+            prev_allexp = cur_allexp
+            if cur_allexp > sim_exp and remain_exp > 0 then
+                local cost_id = cfg[cost_key] or 0
+                if cost_id <= 0 then
+                    break
+                end
+                local seg_cap = cur_allexp - sim_exp
+                local can_add = math.min(seg_cap, remain_exp)
+                exps[cost_id] = (exps[cost_id] or 0) + can_add
+                sim_exp = sim_exp + can_add
+                remain_exp = remain_exp - can_add
+                if remain_exp <= 0 then
                     remain_exp = 0
-
                     break
                 end
             end
@@ -656,11 +673,18 @@ function ItemImage.UpLvImage(config_id, add_exp)
                 --  会被误计入导致等级/成就进度虚高; 0不大于前一门槛, 永不计入)
                 local cur_level = 0
                 local last_allexp = -1
-                for _, cfg in pairs(up_exp_cfgs) do
-                    local allexp = cfg[allexp_key]
-                    if allexp and allexp > last_allexp and allexp <= image_data.exp then
-                        cur_level = cur_level + 1
-                        last_allexp = allexp
+                for _, lv in ipairs(get_sorted_lv_rows(up_exp_cfgs)) do
+                    local cfg = up_exp_cfgs[lv]
+                    local allexp = cfg and cfg[allexp_key]
+                    if allexp and allexp > last_allexp then
+                        if allexp <= image_data.exp then
+                            cur_level = cur_level + 1
+                            last_allexp = allexp
+                        else
+                            break
+                        end
+                    elseif last_allexp >= 0 then
+                        break
                     end
                 end
                 if cur_level > 0 then
@@ -700,27 +724,44 @@ function ItemImage.CheckUseItemUpLv(config_id, exp_id, up_exp_total, item_exps)
     --     return ErrorCode.ItemMaxExp
     -- end
     local function check_add_exp(up_exp_cfgs, cur_exp, after_up_exp, quality)
-        -- 临时锁定6级品质
-        -- quality = 6
         local allexp_key = "allexp" .. (quality)
         local cost_key = "cost" .. (quality)
 
+        local lv_keys = {}
+        for k, _ in pairs(up_exp_cfgs or {}) do
+            local nk = tonumber(k)
+            if nk then
+                table.insert(lv_keys, nk)
+            end
+        end
+        table.sort(lv_keys)
+
         local success = false
         local max_exp = 0
-        for _, cfg in pairs(up_exp_cfgs) do
-            if not cfg[allexp_key] or not cfg[cost_key] then
+        for idx, lv in ipairs(lv_keys) do
+            local cfg = up_exp_cfgs[lv]
+            if not cfg or cfg[allexp_key] == nil or cfg[cost_key] == nil then
                 return ErrorCode.ConfigError, 0, {}
             end
-            if cur_exp < cfg[allexp_key] then
+            local cur_allexp = cfg[allexp_key] or 0
+            -- 2级起若门槛不再严格递增(为0占位行)，代表已达该品质等级封顶
+            if idx >= 2 and cur_allexp <= max_exp then
+                break
+            end
+            if cur_exp < cur_allexp then
                 if cfg[cost_key] ~= exp_id then
                     return ErrorCode.ConfigError, 0, {}
                 end
+                if after_up_exp <= cur_allexp then
+                    success = true
+                    max_exp = cur_allexp
+                    break
+                end
             end
-            if after_up_exp <= cfg[allexp_key] then
-                success = true
-                break
-            end
-            max_exp = cfg[allexp_key]
+            max_exp = cur_allexp
+        end
+        if max_exp <= 0 or cur_exp >= max_exp then
+            return ErrorCode.ItemMaxExp, 0, {}
         end
         if success then
             local cost_items = {}

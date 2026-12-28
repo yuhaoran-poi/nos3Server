@@ -16,7 +16,7 @@ ChatLogic.ESystemNoticeMode = {
 }
 
 -- 将单个或多个 PBItemData 编码为客户端 UNOS_FunctionLibrary::ByteToUPB 可直接反序列化的 msg_attach 字节流
--- 格式：4字节小端序 CmdCode(PBDsNotifyRemainItemsReqCmd=225) + protobuf 二进制载荷
+-- 格式：4字节小端序 CmdCode(动态读取 CmdCode.PBDsNotifyRemainItemsReqCmd) + protobuf 二进制载荷
 function ChatLogic.EncodeChatItemAttach(item_or_list)
     if not item_or_list then
         return nil

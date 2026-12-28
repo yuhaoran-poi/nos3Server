@@ -597,8 +597,8 @@ function AntiqueShowcase.BroadcastRedAntiqueAppraised(item_data, source_tag)
     if (user_attr.guild_id or 0) > 0 and user_attr.guild_badge_char and user_attr.guild_badge_char ~= "" then
         display_name = string.format("[%s] %s", user_attr.guild_badge_char, display_name)
     end
-    -- 清洗分隔符 '|' 防止影响客户端多语言模板解析
-    display_name = display_name:gsub("|", " ")
+    -- 清洗分隔符 '|' 及富文本尖括号/表情标记，防止昵称或宗印注入 UMG RichText 标签或干扰多语言模板解析
+    display_name = display_name:gsub("|", " "):gsub("<", "＜"):gsub(">", "＞"):gsub("{#", "｛#")
 
     local msg_attach = ChatLogic.EncodeChatItemAttach(item_data)
     -- 通用语言无关模板协议: @SYS_TPL|{ST_MainCityZone_Key}|{arg0}|{arg1}

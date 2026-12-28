@@ -1834,9 +1834,11 @@ function GuildProxy.PBGuildAppraiseTakeReqCmd(req)
                         random_pool[pid] = w
                     end
                     local g_err, pid = scripts.Bag.RandomWeightedIndex(random_pool)
+                    local matched_rcfg = nil
                     if g_err == ErrorCode.None and pid and GameCfg.AntiquePriceTagChangeRate then
                         for _, rcfg in pairs(GameCfg.AntiquePriceTagChangeRate) do
                             if rcfg.type == ant.quality and rcfg.pricechange == pid then
+                                matched_rcfg = rcfg
                                 local rv_err, rate_val = scripts.Bag.RandomValue(rcfg.lowlimit, rcfg.upperlimit)
                                 if rv_err == ErrorCode.None and rate_val and ant.price then
                                     ant.price.coin_count = math.max(0, math.floor(cur_price * (100 + rate_val) / 100))
@@ -1845,13 +1847,78 @@ function GuildProxy.PBGuildAppraiseTakeReqCmd(req)
                             end
                         end
                     end
+                    -- 补齐鉴宝斋掌眼真品词条抽取与历史记录(与个人鉴定 AntiqueShowcase 逻辑严格一致)
+                    ant.tags = ant.tags or {}
+                    ant.identify_histroy = ant.identify_histroy or {}
+                    if matched_rcfg and matched_rcfg.pooltype and next(matched_rcfg.pooltype) ~= nil then
+                        local existing_tag_ids = {}
+                        for _, t in ipairs(ant.tags) do
+                            if t.tag_id then
+                                existing_tag_ids[t.tag_id] = true
+                            end
+                        end
+                        local p_err, tagpool_id = scripts.Bag.RandomWeightedIndex(matched_rcfg.pooltype)
+                        local pool_cfg = (p_err == ErrorCode.None and tagpool_id and GameCfg.AllTagPool) and GameCfg.AllTagPool[tagpool_id] or nil
+                        if pool_cfg and pool_cfg.all_tag then
+                            local tag_weight_map = {}
+                            for tag_id, weight in pairs(pool_cfg.all_tag) do
+                                local is_excluded = existing_tag_ids[tag_id]
+                                if not is_excluded then
+                                    local tag_cfg = GameCfg.AllTag and GameCfg.AllTag[tag_id]
+                                    if tag_cfg and tag_cfg.exclusion then
+                                        for _, ex_tag_id in pairs(tag_cfg.exclusion) do
+                                            if existing_tag_ids[ex_tag_id] then
+                                                is_excluded = true
+                                                break
+                                            end
+                                        end
+                                    end
+                                end
+                                if not is_excluded then
+                                    tag_weight_map[tag_id] = weight
+                                end
+                            end
+                            if next(tag_weight_map) ~= nil then
+                                local tw_err, new_tag_id = scripts.Bag.RandomWeightedIndex(tag_weight_map)
+                                local new_tag_cfg = (tw_err == ErrorCode.None and new_tag_id and GameCfg.AllTag) and GameCfg.AllTag[new_tag_id] or nil
+                                if new_tag_cfg then
+                                    local tv_err, new_tag_val = scripts.Bag.RandomValue(new_tag_cfg.min, new_tag_cfg.max)
+                                    if tv_err == ErrorCode.None and new_tag_val then
+                                        table.insert(ant.tags, { tag_id = new_tag_id, val = new_tag_val })
+                                    end
+                                end
+                            end
+                        end
+                    end
+                    if pid then
+                        table.insert(ant.identify_histroy, pid)
+                    end
                 end
                 local change_log = { [BagDef.BagType.Cangku] = { [target_pos] = old_copy } }
                 scripts.Bag.SaveAndLog(change_log, ItemDef.ChangeReason.GuildAppraiseTake, false)
-                -- 红古董(quality=5)鉴定完成且为真品时，触发全服系统频道喜报
-                if (ant.is_fake or 0) ~= 1 and (ant.remain_identify_num or 0) <= 0 and a_cfg.quality == 5
-                    and scripts.AntiqueShowcase and scripts.AntiqueShowcase.BroadcastRedAntiqueAppraised then
-                    pcall(scripts.AntiqueShowcase.BroadcastRedAntiqueAppraised, item_data, "guild_appraise")
+                -- 同步推进鉴定任务计数(与个人鉴定保持一致)
+                if scripts.Mission and scripts.Mission.TriggerConditionList and MissionDef and MissionDef.EConditionIds then
+                    local conds = {
+                        { cond_id = MissionDef.EConditionIds.APPRAISE_ANTIQUE_CNT, params = { a_cfg.quality }, change_cnt = 1 },
+                    }
+                    if (ant.remain_identify_num or 0) <= 0 and (ant.is_fake or 0) ~= 1 then
+                        table.insert(conds, {
+                            cond_id = MissionDef.EConditionIds.APPRAISE_SUCCESS_CNT,
+                            params = { a_cfg.quality },
+                            change_cnt = 1,
+                        })
+                    end
+                    pcall(scripts.Mission.TriggerConditionList, conds, nil, true)
+                end
+                -- 红古董(quality=5)鉴定完成且为真品时，同步计入古董排行榜并触发全服系统频道喜报
+                local final_price = (ant.price and ant.price.coin_count) or 0
+                if (ant.is_fake or 0) ~= 1 and (ant.remain_identify_num or 0) <= 0 and a_cfg.quality == 5 and final_price > 0 then
+                    if scripts.Rank and scripts.Rank.OnAntiqueAppraised then
+                        pcall(scripts.Rank.OnAntiqueAppraised, res.item_cfg_id, final_price)
+                    end
+                    if scripts.AntiqueShowcase and scripts.AntiqueShowcase.BroadcastRedAntiqueAppraised then
+                        pcall(scripts.AntiqueShowcase.BroadcastRedAntiqueAppraised, item_data, "guild_appraise")
+                    end
                 end
             end
         end

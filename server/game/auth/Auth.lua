@@ -630,6 +630,62 @@ Auth.Init = function()
         error("Failed to create chat_report_log table: " .. tostring(rpt_ok and rpt_ok.message or rpt_err))
     end
 
+    -- 兼容老库: 启动时幂等确保 itemimages_copy1 表存在并补齐诡器图鉴列 ghost_relic_value / ghost_relic_json
+    local img_tbl_ok, img_tbl_err = moon.call("lua", context.addr_db_game, [[
+        CREATE TABLE IF NOT EXISTS itemimages_copy1 (
+            uid BIGINT NOT NULL,
+            item_value MEDIUMBLOB NULL,
+            item_json JSON NULL,
+            magic_item_value MEDIUMBLOB NULL,
+            magic_item_json JSON NULL,
+            human_diagrams_value MEDIUMBLOB NULL,
+            human_diagrams_json JSON NULL,
+            ghost_diagrams_value MEDIUMBLOB NULL,
+            ghost_diagrams_json JSON NULL,
+            skin_value MEDIUMBLOB NULL,
+            skin_json JSON NULL,
+            space_ring_value MEDIUMBLOB NULL,
+            space_ring_json JSON NULL,
+            item_wear_skin_value MEDIUMBLOB NULL,
+            item_wear_skin_json JSON NULL,
+            composite_formula_value MEDIUMBLOB NULL,
+            composite_formula_json JSON NULL,
+            ghost_relic_value MEDIUMBLOB NULL,
+            ghost_relic_json JSON NULL,
+            PRIMARY KEY (uid)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    ]])
+    if not img_tbl_ok or img_tbl_ok.badresult then
+        error("Failed to create itemimages_copy1 table: " .. tostring(img_tbl_ok and img_tbl_ok.message or img_tbl_err))
+    end
+    for _, col_def in ipairs({
+        { name = "ghost_relic_value", ddl = "MEDIUMBLOB NULL" },
+        { name = "ghost_relic_json",  ddl = "JSON NULL" },
+    }) do
+        local gr_res, gr_err = moon.call("lua", context.addr_db_game, string.format([[
+            SELECT COUNT(1) AS cnt
+            FROM INFORMATION_SCHEMA.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE()
+              AND TABLE_NAME = 'itemimages_copy1'
+              AND COLUMN_NAME = '%s'
+        ]], col_def.name))
+        if not gr_res or gr_res.badresult then
+            error("Failed to check itemimages_copy1." .. col_def.name .. ": " .. tostring(gr_res and gr_res.message or gr_err))
+        end
+        if (tonumber(gr_res[1] and gr_res[1].cnt) or 0) == 0 then
+            local alt_r, alt_e = moon.call("lua", context.addr_db_game, string.format(
+                "ALTER TABLE itemimages_copy1 ADD COLUMN %s %s", col_def.name, col_def.ddl))
+            if not alt_r or alt_r.badresult then
+                local msg = tostring(alt_r and alt_r.message or alt_e)
+                if not (alt_r and tonumber(alt_r.errno) == 1060) and not string.find(msg, "Duplicate column", 1, true) then
+                    error("Failed to add itemimages_copy1." .. col_def.name .. ": " .. msg)
+                end
+            else
+                moon.warn("Auth.Init auto-added itemimages_copy1." .. col_def.name)
+            end
+        end
+    end
+
     fishsteam.CheckFishSteam()
     local rgubTicket =
     "0802109F8796D208180420522A800115B4E251CF811321A10799CD612658F6393A7B449AEFF9D523A2B4E6405CF8580DEF4434A4E8D9FB4E89DB45E5F201DFC8D74360272AEE9B95081550F5098039E6BD12B35E3AAFD2612E7612423AFBF919F3FB010CC7D26467BEA334D1DCDB7C626F87CF4AB26F516125FBE503F04456E2B59CE69B4AE5A83E798A153A97111C"

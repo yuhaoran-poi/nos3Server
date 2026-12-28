@@ -114,6 +114,32 @@ CREATE TABLE `itemimages`  (
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic;
 
 -- ----------------------------
+-- Table structure for itemimages_copy1 (分类图鉴/强化/升星/诡器图鉴持久化表)
+-- ----------------------------
+CREATE TABLE IF NOT EXISTS `itemimages_copy1` (
+  `uid` bigint(0) NOT NULL,
+  `item_value` mediumblob NULL,
+  `item_json` json NULL,
+  `magic_item_value` mediumblob NULL,
+  `magic_item_json` json NULL,
+  `human_diagrams_value` mediumblob NULL,
+  `human_diagrams_json` json NULL,
+  `ghost_diagrams_value` mediumblob NULL,
+  `ghost_diagrams_json` json NULL,
+  `skin_value` mediumblob NULL,
+  `skin_json` json NULL,
+  `space_ring_value` mediumblob NULL,
+  `space_ring_json` json NULL,
+  `item_wear_skin_value` mediumblob NULL,
+  `item_wear_skin_json` json NULL,
+  `composite_formula_value` mediumblob NULL,
+  `composite_formula_json` json NULL,
+  `ghost_relic_value` mediumblob NULL,
+  `ghost_relic_json` json NULL,
+  PRIMARY KEY (`uid`) USING BTREE
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic;
+
+-- ----------------------------
 -- Table structure for roles
 -- ----------------------------
 DROP TABLE IF EXISTS `roles`;

@@ -1734,7 +1734,7 @@ function Ghost.UnsealFromUrn(item_data)
     return ErrorCode.None, g
 end
 
-function Ghost.GetBattleGhostInfo()
+function Ghost.GetBattleGhostInfo(is_pvpve)
     Ghost.EnsureDefaults()
     local ghosts = scripts.UserModel.GetGhosts()
     local battle_ghost = nil
@@ -1753,18 +1753,33 @@ function Ghost.GetBattleGhostInfo()
         if role_data and role_data.equip_schemes and role_data.cur_scheme_idx then
             local scheme = role_data.equip_schemes[role_data.cur_scheme_idx]
             local relic = scheme and scheme.equips and scheme.equips[11]
-            if relic and relic.special_info and relic.special_info.ghost_relic then
-                if relic.special_info.ghost_relic.tags then
-                    relic_tags = table.copy(relic.special_info.ghost_relic.tags)
+            local gr_info = relic and relic.special_info and relic.special_info.ghost_relic or nil
+            -- 耐久度耗尽(cur_durability <= 0)时诡器失效，不生效任何开光词条与图鉴属性
+            if gr_info and (gr_info.cur_durability or 0) > 0 then
+                if gr_info.tags then
+                    relic_tags = table.copy(gr_info.tags)
+                    -- 兼容旧版未按万分比放大的固定值词条(200002/200004/200011..200017)
+                    for _, t in ipairs(relic_tags) do
+                        local tid = t.tag_id or 0
+                        local tv = t.val or t.value or 0
+                        if (tid == 200002 and tv > 0 and tv <= 150)
+                            or (tid == 200004 and tv > 0 and tv <= 40)
+                            or (tid >= 200011 and tid <= 200017 and tv > 0 and tv <= 200) then
+                            tv = tv * 10000
+                        end
+                        t.val = tv
+                        t.value = nil
+                    end
                 end
                 -- 诡器(640001..640006)双轨成长结算：
                 -- 1) 图鉴强化升级(item_lv 1..60) -> 基础固定值：生命上限(95011) + 防御力(95081)
                 -- 2) 图鉴升星突破(star_level 0..5) -> 升星固定值：攻击力(95041) + 韧性攻击(95061)
-                local cfg_id = relic.config_id or 0
+                -- 注：PVPVE 公平规则下不带入强化与升星等级(恒按 1级0星 计算基础白值)
+                local cfg_id = relic.config_id or (relic.common_info and relic.common_info.config_id) or 0
                 local tier_idx = math.max(1, math.min(6, cfg_id - 640000))
                 if cfg_id >= 640001 and cfg_id <= 640006 then
                     local img_lv, img_star = 1, 0
-                    if scripts.ItemImage and scripts.ItemImage.GetImage then
+                    if not is_pvpve and scripts.ItemImage and scripts.ItemImage.GetImage then
                         local img_data = scripts.ItemImage.GetImage(cfg_id)
                         if img_data then
                             img_star = math.max(0, math.min(5, img_data.star_level or 0))
@@ -1793,11 +1808,11 @@ function Ghost.GetBattleGhostInfo()
                     local lv_mult = 1.0 + (img_lv - 1) * 0.02 -- 1级=100%, 60级=218%
                     local flat_hp  = math.floor(BASE_HP[tier_idx] * lv_mult)
                     local flat_def = math.floor(BASE_DEF[tier_idx] * lv_mult)
-                    table.insert(relic_tags, { tag_id = 95011, value = flat_hp * 10000 })
-                    table.insert(relic_tags, { tag_id = 95081, value = flat_def * 10000 })
+                    table.insert(relic_tags, { tag_id = 95011, val = flat_hp * 10000 })
+                    table.insert(relic_tags, { tag_id = 95081, val = flat_def * 10000 })
                     if img_star > 0 then
-                        table.insert(relic_tags, { tag_id = 95041, value = (STAR_ATK[tier_idx] * img_star) * 10000 })
-                        table.insert(relic_tags, { tag_id = 95061, value = (STAR_YQ[tier_idx] * img_star) * 10000 })
+                        table.insert(relic_tags, { tag_id = 95041, val = (STAR_ATK[tier_idx] * img_star) * 10000 })
+                        table.insert(relic_tags, { tag_id = 95061, val = (STAR_YQ[tier_idx] * img_star) * 10000 })
                     end
                 end
             end

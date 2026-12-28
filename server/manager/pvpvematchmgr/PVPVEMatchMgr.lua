@@ -784,6 +784,7 @@ local function launch_match_countdown_3s(pool_id, squads, audit_hits)
             safebox_max_weight_map = safebox_max_weight_map,
             lobby_rooms = lobby_rooms,
             exited_uids = {},
+            evacuated_uids = {},
             released_rooms = {},
             uniqid_custody = {}, -- uniqid -> owner_uid (防复制账本)
             escrow = escrow,
@@ -1122,6 +1123,10 @@ function PVPVEMatchMgr.OnPlayerExitMatch(msg)
         return { code = ErrorCode.None }
     end
     m.exited_uids[uid] = true
+    if msg.evacuated == true then
+        m.evacuated_uids = m.evacuated_uids or {}
+        m.evacuated_uids[uid] = true
+    end
     if context.uid_match[uid] == mid then
         context.uid_match[uid] = nil
     end
@@ -1224,7 +1229,16 @@ function PVPVEMatchMgr.PlayEnd(msg)
         m.escrow.state = "SETTLED"
         save_escrow(mid, m.escrow)
 
-        -- 按同 squad_id 分组上报 friendmgr 记录最近同玩与结算 PVPVE 好友亲密度（严禁跨小队）
+        if msg.evacuated_uids and type(msg.evacuated_uids) == "table" then
+            m.evacuated_uids = m.evacuated_uids or {}
+            for euid, flag in pairs(msg.evacuated_uids) do
+                local nu = tonumber(euid)
+                if nu and flag then
+                    m.evacuated_uids[nu] = true
+                end
+            end
+        end
+        -- 按同 squad_id 分组上报 friendmgr 记录最近同玩与结算 PVPVE 好友亲密度（严禁跨小队；仅真实成功撤离者享受同撤离额外+4奖励）
         local squad_payloads = {}
         for _, sq in ipairs(m.squads or {}) do
             local members = {}
@@ -1232,8 +1246,7 @@ function PVPVEMatchMgr.PlayEnd(msg)
                 for _, p in ipairs(tk.players or {}) do
                     local puid = tonumber(p.uid) or 0
                     if puid > 0 then
-                        local entry = m.escrow and m.escrow.entries and m.escrow.entries[tostring(puid)]
-                        local evac = (entry and entry.settled == true) or not (m.exited_uids and m.exited_uids[puid])
+                        local evac = (m.evacuated_uids ~= nil and m.evacuated_uids[puid] == true)
                         table.insert(members, { uid = puid, evacuated = evac })
                     end
                 end
@@ -1246,12 +1259,13 @@ function PVPVEMatchMgr.PlayEnd(msg)
             local addr_fm = moon.queryservice("friendmgr")
             if addr_fm and addr_fm ~= 0 then
                 local diff = (m.pool_id == "5001_2") and 2 or 1
+                local match_dur = (m.start_ts and m.start_ts > 0) and math.max(0, moon.time() - m.start_ts) or 0
                 moon.send("lua", addr_fm, "Friendmgr.OnMatchFinished", {
                     is_pvpve = true,
                     game_mode = PvpveLogic.GAME_MODE_ID or 6,
                     chapter = PvpveLogic.CHAPTER_ID or 5001,
                     difficulty = diff,
-                    duration_sec = 0,
+                    duration_sec = match_dur,
                     squads = squad_payloads,
                 })
             end

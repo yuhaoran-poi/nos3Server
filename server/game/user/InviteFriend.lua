@@ -78,56 +78,85 @@ local function merge_items(dst, src)
     end
 end
 
--- 预构造并校验奖励物品与仓库空间(兼容常规道具与 UniqueItem 飞剑坐骑 500027)
+-- 预构造并校验奖励物品与仓库空间(兼容货币、常规道具与 UniqueItem 飞剑坐骑 500027)
 local function prepare_invite_rewards(normal_map, unique_map)
     local all_items = {}
     merge_items(all_items, normal_map)
     merge_items(all_items, unique_map)
 
     if next(all_items) == nil then
-        return ErrorCode.None, {}, {}, {}
+        return ErrorCode.None, {}, {}, {}, false
     end
 
-    local box_list = {}
-    for item_id, cnt in pairs(all_items) do
-        box_list[item_id] = { id = item_id, count = cnt, pos = 0 }
-    end
+    local cfg_items = {}
+    local cfg_coins = {}
+    ItemDefine.GetItemsFromCfg(all_items, 1, false, cfg_items, cfg_coins)
+
     local stack_items, unstack_items, deal_coins = {}, {}, {}
-    local ok = ItemDefine.GetItemDataFromIdCount(box_list, {}, stack_items, unstack_items, deal_coins)
-    if not ok then
-        moon.error(string.format("[InviteFriend] GetItemDataFromIdCount err uid=%s items=%s",
-            tostring(context.uid), json.encode(all_items)))
-        return ErrorCode.ServerInternalError, nil, nil, nil
+    if next(cfg_items) ~= nil then
+        local ok = ItemDefine.GetItemDataFromIdCount(cfg_items, {}, stack_items, unstack_items, deal_coins)
+        if not ok then
+            moon.error(string.format("[InviteFriend] GetItemDataFromIdCount err uid=%s items=%s",
+                tostring(context.uid), json.encode(all_items)))
+            return ErrorCode.ServerInternalError, nil, nil, nil, false
+        end
+        local check_code = scripts.Bag.CheckEmptyEnough(BagDef.BagType.Cangku, cfg_items, 0)
+        if check_code ~= ErrorCode.None then
+            return check_code, nil, nil, nil, false
+        end
+    end
+    for cid, cobj in pairs(cfg_coins) do
+        if deal_coins[cid] then
+            deal_coins[cid].coin_count = (deal_coins[cid].coin_count or 0) + (cobj.coin_count or 0)
+        else
+            deal_coins[cid] = cobj
+        end
     end
 
-    local check_code = scripts.Bag.CheckEmptyEnough(BagDef.BagType.Cangku, box_list, 0)
-    if check_code ~= ErrorCode.None then
-        return check_code, nil, nil, nil
-    end
-
-    return ErrorCode.None, stack_items, unstack_items, deal_coins
+    local has_unique = (unique_map ~= nil and next(unique_map) ~= nil)
+    return ErrorCode.None, stack_items, unstack_items, deal_coins, has_unique
 end
 
-local function grant_prepared_rewards(stack_items, unstack_items)
-    if next(stack_items) == nil and next(unstack_items) == nil then
+local function grant_prepared_rewards(stack_items, unstack_items, deal_coins, flush_immediately)
+    local has_items = (next(stack_items) ~= nil or next(unstack_items) ~= nil)
+    local has_coins = (deal_coins ~= nil and next(deal_coins) ~= nil)
+    if not has_items and not has_coins then
         return ErrorCode.None
     end
     local bag_change_log = {}
-    local add_code = scripts.Bag.AddItems(BagDef.BagType.Cangku, stack_items, unstack_items, bag_change_log)
-    if add_code ~= ErrorCode.None then
-        scripts.Bag.RollBackWithChange(bag_change_log)
-        return add_code
+    if has_items then
+        local add_code = scripts.Bag.AddItems(BagDef.BagType.Cangku, stack_items, unstack_items, bag_change_log)
+        if add_code ~= ErrorCode.None then
+            scripts.Bag.RollBackWithChange(bag_change_log)
+            return add_code
+        end
+    end
+    if has_coins then
+        local coin_code = scripts.Bag.DealCoins(deal_coins, bag_change_log)
+        if coin_code ~= ErrorCode.None then
+            scripts.Bag.RollBackWithChange(bag_change_log)
+            return coin_code
+        end
     end
     scripts.Bag.SaveAndLog(bag_change_log, ItemDef.ChangeReason.ActivityReward or ItemDef.ChangeReason.WeekRotationReward)
+    if flush_immediately and scripts.Bag.SaveBagsNow then
+        pcall(scripts.Bag.SaveBagsNow)
+    end
     return ErrorCode.None
 end
 
 function InviteFriend.Online()
-    -- 登录时主动同步一次最新邀友数据(覆盖离线期间受邀好友绑定或升级变化)
-    local ok, view = pcall(clusterd.call, 3999, "invitemgr", "Invitemgr.GetPlayerInviteView", context.uid)
-    if ok and view and rawget(CmdCode, "PBInviteInfoSyncCmd") then
-        context.S2C(context.net_id, CmdCode.PBInviteInfoSyncCmd, { uid = context.uid, info = view }, 0)
-    end
+    -- 登录时异步同步最新邀友数据，绝不阻塞主登录协程
+    local uid = context.uid
+    moon.async(function()
+        local ok, view = pcall(clusterd.call, 3999, "invitemgr", "Invitemgr.GetPlayerInviteView", uid)
+        if context.exiting or not context.net_id or context.net_id == 0 then
+            return
+        end
+        if ok and view and rawget(CmdCode, "PBInviteInfoSyncCmd") then
+            context.S2C(context.net_id, CmdCode.PBInviteInfoSyncCmd, { uid = uid, info = view }, 0)
+        end
+    end)
 end
 
 function InviteFriend.OnInviteStatePush(view)
@@ -343,7 +372,7 @@ function InviteFriend.PBClaimInviteRewardReqCmd(req)
     end
 
     -- 1) 先预构造物品并校验仓库空间(仓库满则直接拒绝, 不扣减进度、不吞飞剑坐骑)
-    local prep_code, stack_items, unstack_items = prepare_invite_rewards(normal_rewards, unique_rewards)
+    local prep_code, stack_items, unstack_items, deal_coins, has_unique = prepare_invite_rewards(normal_rewards, unique_rewards)
     if prep_code ~= ErrorCode.None then
         rsp.code = prep_code
         rsp.error = (prep_code == ErrorCode.ServerInternalError) and "奖励发放异常" or "仓库空间不足，请清理后再领取"
@@ -358,10 +387,15 @@ function InviteFriend.PBClaimInviteRewardReqCmd(req)
         return context.S2C(context.net_id, CmdCode.PBClaimInviteRewardRspCmd, rsp, req.msg_context.stub_id)
     end
 
-    -- 3) 正式发奖入库(含常规道具与 UniqueItem 飞剑坐骑 500027)
-    local grant_code = grant_prepared_rewards(stack_items, unstack_items)
+    -- 3) 正式发奖入库(含货币、常规道具与 UniqueItem 飞剑坐骑 500027)；若入包异常则原子回滚中心领奖状态防丢奖
+    local grant_code = grant_prepared_rewards(stack_items, unstack_items, deal_coins, has_unique)
     if grant_code ~= ErrorCode.None then
-        moon.error(string.format("[InviteFriend] grant failed after commit uid=%s code=%s", tostring(context.uid), tostring(grant_code)))
+        moon.error(string.format("[InviteFriend] grant failed after commit, rolling back uid=%s code=%s", tostring(context.uid), tostring(grant_code)))
+        local ok_rb, rb_view = pcall(clusterd.call, 3999, "invitemgr", "Invitemgr.RollbackClaim", context.uid, ops)
+        rsp.code = grant_code
+        rsp.error = "仓库空间不足，请清理后再领取"
+        rsp.info = (ok_rb and rb_view) or new_view
+        return context.S2C(context.net_id, CmdCode.PBClaimInviteRewardRspCmd, rsp, req.msg_context.stub_id)
     end
 
     rsp.granted_score = ops.add_score or 0

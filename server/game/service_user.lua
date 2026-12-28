@@ -233,6 +233,9 @@ local STATE_MUTATE_ECON_CMDS = {
     PBGuildBossClaimMilestoneReqCmd = true,
     PBGuildBossEnterSoloReqCmd = true,
     PBGuildWarSignupReqCmd = true,
+    -- 好友亲密礼物与邀友同行领奖写背包/货币操作 (持 econ_lock 串行防跨协程回滚错乱与双花)
+    PBFriendSendGiftReqCmd = true,
+    PBClaimInviteRewardReqCmd = true,
     PBGuildWarJoinBattleReqCmd = true,
     -- 宗门系统 V11.2 经济写操作 (持 econ_lock 串行防双花)
     PBGuildSetSupplyStipendReqCmd = true,

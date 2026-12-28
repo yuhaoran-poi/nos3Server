@@ -1557,7 +1557,7 @@ end
 function _M.loaduseritemimage(addr, uid)
     local cmd = string.format([[
         SELECT item_value, magic_item_value, human_diagrams_value, ghost_diagrams_value, skin_value,
-        space_ring_value, item_wear_skin_value, composite_formula_value FROM mgame.itemimages_copy1
+        space_ring_value, item_wear_skin_value, composite_formula_value, ghost_relic_value FROM mgame.itemimages_copy1
         WHERE uid = %d;
     ]], uid)
     local res, err = moon.call("lua", addr, cmd)
@@ -1624,6 +1624,17 @@ function _M.loaduseritemimage(addr, uid)
             print("loaduseritemimage composite_formula_value failed", uid, err)
             return nil
         end
+        if res[1].ghost_relic_value and res[1].ghost_relic_value ~= "" then
+            local ok_9, data_9 = protocol.decodewithname("PBCommonImageGroup", crypt.base64decode(res[1].ghost_relic_value))
+            if ok_9 and data_9 then
+                user_image_data.ghost_relic_image = data_9.common_image or {}
+            else
+                moon.warn("loaduseritemimage ghost_relic_value decode fallback empty", uid)
+                user_image_data.ghost_relic_image = {}
+            end
+        else
+            user_image_data.ghost_relic_image = {}
+        end
 
         return user_image_data
     end
@@ -1675,22 +1686,28 @@ function _M.saveuseritemimage(addr, uid, data, change_fields)
         local data_str_8 = jencode(data_8)
         local _, pbdata_8 = protocol.encodewithname("PBFormulaGroup", data_8)
         local pbvalue_8 = crypt.base64encode(pbdata_8)
+        local data_9 = ItemDef.newCommonImageGroup()
+        data_9.common_image = data.ghost_relic_image or {}
+        local data_str_9 = jencode(data_9)
+        local _, pbdata_9 = protocol.encodewithname("PBCommonImageGroup", data_9)
+        local pbvalue_9 = crypt.base64encode(pbdata_9)
 
         local cmd = string.format([[
         INSERT INTO mgame.itemimages_copy1 (uid, item_value, item_json, magic_item_value, magic_item_json,
         human_diagrams_value, human_diagrams_json, ghost_diagrams_value, ghost_diagrams_json, skin_value,
         skin_json, space_ring_value, space_ring_json, item_wear_skin_value, item_wear_skin_json,
-        composite_formula_value, composite_formula_json)
-        VALUES (%d, '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s')
+        composite_formula_value, composite_formula_json, ghost_relic_value, ghost_relic_json)
+        VALUES (%d, '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s')
         ON DUPLICATE KEY UPDATE item_value = '%s', item_json = '%s', magic_item_value = '%s',
         magic_item_json = '%s', human_diagrams_value = '%s', human_diagrams_json = '%s',
         ghost_diagrams_value = '%s', ghost_diagrams_json = '%s', skin_value = '%s', skin_json = '%s',
         space_ring_value = '%s', space_ring_json = '%s', item_wear_skin_value = '%s', item_wear_skin_json = '%s',
-        composite_formula_value = '%s', composite_formula_json = '%s';
+        composite_formula_value = '%s', composite_formula_json = '%s',
+        ghost_relic_value = '%s', ghost_relic_json = '%s';
         ]], uid, pbvalue_1, data_str_1, pbvalue_2, data_str_2, pbvalue_3, data_str_3, pbvalue_4, data_str_4,
-            pbvalue_5, data_str_5, pbvalue_6, data_str_6, pbvalue_7, data_str_7, pbvalue_8, data_str_8,
+            pbvalue_5, data_str_5, pbvalue_6, data_str_6, pbvalue_7, data_str_7, pbvalue_8, data_str_8, pbvalue_9, data_str_9,
             pbvalue_1, data_str_1, pbvalue_2, data_str_2, pbvalue_3, data_str_3, pbvalue_4, data_str_4,
-            pbvalue_5, data_str_5, pbvalue_6, data_str_6, pbvalue_7, data_str_7, pbvalue_8, data_str_8)
+            pbvalue_5, data_str_5, pbvalue_6, data_str_6, pbvalue_7, data_str_7, pbvalue_8, data_str_8, pbvalue_9, data_str_9)
 
         return moon.send("lua", addr, cmd)
     else
@@ -1798,6 +1815,15 @@ function _M.saveuseritemimage(addr, uid, data, change_fields)
             local pbvalue_8 = crypt.base64encode(pbdata_8)
             table.insert(update_fields, string.format("composite_formula_value = '%s'", pbvalue_8))
             table.insert(update_fields, string.format("composite_formula_json = '%s'", data_str_8))
+        end
+        if change_fields.ghost_relic_image then
+            local data_9 = ItemDef.newCommonImageGroup()
+            data_9.common_image = data.ghost_relic_image or {}
+            local data_str_9 = jencode(data_9)
+            local _, pbdata_9 = protocol.encodewithname("PBCommonImageGroup", data_9)
+            local pbvalue_9 = crypt.base64encode(pbdata_9)
+            table.insert(update_fields, string.format("ghost_relic_value = '%s'", pbvalue_9))
+            table.insert(update_fields, string.format("ghost_relic_json = '%s'", data_str_9))
         end
 
         if table.size(update_fields) == 0 then

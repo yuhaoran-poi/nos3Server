@@ -739,10 +739,12 @@ function DsNode.PBDsNotifyPlayerExitReqCmd(req)
                 end
             end
         end
+        local is_evacuated = did_settle and req.msg.player_settle ~= nil and (tonumber(req.msg.player_settle.is_complete) or 0) > 0
         clusterd.send(3999, "pvpvematchmgr", "PVPVEMatchMgr.OnPlayerExitMatch", {
             match_id = req.msg.roomid,
             uid = req.msg.uid,
             settled = did_settle,
+            evacuated = is_evacuated,
             uniqids = uniqids,
         })
     end
@@ -864,12 +866,18 @@ function DsNode.PBDsNotifyPlayEndReqCmd(req)
 
     if PvpveLogic.IsPvpveDsId(req.msg.roomid) then
         local end_uniqids = {}
+        local end_evacuated = {}
         if req.msg.players_settle then
             for puid, psettle in pairs(req.msg.players_settle) do
-                if psettle and psettle.out_uniq_items then
-                    for _, it in pairs(psettle.out_uniq_items) do
-                        if it and it.common_info and it.common_info.uniqid and it.common_info.uniqid ~= 0 then
-                            table.insert(end_uniqids, { uid = puid, uniqid = it.common_info.uniqid })
+                if psettle then
+                    if (tonumber(psettle.is_complete) or 0) > 0 then
+                        end_evacuated[tonumber(puid) or puid] = true
+                    end
+                    if psettle.out_uniq_items then
+                        for _, it in pairs(psettle.out_uniq_items) do
+                            if it and it.common_info and it.common_info.uniqid and it.common_info.uniqid ~= 0 then
+                                table.insert(end_uniqids, { uid = puid, uniqid = it.common_info.uniqid })
+                            end
                         end
                     end
                 end
@@ -882,6 +890,7 @@ function DsNode.PBDsNotifyPlayEndReqCmd(req)
             addr_dsnode = context.addr_dsnode,
             crashed = false,
             uniqids = end_uniqids,
+            evacuated_uids = end_evacuated,
         })
     else
         clusterd.send(3999, "roommgr", "Roommgr.PlayEnd",
@@ -938,7 +947,8 @@ function DsNode.PBGetDsUserBattleGhostReqCmd(req)
         return context.S2D(context.net_id, CmdCode.PBGetDsUserBattleGhostRspCmd, ret, req.msg_context.stub_id)
     end
 
-    local res, err = context.call_user(req.msg.quest_uid, "Ghost.GetBattleGhostInfo")
+    local is_pvpve = PvpveLogic.IsPvpveDsId(context.dsid or req.msg.dsid or 0)
+    local res, err = context.call_user(req.msg.quest_uid, "Ghost.GetBattleGhostInfo", is_pvpve)
     if not res then
         moon.error("GetDsUserBattleGhost failed:", err)
         local ret = {

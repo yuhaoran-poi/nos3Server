@@ -2366,8 +2366,11 @@ function Roommgr.EarlyRetreat(req)
         return { code = ErrorCode.RoomMemberNotFound, error = "不在该房间内" }
     end
 
-    -- 更新准备状态（0-未准备 1-准备 2-暂离 3-提前撤离）
+    -- 更新准备状态（0-未准备 1-准备 2-暂离 3-提前撤离），并在 context 旁路表记录实际撤离时间戳(不向 room.players 写新 key，避免 const 表保护)
     room.players[member_index].is_early_retreat = 1
+    context.early_retreat_ts_map = context.early_retreat_ts_map or {}
+    context.early_retreat_ts_map[req.roomid] = context.early_retreat_ts_map[req.roomid] or {}
+    context.early_retreat_ts_map[req.roomid][req.uid] = moon.time()
 
     -- 广播状态更新
     local notify_uids = {}
@@ -3329,6 +3332,9 @@ force_end_play = function(roomid, reason)
         -- 与waitds分配失败分支语义一致)
         player.is_early_retreat = 0
     end
+    if context.early_retreat_ts_map then
+        context.early_retreat_ts_map[roomid] = nil
+    end
 
     -- 房间状态复位(两种类型共用, 与PlayEnd一致)
     -- 注: room_data为const保护表, 时间戳清零用0而非nil(nil会让key缺失, 再写触发只读保护)
@@ -3431,15 +3437,29 @@ function Roommgr.PlayEnd(msg)
     end
 
     -- 完局前采样有效同房成员，上报 friendmgr 记录最近同玩与结算 PVE 好友亲密度
+    -- 注：通过局内传送门提前成功撤离回房等待的队友(is_early_retreat==1 且参战满最短有效时长)同样计入同局战友；中途强退者走 ExitRoom 已不在 room.players 中
     do
         local start_ts = room.room_data.start_ts or 0
         local duration_sec = start_ts > 0 and math.max(0, moon.time() - start_ts) or 0
+        local min_retreat_sec = (GameCfg.FriendConfig and GameCfg.FriendConfig[1] and GameCfg.FriendConfig[1].pve_min_settle_sec) or 180
+        local retreat_map = context.early_retreat_ts_map and context.early_retreat_ts_map[msg.roomid] or nil
         local members = {}
         for _, player in pairs(room.players or {}) do
             local puid = player.mem_info and player.mem_info.uid or 0
-            if puid > 0 and (player.is_early_retreat or 0) ~= 1 then
-                table.insert(members, { uid = puid, evacuated = true })
+            if puid > 0 then
+                local valid_member = true
+                if (player.is_early_retreat or 0) == 1 then
+                    local r_ts = (retreat_map and retreat_map[puid]) or 0
+                    local played_sec = (start_ts > 0 and r_ts >= start_ts) and (r_ts - start_ts) or duration_sec
+                    valid_member = (played_sec >= min_retreat_sec)
+                end
+                if valid_member then
+                    table.insert(members, { uid = puid, evacuated = true })
+                end
             end
+        end
+        if context.early_retreat_ts_map then
+            context.early_retreat_ts_map[msg.roomid] = nil
         end
         if #members >= 2 then
             local addr_fm = moon.queryservice("friendmgr")

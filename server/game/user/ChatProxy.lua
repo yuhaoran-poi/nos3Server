@@ -414,6 +414,8 @@ function ChatProxy.PBChatReqCmd(req)
     end
     if context.addr_db_redis and context.uid then
         Database.RedisMarkChatSpoke(context.addr_db_redis, context.uid, report_window)
+        -- 同步写入中心节点 mailmgr Redis，确保多 Redis 分片部署下跨服举报校验一致生效
+        pcall(cluster.send, 3999, "mailmgr", "Mailmgr.MarkChatSpoke", context.uid, report_window)
     end
 
     context.R2C(CmdCode.PBChatRspCmd, { code = ErrorCode.None }, req)

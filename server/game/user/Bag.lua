@@ -3921,10 +3921,11 @@ function Bag.GMFinishAntiqueAndEquip()
     local change_logs = {}
     local stat = { convert = 0, antique = 0, equip = 0 }
 
-    -- 第一轮: 堆叠古董(未开光形态)逐件转换成唯一古董(转换出的新件由第二轮扫描统一设满)
+    -- 第一轮: 堆叠古董/未开光诡器胚(未开光形态)逐件转换成唯一古董/唯一诡器(转换出的新件由第二轮扫描统一设满)
     local convert_tasks = {}
     for pos, item in pairs(baginfo.items) do
-        if item.itype == ItemDefine.EItemSmallType.StackAntique then
+        if item.itype == ItemDefine.EItemSmallType.StackAntique
+            or item.itype == ItemDefine.EItemSmallType.StackGhostRelic then
             table.insert(convert_tasks, { pos = pos, item_id = item.common_info.config_id, count = item.common_info.item_count })
         end
     end
@@ -4051,8 +4052,19 @@ function Bag.GMFinishAntiqueAndEquip()
                     local existing = {}
                     for _, t in ipairs(si.tags) do existing[t.tag_id] = true end
                     for _, t in ipairs(si.ability_tag or {}) do existing[t.tag_id] = true end
+                    local flat_tag_pool = {}
+                    for pool_or_tag_id, p_weight in pairs(light_cfg.lightpooltype or {}) do
+                        local pool_cfg = GameCfg.AllTagPool and GameCfg.AllTagPool[pool_or_tag_id]
+                        if pool_cfg and pool_cfg.all_tag then
+                            for tid, tw in pairs(pool_cfg.all_tag) do
+                                flat_tag_pool[tid] = (flat_tag_pool[tid] or 0) + tw * math.max(1, p_weight)
+                            end
+                        elseif GameCfg.AllTag and GameCfg.AllTag[pool_or_tag_id] then
+                            flat_tag_pool[pool_or_tag_id] = (flat_tag_pool[pool_or_tag_id] or 0) + p_weight
+                        end
+                    end
                     while #si.tags < target do
-                        local tag_id = pick_tag_id(light_cfg.lightpooltype, existing)
+                        local tag_id = pick_tag_id(flat_tag_pool, existing)
                         local tag_cfg = tag_id and GameCfg.AllTag[tag_id]
                         if not tag_cfg then break end
                         if tag_id >= AbilityTagIdMin then

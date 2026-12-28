@@ -265,5 +265,22 @@ return {
 [95254] = { id=95254,color=4,min=1020,max=1020,exclusion={95254},attribute="AIBattleSpeed",points="1" },
 [95255] = { id=95255,color=5,min=1360,max=1360,exclusion={95255},attribute="AIBattleSpeed",points="1" },
 [95256] = { id=95256,color=6,min=1680,max=1680,exclusion={95256},attribute="AIBattleSpeed",points="1" },
-[95257] = { id=95257,color=7,min=2000,max=2000,exclusion={95257},attribute="AIBattleSpeed",points="1" }
+[95257] = { id=95257,color=7,min=2000,max=2000,exclusion={95257},attribute="AIBattleSpeed",points="1" },
+[200001] = { id=200001,color=4,min=1000,max=5000,exclusion={200001},attribute="MaxHealth_B_P",points="1" },
+[200002] = { id=200002,color=4,min=300000,max=1500000,exclusion={200002},attribute="MaxHealth_E_F",points="1" },
+[200003] = { id=200003,color=4,min=1000,max=5000,exclusion={200003},attribute="Atk_B_P",points="1" },
+[200004] = { id=200004,color=4,min=80000,max=400000,exclusion={200004},attribute="Atk_E_F",points="1" },
+[200005] = { id=200005,color=4,min=1000,max=5000,exclusion={200005},attribute="YangQi_B_P",points="1" },
+[200006] = { id=200006,color=4,min=1000,max=5000,exclusion={200006},attribute="DamageReduction_B_P",points="1" },
+[200007] = { id=200007,color=5,min=300,max=1500,exclusion={200007},attribute="AtkCriticalProbability_B_P",points="1" },
+[200008] = { id=200008,color=4,min=2000,max=8000,exclusion={200008},attribute="AtkCriticalDamage_B_P",points="1" },
+[200009] = { id=200009,color=5,min=300,max=1200,exclusion={200009},attribute="AIBattleSpeed_B_P",points="1" },
+[200010] = { id=200010,color=5,min=1000,max=4000,exclusion={200010},attribute="ZengShangPercent_B_P",points="1" },
+[200011] = { id=200011,color=4,min=500000,max=2000000,exclusion={200011},attribute="DamageReduction_E_F",points="1" },
+[200012] = { id=200012,color=4,min=500000,max=2000000,exclusion={200012},attribute="GoldAtk_E_F",points="1" },
+[200013] = { id=200013,color=4,min=500000,max=2000000,exclusion={200013},attribute="WoodAtk_E_F",points="1" },
+[200014] = { id=200014,color=4,min=500000,max=2000000,exclusion={200014},attribute="WaterAtk_E_F",points="1" },
+[200015] = { id=200015,color=4,min=500000,max=2000000,exclusion={200015},attribute="FireAtk_E_F",points="1" },
+[200016] = { id=200016,color=4,min=500000,max=2000000,exclusion={200016},attribute="SoilAtk_E_F",points="1" },
+[200017] = { id=200017,color=4,min=500000,max=2000000,exclusion={200017},attribute="YangAtk_E_F",points="1" }
 }

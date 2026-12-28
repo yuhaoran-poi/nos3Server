@@ -1131,10 +1131,10 @@ end
 
 -- 赠送亲密道具
 function Friend.PBFriendSendGiftReqCmd(req)
-    local target_uid = req.msg.target_uid or 0
-    local item_id = req.msg.item_id or 0
-    local count = req.msg.count or 0
-    if context.uid ~= req.msg.uid or target_uid <= 0 or target_uid == context.uid or item_id <= 0 or count <= 0 then
+    local target_uid = math.tointeger(req.msg.target_uid) or 0
+    local item_id = math.tointeger(req.msg.item_id) or 0
+    local count = math.tointeger(req.msg.count) or 0
+    if context.uid ~= req.msg.uid or target_uid <= 0 or target_uid == context.uid or item_id <= 0 or count <= 0 or count > 9999 then
         return context.S2C(context.net_id, CmdCode.PBFriendSendGiftRspCmd,
             { code = ErrorCode.ParamInvalid, error = "无效请求参数", uid = context.uid, target_uid = target_uid, item_id = item_id, count = count },
             req.msg_context.stub_id)
@@ -1249,9 +1249,14 @@ function Friend.PBFriendDealRelationApplyReqCmd(req)
             req.msg_context.stub_id)
     end
     local friends = scripts.UserModel.GetFriends()
-    if friends and res.code == ErrorCode.None and deal_type == 2 then
-        -- 同意时由 Friendmgr.notify_intimacy_change 统一触发双向 SyncFriends，仅拒绝时本地同步清除申请红点
-        Friend.SyncFriends(friends, true, false, false, {})
+    if friends and res.code == ErrorCode.None then
+        if res.relation_privacy ~= nil then
+            friends.relation_privacy = res.relation_privacy
+        end
+        if (req.msg.set_type or 0) == 2 and (res.target_uid or 0) > 0 and friends.friends_simple and friends.friends_simple[res.target_uid] then
+            friends.friends_simple[res.target_uid].show_on_card = (res.show_on_card == true)
+        end
+        Friend.SyncFriends(friends, true, false, false, (res.target_uid or 0) > 0 and { res.target_uid } or {})
     end
     return context.S2C(context.net_id, CmdCode.PBFriendDealRelationApplyRspCmd, {
         code = res.code or ErrorCode.None,
@@ -1310,9 +1315,14 @@ function Friend.PBFriendSetRelationShowReqCmd(req)
             { code = ErrorCode.ServerInternalError, error = "服务异常", uid = context.uid }, req.msg_context.stub_id)
     end
     local friends = scripts.UserModel.GetFriends()
-    if friends and res.code == ErrorCode.None and deal_type == 2 then
-        -- 同意时由 Friendmgr.notify_intimacy_change 统一触发双向 SyncFriends，仅拒绝时本地同步清除申请红点
-        Friend.SyncFriends(friends, true, false, false, {})
+    if friends and res.code == ErrorCode.None then
+        if res.relation_privacy ~= nil then
+            friends.relation_privacy = res.relation_privacy
+        end
+        if (req.msg.set_type or 0) == 2 and (res.target_uid or 0) > 0 and friends.friends_simple and friends.friends_simple[res.target_uid] then
+            friends.friends_simple[res.target_uid].show_on_card = (res.show_on_card == true)
+        end
+        Friend.SyncFriends(friends, true, false, false, (res.target_uid or 0) > 0 and { res.target_uid } or {})
     end
     return context.S2C(context.net_id, CmdCode.PBFriendSetRelationShowRspCmd, {
         code = res.code or ErrorCode.None,

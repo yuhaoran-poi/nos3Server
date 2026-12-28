@@ -48,14 +48,18 @@ local PRIVACY_KEY_PREFIX = "friend:privacy:"
 
 local function redis_call(...)
     if not context.addr_db_redis or context.addr_db_redis == 0 then
-        return nil
+        return nil, "no_redis_service"
     end
     local ok, res, err = pcall(redisd.call, context.addr_db_redis, ...)
-    if not ok or res == false then
-        moon.error("[Friendmgr] redis_call err:", res, err)
-        return nil
+    if not ok then
+        moon.error("[Friendmgr] redis_call pcall err:", res)
+        return nil, tostring(res)
     end
-    return res
+    if res == false then
+        moon.error("[Friendmgr] redis_call err:", err)
+        return nil, tostring(err or "redis_error")
+    end
+    return res, nil
 end
 
 local function get_friend_cfg()
@@ -74,13 +78,16 @@ end
 local function load_pair(uid1, uid2)
     local pkey, uid_a, uid_b = FriendDef.MakePairKey(uid1, uid2)
     local pair = context.pair_cache[pkey]
+    local transient_err = false
     if not pair then
-        local raw = redis_call("GET", PAIR_KEY_PREFIX .. pkey)
+        local raw, r_err = redis_call("GET", PAIR_KEY_PREFIX .. pkey)
         if type(raw) == "string" and raw ~= "" then
             local ok, decoded = pcall(jdecode, raw)
             if ok and type(decoded) == "table" then
                 pair = decoded
             end
+        elseif r_err then
+            transient_err = true
         end
         if not pair then
             pair = {
@@ -97,7 +104,10 @@ local function load_pair(uid1, uid2)
                 daily_gift_day_b = 0,
             }
         end
-        context.pair_cache[pkey] = pair
+        -- Redis 瞬时抖动时不写入缓存与回写空表，防止覆盖玩家真实亲密度与道侣关系
+        if not transient_err then
+            context.pair_cache[pkey] = pair
+        end
     end
 
     -- 懒刷新自然周计数与已到期24h解除
@@ -118,10 +128,10 @@ local function load_pair(uid1, uid2)
         pair.unbind_requester_uid = 0
         dirty = true
     end
-    if dirty then
+    if dirty and not transient_err then
         redis_call("SET", PAIR_KEY_PREFIX .. pkey, jencode(pair))
     end
-    return pair, pkey
+    return pair, pkey, transient_err
 end
 
 local function save_pair(pkey, pair)
@@ -133,7 +143,7 @@ local function load_rel_applies(uid)
     local applies = context.rel_applies_cache[uid]
     if not applies then
         applies = {}
-        local raw = redis_call("GET", REL_APPLY_KEY_PREFIX .. tostring(uid))
+        local raw, r_err = redis_call("GET", REL_APPLY_KEY_PREFIX .. tostring(uid))
         if type(raw) == "string" and raw ~= "" then
             local ok, decoded = pcall(jdecode, raw)
             if ok and type(decoded) == "table" then
@@ -145,9 +155,12 @@ local function load_rel_applies(uid)
                 end
             end
         end
-        context.rel_applies_cache[uid] = applies
+        if not r_err then
+            context.rel_applies_cache[uid] = applies
+        end
+        return applies, r_err ~= nil
     end
-    return applies
+    return applies, false
 end
 
 local function save_rel_applies(uid, applies)
@@ -163,16 +176,19 @@ local function load_recent(uid)
     local list = context.recent_cache[uid]
     if not list then
         list = {}
-        local raw = redis_call("GET", RECENT_KEY_PREFIX .. tostring(uid))
+        local raw, r_err = redis_call("GET", RECENT_KEY_PREFIX .. tostring(uid))
         if type(raw) == "string" and raw ~= "" then
             local ok, decoded = pcall(jdecode, raw)
             if ok and type(decoded) == "table" then
                 list = decoded
             end
         end
-        context.recent_cache[uid] = list
+        if not r_err then
+            context.recent_cache[uid] = list
+        end
+        return list, r_err ~= nil
     end
-    return list
+    return list, false
 end
 
 local function save_recent(uid, list)
@@ -184,7 +200,7 @@ local function load_privacy(uid)
     local p = context.privacy_cache[uid]
     if not p then
         p = { relation_privacy = 0, card_shows = {} }
-        local raw = redis_call("GET", PRIVACY_KEY_PREFIX .. tostring(uid))
+        local raw, r_err = redis_call("GET", PRIVACY_KEY_PREFIX .. tostring(uid))
         if type(raw) == "string" and raw ~= "" then
             local ok, decoded = pcall(jdecode, raw)
             if ok and type(decoded) == "table" then
@@ -192,9 +208,12 @@ local function load_privacy(uid)
                 p.card_shows = type(decoded.card_shows) == "table" and decoded.card_shows or {}
             end
         end
-        context.privacy_cache[uid] = p
+        if not r_err then
+            context.privacy_cache[uid] = p
+        end
+        return p, r_err ~= nil
     end
-    return p
+    return p, false
 end
 
 local function save_privacy(uid, p)
@@ -488,25 +507,30 @@ function Friendmgr.RefuseApply(data)
 end
 
 function Friendmgr.DelFriend(data)
-    local retxx = LuaPanda and LuaPanda.BP and LuaPanda.BP()
-    local relations_from = Friendmgr.GetRelations(data.from_uid)
-    if not relations_from then
-        relations_from = {}
-    end
-    if relations_from[data.del_uid]
-        and relations_from[data.del_uid] >= FriendDef.FriendRelationValue.FriendStart
-        and relations_from[data.del_uid] <= FriendDef.FriendRelationValue.FriendEnd then
-        relations_from[data.del_uid] = nil
-    end
-    local relations_del = Friendmgr.GetRelations(data.del_uid)
-    if not relations_del then
-        relations_del = {}
-    end
-    if relations_del[data.from_uid]
-        and relations_del[data.from_uid] >= FriendDef.FriendRelationValue.FriendStart
-        and relations_del[data.from_uid] <= FriendDef.FriendRelationValue.FriendEnd then
-        relations_del[data.from_uid] = nil
+    local need_notify_del = false
+    do
+        local scope <close> = lock()
+        local relations_from = Friendmgr.GetRelations(data.from_uid) or {}
+        if relations_from[data.del_uid]
+            and relations_from[data.del_uid] >= FriendDef.FriendRelationValue.FriendStart
+            and relations_from[data.del_uid] <= FriendDef.FriendRelationValue.FriendEnd then
+            relations_from[data.del_uid] = nil
+        end
+        local relations_del = Friendmgr.GetRelations(data.del_uid) or {}
+        if relations_del[data.from_uid]
+            and relations_del[data.from_uid] >= FriendDef.FriendRelationValue.FriendStart
+            and relations_del[data.from_uid] <= FriendDef.FriendRelationValue.FriendEnd then
+            relations_del[data.from_uid] = nil
+            need_notify_del = true
+        end
 
+        local save_relastions = {}
+        save_relastions[data.from_uid] = relations_from
+        save_relastions[data.del_uid] = relations_del
+        Friendmgr.SetRelations(save_relastions)
+        clear_pair_relation_on_break(data.from_uid, data.del_uid)
+    end
+    if need_notify_del then
         local query_field = {
             ProtoEnum.UserAttrType.is_online,
         }
@@ -515,15 +539,10 @@ function Friendmgr.DelFriend(data)
             context.send_user(data.del_uid, "Friend.OtherDelFriend", data.from_uid)
         end
     end
-
-    local save_relastions = {}
-    save_relastions[data.from_uid] = relations_from
-    save_relastions[data.del_uid] = relations_del
-    Friendmgr.SetRelations(save_relastions)
-    clear_pair_relation_on_break(data.from_uid, data.del_uid)
 end
 
 function Friendmgr.AddBlack(data)
+    local scope <close> = lock()
     local relations_from = Friendmgr.GetRelations(data.from_uid)
     if not relations_from then
         relations_from = {}
@@ -537,6 +556,7 @@ function Friendmgr.AddBlack(data)
 end
 
 function Friendmgr.DelBlack(data)
+    local scope <close> = lock()
     local relations_from = Friendmgr.GetRelations(data.from_uid)
     if not relations_from then
         relations_from = {}
@@ -549,6 +569,7 @@ function Friendmgr.DelBlack(data)
 end
 
 function Friendmgr.GetUserIntimacySnapshot(uid)
+    local scope <close> = lock()
     local cfg = get_friend_cfg()
     local today = FriendDef.GetDayId(moon.time())
     local privacy = load_privacy(uid)
@@ -587,6 +608,7 @@ function Friendmgr.GetUserIntimacySnapshot(uid)
 end
 
 function Friendmgr.DailyGift(data)
+    local scope <close> = lock()
     local uid = data.uid
     local target_uid = data.target_uid
     if not uid or not target_uid or uid == target_uid then
@@ -598,7 +620,10 @@ function Friendmgr.DailyGift(data)
     local cfg = get_friend_cfg()
     local add_val = cfg.intimacy_daily_gift_add or 2
     local today = FriendDef.GetDayId(moon.time())
-    local pair, pkey = load_pair(uid, target_uid)
+    local pair, pkey, r_err = load_pair(uid, target_uid)
+    if r_err then
+        return { code = ErrorCode.ServerInternalError, error = "存储服务繁忙，请稍后重试" }
+    end
     local is_a = (uid == pair.uid_a)
     if is_a then
         if (pair.daily_gift_day_a or 0) == today then
@@ -620,6 +645,7 @@ function Friendmgr.DailyGift(data)
 end
 
 function Friendmgr.SendItemGift(data)
+    local scope <close> = lock()
     local uid = data.uid
     local target_uid = data.target_uid
     local add_val = tonumber(data.add_intimacy) or 0
@@ -630,7 +656,10 @@ function Friendmgr.SendItemGift(data)
         return { code = ErrorCode.ParamInvalid, error = "对方不是您的好友" }
     end
     -- 亲密道具不占对局周上限
-    local pair, pkey = load_pair(uid, target_uid)
+    local pair, pkey, r_err = load_pair(uid, target_uid)
+    if r_err then
+        return { code = ErrorCode.ServerInternalError, error = "存储服务繁忙，请稍后重试" }
+    end
     pair.intimacy = (pair.intimacy or 0) + add_val
     save_pair(pkey, pair)
 
@@ -640,6 +669,7 @@ function Friendmgr.SendItemGift(data)
 end
 
 function Friendmgr.ApplyRelation(data)
+    local scope <close> = lock()
     local uid = data.uid
     local target_uid = data.target_uid
     local rel_type = tonumber(data.relation_type) or 0
@@ -651,7 +681,10 @@ function Friendmgr.ApplyRelation(data)
     end
     local cfg = get_friend_cfg()
     local min_need = cfg.intimacy_min_build or 100
-    local pair = load_pair(uid, target_uid)
+    local pair, _, r_err = load_pair(uid, target_uid)
+    if r_err then
+        return { code = ErrorCode.ServerInternalError, error = "存储服务繁忙，请稍后重试" }
+    end
     if (pair.intimacy or 0) < min_need then
         return { code = ErrorCode.ParamInvalid, error = string.format("亲密度需达到%d才可建立关系", min_need) }
     end
@@ -681,13 +714,17 @@ function Friendmgr.ApplyRelation(data)
 end
 
 function Friendmgr.DealRelationApply(data)
+    local scope <close> = lock()
     local uid = data.uid
     local quest_uid = data.quest_uid
     local deal_type = tonumber(data.deal_type) or 0
     if not uid or not quest_uid or (deal_type ~= 1 and deal_type ~= 2) then
         return { code = ErrorCode.ParamInvalid, error = "参数无效" }
     end
-    local applies = load_rel_applies(uid)
+    local applies, ap_err = load_rel_applies(uid)
+    if ap_err then
+        return { code = ErrorCode.ServerInternalError, error = "存储服务繁忙，请稍后重试" }
+    end
     local req_entry = applies[quest_uid]
     if not req_entry then
         return { code = ErrorCode.ParamInvalid, error = "亲密关系申请不存在或已过期" }
@@ -712,7 +749,10 @@ function Friendmgr.DealRelationApply(data)
         return { code = ErrorCode.ParamInvalid, error = "对方的该关系槽位已满" }
     end
 
-    local pair, pkey = load_pair(uid, quest_uid)
+    local pair, pkey, r_err = load_pair(uid, quest_uid)
+    if r_err then
+        return { code = ErrorCode.ServerInternalError, error = "存储服务繁忙，请稍后重试" }
+    end
     if (pair.relation_type or 0) > 0 then
         return { code = ErrorCode.ParamInvalid, error = "双方已存在亲密关系" }
     end
@@ -738,13 +778,17 @@ function Friendmgr.DealRelationApply(data)
 end
 
 function Friendmgr.UnbindRelation(data)
+    local scope <close> = lock()
     local uid = data.uid
     local target_uid = data.target_uid
     local op_type = tonumber(data.op_type) or 1
     if not uid or not target_uid or uid == target_uid then
         return { code = ErrorCode.ParamInvalid, error = "参数无效" }
     end
-    local pair, pkey = load_pair(uid, target_uid)
+    local pair, pkey, r_err = load_pair(uid, target_uid)
+    if r_err then
+        return { code = ErrorCode.ServerInternalError, error = "存储服务繁忙，请稍后重试" }
+    end
     if (pair.relation_type or 0) == 0 then
         return { code = ErrorCode.ParamInvalid, error = "双方当前无亲密关系" }
     end
@@ -785,12 +829,16 @@ function Friendmgr.UnbindRelation(data)
 end
 
 function Friendmgr.SetRelationShow(data)
+    local scope <close> = lock()
     local uid = data.uid
     local set_type = tonumber(data.set_type) or 0
     if not uid then
         return { code = ErrorCode.ParamInvalid, error = "参数无效" }
     end
-    local p = load_privacy(uid)
+    local p, p_err = load_privacy(uid)
+    if p_err then
+        return { code = ErrorCode.ServerInternalError, error = "存储服务繁忙，请稍后重试" }
+    end
     if set_type == 1 then
         p.relation_privacy = (tonumber(data.relation_privacy) or 0) == 1 and 1 or 0
         save_privacy(uid, p)
@@ -813,32 +861,37 @@ function Friendmgr.GetRelationProfile(data)
     if not target_uid or target_uid <= 0 then
         return { code = ErrorCode.ParamInvalid, error = "参数无效" }
     end
-    local privacy = load_privacy(target_uid)
-    local is_self = (requester_uid == target_uid)
-    if not is_self and (privacy.relation_privacy or 0) == 1 then
-        return { code = ErrorCode.None, target_uid = target_uid, relation_privacy = 1, relations = {} }
-    end
-
-    local cfg = get_friend_cfg()
-    local rel_map = Friendmgr.GetRelations(target_uid) or {}
     local list = {}
     local query_uids = {}
-    for fuid, rval in pairs(rel_map) do
-        if rval >= FriendDef.FriendRelationValue.FriendStart
-            and rval <= FriendDef.FriendRelationValue.FriendEnd then
-            local pair = load_pair(target_uid, fuid)
-            if (pair.relation_type or 0) > 0 then
-                table.insert(query_uids, fuid)
-                table.insert(list, {
-                    uid = fuid,
-                    nick_name = "",
-                    head_icon = 0,
-                    head_frame = 0,
-                    relation_type = pair.relation_type,
-                    relation_level = FriendDef.CalcRelationLevel(pair.intimacy, cfg),
-                    intimacy = pair.intimacy or 0,
-                    show_on_card = privacy.card_shows[tostring(fuid)] == true,
-                })
+    local rel_priv = 0
+    do
+        local scope <close> = lock()
+        local privacy = load_privacy(target_uid)
+        rel_priv = privacy.relation_privacy or 0
+        local is_self = (requester_uid == target_uid)
+        if not is_self and rel_priv == 1 then
+            return { code = ErrorCode.None, target_uid = target_uid, relation_privacy = 1, relations = {} }
+        end
+
+        local cfg = get_friend_cfg()
+        local rel_map = Friendmgr.GetRelations(target_uid) or {}
+        for fuid, rval in pairs(rel_map) do
+            if rval >= FriendDef.FriendRelationValue.FriendStart
+                and rval <= FriendDef.FriendRelationValue.FriendEnd then
+                local pair = load_pair(target_uid, fuid)
+                if (pair.relation_type or 0) > 0 then
+                    table.insert(query_uids, fuid)
+                    table.insert(list, {
+                        uid = fuid,
+                        nick_name = "",
+                        head_icon = 0,
+                        head_frame = 0,
+                        relation_type = pair.relation_type,
+                        relation_level = FriendDef.CalcRelationLevel(pair.intimacy, cfg),
+                        intimacy = pair.intimacy or 0,
+                        show_on_card = privacy.card_shows[tostring(fuid)] == true,
+                    })
+                end
             end
         end
     end
@@ -858,7 +911,7 @@ function Friendmgr.GetRelationProfile(data)
     return {
         code = ErrorCode.None,
         target_uid = target_uid,
-        relation_privacy = privacy.relation_privacy or 0,
+        relation_privacy = rel_priv,
         relations = list,
     }
 end
@@ -872,12 +925,12 @@ function Friendmgr.OnMatchFinished(data)
     local is_pvpve = (data.is_pvpve == true)
     local duration_sec = tonumber(data.duration_sec) or 0
     local min_pve_sec = cfg.pve_min_settle_sec or 180
-    local allow_intimacy = is_pvpve or (duration_sec >= min_pve_sec)
+    local min_pvpve_sec = cfg.pvpve_min_settle_sec or 90
     local week_limit = cfg.intimacy_week_limit or 2000
     local recent_limit = cfg.recent_player_limit or 20
     local now = moon.time()
 
-    -- 收集所有参与玩家的基础信息用于写入最近同玩
+    -- 收集所有参与玩家的基础信息用于写入最近同玩(在加锁前查询外部属性，避免持锁跨服务等待)
     local all_uids_set = {}
     local all_uids = {}
     for _, sq in ipairs(data.squads) do
@@ -891,6 +944,7 @@ function Friendmgr.OnMatchFinished(data)
     end
     local simple_attrs = #all_uids > 0 and UserAttrLogic.QueryOtherUsersSimpleAttr(context, all_uids) or {}
 
+    local scope <close> = lock()
     for _, sq in ipairs(data.squads) do
         local members = sq.members or {}
         if #members >= 2 then
@@ -898,39 +952,51 @@ function Friendmgr.OnMatchFinished(data)
             for i = 1, #members do
                 local uid_i = tonumber(members[i].uid) or 0
                 if uid_i > 0 then
-                    local rec = load_recent(uid_i)
-                    for j = 1, #members do
-                        local uid_j = tonumber(members[j].uid) or 0
-                        if uid_j > 0 and uid_j ~= uid_i then
-                            -- 去重后插到队首
-                            for idx = #rec, 1, -1 do
-                                if rec[idx].uid == uid_j then
-                                    table.remove(rec, idx)
+                    local rec, rec_err = load_recent(uid_i)
+                    if not rec_err then
+                        for j = 1, #members do
+                            local uid_j = tonumber(members[j].uid) or 0
+                            if uid_j > 0 and uid_j ~= uid_i then
+                                -- 去重后插到队首
+                                for idx = #rec, 1, -1 do
+                                    if rec[idx].uid == uid_j then
+                                        table.remove(rec, idx)
+                                    end
                                 end
+                                local attr_j = simple_attrs and simple_attrs[uid_j] or nil
+                                table.insert(rec, 1, {
+                                    uid = uid_j,
+                                    nick_name = (attr_j and attr_j.nick_name) or "",
+                                    head_icon = (attr_j and attr_j.head_icon) or 0,
+                                    head_frame = (attr_j and attr_j.head_frame) or 0,
+                                    account_level = (attr_j and attr_j.account_level) or 0,
+                                    guild_name = (attr_j and attr_j.guild_name) or "",
+                                    game_mode = tonumber(data.game_mode) or 0,
+                                    chapter = tonumber(data.chapter) or 0,
+                                    difficulty = tonumber(data.difficulty) or 0,
+                                    play_time = now,
+                                })
                             end
-                            local attr_j = simple_attrs and simple_attrs[uid_j] or nil
-                            table.insert(rec, 1, {
-                                uid = uid_j,
-                                nick_name = (attr_j and attr_j.nick_name) or "",
-                                head_icon = (attr_j and attr_j.head_icon) or 0,
-                                head_frame = (attr_j and attr_j.head_frame) or 0,
-                                account_level = (attr_j and attr_j.account_level) or 0,
-                                guild_name = (attr_j and attr_j.guild_name) or "",
-                                game_mode = tonumber(data.game_mode) or 0,
-                                chapter = tonumber(data.chapter) or 0,
-                                difficulty = tonumber(data.difficulty) or 0,
-                                play_time = now,
-                            })
                         end
+                        while #rec > recent_limit do
+                            table.remove(rec)
+                        end
+                        save_recent(uid_i, rec)
                     end
-                    while #rec > recent_limit do
-                        table.remove(rec)
-                    end
-                    save_recent(uid_i, rec)
                 end
             end
 
-            -- 2) 同队好友两两结算亲密度（严格仅限同队且满足最短时长）
+            -- 2) 同队好友两两结算亲密度（严格仅限同队且满足最短有效对局时长或真实成功撤离，防开局秒退/自杀刷分）
+            local any_evacuated = false
+            if is_pvpve then
+                for _, m in ipairs(members) do
+                    if m.evacuated == true then
+                        any_evacuated = true
+                        break
+                    end
+                end
+            end
+            local allow_intimacy = is_pvpve and (any_evacuated or duration_sec >= min_pvpve_sec) or (not is_pvpve and duration_sec >= min_pve_sec)
             if allow_intimacy then
                 for i = 1, #members - 1 do
                     for j = i + 1, #members do
@@ -938,19 +1004,21 @@ function Friendmgr.OnMatchFinished(data)
                         local uid_i, uid_j = tonumber(mi.uid) or 0, tonumber(mj.uid) or 0
                         if uid_i > 0 and uid_j > 0 and is_friend_pair(uid_i, uid_j) then
                             local base_add = is_pvpve and (cfg.intimacy_pvpve_add or 8) or (cfg.intimacy_pve_add or 6)
-                            if is_pvpve and mi.evacuated and mj.evacuated then
+                            if is_pvpve and mi.evacuated == true and mj.evacuated == true then
                                 base_add = base_add + (cfg.intimacy_pvpve_evac_bonus or 4)
                             end
-                            local pair, pkey = load_pair(uid_i, uid_j)
-                            local remain = math.max(0, week_limit - (pair.week_intimacy or 0))
-                            local real_add = math.min(base_add, remain)
-                            if real_add > 0 then
-                                pair.intimacy = (pair.intimacy or 0) + real_add
-                                pair.week_intimacy = (pair.week_intimacy or 0) + real_add
-                                save_pair(pkey, pair)
-                                local reason = is_pvpve and FriendDef.IntimacyReason.PVPVE or FriendDef.IntimacyReason.PVE
-                                notify_intimacy_change(uid_i, uid_j, real_add, pair, reason)
-                                notify_intimacy_change(uid_j, uid_i, real_add, pair, reason)
+                            local pair, pkey, r_err = load_pair(uid_i, uid_j)
+                            if not r_err then
+                                local remain = math.max(0, week_limit - (pair.week_intimacy or 0))
+                                local real_add = math.min(base_add, remain)
+                                if real_add > 0 then
+                                    pair.intimacy = (pair.intimacy or 0) + real_add
+                                    pair.week_intimacy = (pair.week_intimacy or 0) + real_add
+                                    save_pair(pkey, pair)
+                                    local reason = is_pvpve and FriendDef.IntimacyReason.PVPVE or FriendDef.IntimacyReason.PVE
+                                    notify_intimacy_change(uid_i, uid_j, real_add, pair, reason)
+                                    notify_intimacy_change(uid_j, uid_i, real_add, pair, reason)
+                                end
                             end
                         end
                     end
