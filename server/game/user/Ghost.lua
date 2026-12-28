@@ -1764,11 +1764,26 @@ function Ghost.GetBattleGhostInfo()
                 local tier_idx = math.max(1, math.min(6, cfg_id - 640000))
                 if cfg_id >= 640001 and cfg_id <= 640006 then
                     local img_lv, img_star = 1, 0
-                    if scripts.ItemImage and scripts.ItemImage.GetImageData then
-                        local img_data = scripts.ItemImage.GetImageData(cfg_id)
+                    if scripts.ItemImage and scripts.ItemImage.GetImage then
+                        local img_data = scripts.ItemImage.GetImage(cfg_id)
                         if img_data then
-                            img_lv = math.max(1, math.min(60, img_data.item_lv or 1))
                             img_star = math.max(0, math.min(5, img_data.star_level or 0))
+                            local cur_exp = img_data.exp or 0
+                            local up_cfgs = GameCfg.GhostEquipmentUpLv
+                            local allexp_key = "allexp" .. (tier_idx + 1) -- type2 = 2..7
+                            if up_cfgs and cur_exp > 0 then
+                                local calc_lv = 1
+                                for lv = 2, 60 do
+                                    local row = up_cfgs[lv]
+                                    local req_exp = row and row[allexp_key] or 0
+                                    if req_exp > 0 and cur_exp >= req_exp then
+                                        calc_lv = lv
+                                    else
+                                        break
+                                    end
+                                end
+                                img_lv = calc_lv
+                            end
                         end
                     end
                     local BASE_HP  = { 300, 650, 1200, 2000, 3200, 4800 }
