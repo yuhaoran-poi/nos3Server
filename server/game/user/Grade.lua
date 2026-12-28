@@ -13,6 +13,7 @@ local BagDef = require("common.def.BagDef")
 local ItemDef = require("common.def.ItemDef")
 local ProtoEnum = require("tools.ProtoEnum")
 local Rank = require("game.user.Rank")
+local PvpveLogic = require("common.logic.PvpveLogic")
 
 ---@type user_context
 local context = ...
@@ -22,6 +23,7 @@ local scripts = context.scripts
 local Grade = {}
 
 function Grade.Init()
+    PvpveLogic.LoadFromGameCfg(GameCfg)
     --加载段位数据
     local Grade_player_data = Grade.LoadGradeInfo()
     if Grade_player_data then
@@ -219,6 +221,62 @@ function Grade.GetCurSeasonScore()
     return grade_data.now_grade_score
 end
 
+-- ==================== PVPVE 与 PVE 共用统一段位分数、展示与 S1 奖励体系 ====================
+
+function Grade.GetCurPvpveScore()
+    return Grade.GetCurSeasonScore()
+end
+
+function Grade.GetPvpveMatchesPlayed()
+    local Seasons = scripts.UserModel and scripts.UserModel.GetSeasons and scripts.UserModel.GetSeasons()
+    if not Seasons or not Seasons.season_infos then return 0 end
+    local sdata = Seasons.season_infos[Seasons.cur_season_id]
+    if not sdata or not sdata.battle_num then return 0 end
+    local n1 = sdata.battle_num[5001001] or 0
+    local n2 = sdata.battle_num[5001002] or 0
+    return n1 + n2
+end
+
+function Grade.ChangePvpveScore(settle_info)
+    local Grades = scripts.UserModel.GetGrades()
+    if not Grades or not Grades.grade_infos then
+        return 0, 0
+    end
+    local grade_info = Grades.grade_infos[Grades.cur_season_id]
+    if not grade_info then
+        grade_info = GradeDef.newGradeInfo()
+        grade_info.season_id = Grades.cur_season_id
+        Grades.grade_infos[Grades.cur_season_id] = grade_info
+    end
+    if not grade_info.grade_data then
+        grade_info.grade_data = GradeDef.newGradeData()
+    end
+    local old_score = grade_info.grade_data.now_grade_score or 0
+    local delta, new_score = PvpveLogic.ComputeGradeDelta(old_score, settle_info or {}, GameCfg.RankLevel)
+    grade_info.grade_data.now_grade_score = new_score
+    local is_new_highest = false
+    if (grade_info.grade_data.highest_grade_score or 0) < new_score then
+        grade_info.grade_data.highest_grade_score = new_score
+        is_new_highest = true
+    end
+    Grades.grade_infos[Grades.cur_season_id] = grade_info
+
+    if is_new_highest and scripts.Mission then
+        scripts.Mission.TriggerCondition(MissionDef.EConditionIds.HISTORY_MAX_GRADE_SCORE, {},
+            Grade.GetHistoryMaxScore())
+    end
+
+    scripts.UserModel.AddDirtyModule("Grade")
+
+    -- 同步到玩家主段位属性（PVE / PVPVE 共用同一段位显示）
+    local grade_show_info = Grade.GetGradeShowInfo(grade_info)
+    local update_user_attr = {}
+    update_user_attr[ProtoEnum.UserAttrType.grade_show_info] = grade_show_info
+    scripts.User.SetUserAttr(update_user_attr, true)
+
+    return delta, new_score
+end
+
 -- 账户历史最高段位积分: 取所有赛季单赛季最高分的最大值(跨赛季永久保留)
 function Grade.GetHistoryMaxScore()
     local Grades = scripts.UserModel.GetGrades()
@@ -259,7 +317,7 @@ function Grade.PBGetGradeRewardReqCmd(req)
     -- 参数验证
     if not req.msg.level_ids
         or table.size(req.msg.level_ids) == 0 then
-        return context.S2C(context.net_id, CmdCode.PBShopAddBuyCarRspCmd, {
+        return context.S2C(context.net_id, CmdCode.PBGetGradeRewardRspCmd, {
             code = ErrorCode.ParamInvalid,
             error = "无效请求参数",
             uid = context.uid,
@@ -272,6 +330,7 @@ function Grade.PBGetGradeRewardReqCmd(req)
             { code = ErrorCode.ServerInternalError, error = "数据加载出错", uid = context.uid }, req.msg_context.stub_id)
     end
 
+    -- PVE 与 PVPVE 共用统一主段位（Grades.grade_infos）与 S1 四层赛季奖励体系
     local grade_info = Grades.grade_infos[Grades.cur_season_id]
     if not grade_info then
         return context.S2C(context.net_id, CmdCode["PBGetGradeRewardRspCmd"],
@@ -290,9 +349,66 @@ function Grade.PBGetGradeRewardReqCmd(req)
     --         { code = ErrorCode.ConfigError, error = "段位配置不存在", uid = context.uid }, req.msg_context.stub_id)
     -- end
 
+-- PVPVE 赛季段位四层奖励池映射（season_id * 1000 + slot，未配新赛季自动回退 S1 池 1000 + slot）
+local function resolve_pvpve_reward_pool_id(season_id, grade_level_cfg)
+    local rk = math.tointeger(grade_level_cfg.rank) or 1
+    local pin = math.tointeger(grade_level_cfg.pin) or 1
+    local st = math.tointeger(grade_level_cfg.star) or 0
+    local lock = math.tointeger(grade_level_cfg.lock) or 0
+    local slot
+    if lock == 1 or rk >= 6 then
+        if rk < 1 then rk = 1 end
+        if rk > 6 then rk = 6 end
+        slot = 20 + rk -- L4 大阶晋级大奖 21..26
+    elseif st == 0 then
+        if rk < 1 then rk = 1 end
+        if rk > 5 then rk = 5 end
+        if pin == 6 or pin == 3 then
+            slot = 15 + rk -- L3 逢三盲盒节点 16..20
+        else
+            slot = 10 + rk -- L2 普通升品 11..15
+        end
+    else
+        if rk < 1 then rk = 1 end
+        if rk > 5 then rk = 5 end
+        slot = rk -- L1 升星微补给 1..5
+    end
+    local sid = math.max(1, math.tointeger(season_id) or 1)
+    local candidate = sid * 1000 + slot
+    if GameCfg.RankRewardPool[candidate] then
+        return candidate
+    end
+    return 1000 + slot
+end
+
     local add_items = {}
     local seen_level_ids = {}
-    for _, level_id in pairs(req.msg.level_ids) do
+    local target_level_ids = {}
+    local is_claim_all = false
+    for _, lid in pairs(req.msg.level_ids) do
+        if lid == 0 or lid == -1 then
+            is_claim_all = true
+            break
+        end
+    end
+    if is_claim_all then
+        for lid, cfg in pairs(GameCfg.RankLevel) do
+            if type(lid) == "number" and cfg and cfg.exp and grade_data.highest_grade_score >= cfg.exp
+                and not grade_data.already_get_reward_ids[lid] then
+                table.insert(target_level_ids, lid)
+            end
+        end
+        table.sort(target_level_ids)
+        if #target_level_ids == 0 then
+            return context.S2C(context.net_id, CmdCode["PBGetGradeRewardRspCmd"],
+                { code = ErrorCode.GradeRewardAlreadyGet, error = "暂无可领取的段位奖励", uid = context.uid, grade_data = grade_data },
+                req.msg_context.stub_id)
+        end
+    else
+        target_level_ids = req.msg.level_ids
+    end
+
+    for _, level_id in pairs(target_level_ids) do
         if seen_level_ids[level_id] or grade_data.already_get_reward_ids[level_id] then
             return context.S2C(context.net_id, CmdCode["PBGetGradeRewardRspCmd"],
                 { code = ErrorCode.GradeRewardAlreadyGet, error = "段位奖励已领取", uid = context.uid, grade_data = grade_data },
@@ -315,7 +431,8 @@ function Grade.PBGetGradeRewardReqCmd(req)
                 req.msg_context.stub_id)
         end
 
-        local grade_reward_cfg = GameCfg.RankRewardPool[grade_level_cfg.reward]
+        local reward_pool_id = resolve_pvpve_reward_pool_id(Grades.cur_season_id, grade_level_cfg)
+        local grade_reward_cfg = GameCfg.RankRewardPool[reward_pool_id] or GameCfg.RankRewardPool[grade_level_cfg.reward]
         if not grade_reward_cfg then
             return context.S2C(context.net_id, CmdCode["PBGetGradeRewardRspCmd"],
                 { code = ErrorCode.ConfigError, error = "段位奖励配置不存在", uid = context.uid }, req.msg_context.stub_id)
@@ -340,7 +457,13 @@ function Grade.PBGetGradeRewardReqCmd(req)
                 { code = ErrorCode.ConfigError, error = "段位奖励配置不存在", uid = context.uid }, req.msg_context.stub_id)
         end
     end
-    local bag_err_code = scripts.Bag.CheckEmptyEnough(BagDef.BagType.Cangku, stack_items, table.size(unstack_items))
+    local bag_check_items = {}
+    for item_id, item_info in pairs(add_items) do
+        if ItemDefine.GetItemPosType(item_id) ~= ItemDefine.EItemBigType.Coin then
+            bag_check_items[item_id] = item_info
+        end
+    end
+    local bag_err_code = scripts.Bag.CheckEmptyEnough(BagDef.BagType.Cangku, bag_check_items, table.size(unstack_items))
     if bag_err_code ~= ErrorCode.None then
         return context.S2C(context.net_id, CmdCode["PBGetGradeRewardRspCmd"],
             { code = bag_err_code, error = "背包空间不足", uid = context.uid }, req.msg_context.stub_id)
@@ -365,7 +488,7 @@ function Grade.PBGetGradeRewardReqCmd(req)
     end
 
     -- 标记已领取
-    for _, level_id in pairs(req.msg.level_ids) do
+    for _, level_id in pairs(target_level_ids) do
         grade_data.already_get_reward_ids[level_id] = 1
     end
     -- 保存数据

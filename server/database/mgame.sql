@@ -151,6 +151,45 @@ CREATE TABLE `userbag`  (
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic;
 
 -- ----------------------------
+-- Table structure for guild_name_index
+-- ----------------------------
+CREATE TABLE IF NOT EXISTS `guild_name_index`  (
+  `guild_id` bigint NOT NULL,
+  `show_uid` int NOT NULL,
+  `guild_name` varchar(32) NOT NULL,
+  `created_ts` bigint NOT NULL DEFAULT 0,
+  PRIMARY KEY (`guild_id`) USING BTREE,
+  UNIQUE KEY `uk_show_uid` (`show_uid`) USING BTREE,
+  UNIQUE KEY `uk_guild_name` (`guild_name`) USING BTREE
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 ROW_FORMAT = Dynamic;
+
+-- ----------------------------
+-- Table structure for user_guild_ext
+-- ----------------------------
+CREATE TABLE IF NOT EXISTS `user_guild_ext`  (
+  `uid` bigint NOT NULL,
+  `value` mediumblob NOT NULL,
+  `json` json NULL,
+  `updated_ts` bigint NOT NULL DEFAULT 0,
+  PRIMARY KEY (`uid`) USING BTREE
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 ROW_FORMAT = Dynamic;
+
+-- ----------------------------
+-- Table structure for guild_war_season
+-- ----------------------------
+CREATE TABLE IF NOT EXISTS `guild_war_season`  (
+  `season_id` int NOT NULL,
+  `guild_id` bigint NOT NULL,
+  `tier` int NOT NULL DEFAULT 1,
+  `points` int NOT NULL DEFAULT 0,
+  `win_cnt` int NOT NULL DEFAULT 0,
+  `match_cnt` int NOT NULL DEFAULT 0,
+  `updated_ts` bigint NOT NULL,
+  PRIMARY KEY (`season_id`, `guild_id`) USING BTREE,
+  KEY `idx_season_tier_pts` (`season_id`, `tier`, `points` DESC)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 ROW_FORMAT = Dynamic;
+
+-- ----------------------------
 -- Table structure for userdata
 -- ----------------------------
 DROP TABLE IF EXISTS `userdata`;

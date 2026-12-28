@@ -58,3 +58,8 @@ moon.dispatch("lua", function(sender, session, cmd, ...)
         moon.response("lua", sender, session, res, extra)
     end
 end)
+
+moon.shutdown(function()
+    moon.info("[service_guildwarmgr] shutting down")
+    moon.quit()
+end)

@@ -267,6 +267,28 @@ function MailLogic.DealSystemMail(send_info_str)
                         if attachment.special_info and attachment.special_info.tags then
                             new_item_data.special_info.space_ring.tags = attachment.special_info.tags
                         end
+                    elseif small_type == ItemDefine.EItemSmallType.GhostRelic then
+                        new_item_data.special_info.ghost_relic = ItemDef.newGhostRelic()
+                        if attachment.special_info and attachment.special_info.cur_durability then
+                            new_item_data.special_info.ghost_relic.cur_durability = attachment.special_info.cur_durability
+                        end
+                        if attachment.special_info and attachment.special_info.strong_value then
+                            new_item_data.special_info.ghost_relic.strong_value = attachment.special_info.strong_value
+                        end
+                        if attachment.special_info and attachment.special_info.tabooword_id then
+                            new_item_data.special_info.ghost_relic.tabooword_id = attachment.special_info.tabooword_id
+                        end
+                        if attachment.special_info and attachment.special_info.light_cnt then
+                            new_item_data.special_info.ghost_relic.light_cnt = attachment.special_info.light_cnt
+                        end
+                        if attachment.special_info and attachment.special_info.tags then
+                            new_item_data.special_info.ghost_relic.tags = attachment.special_info.tags
+                        end
+                    elseif small_type == ItemDefine.EItemSmallType.SealedGhost then
+                        new_item_data.special_info.sealed_ghost = ItemDef.newSealedGhost()
+                        if attachment.special_info and attachment.special_info.sealed_ghost then
+                            new_item_data.special_info.sealed_ghost = table.copy(attachment.special_info.sealed_ghost)
+                        end
                     else
                         return false, "send_info_str attachments error, config_id not exist"
                     end

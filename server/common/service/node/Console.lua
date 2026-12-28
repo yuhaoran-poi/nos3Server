@@ -93,6 +93,9 @@ Command List:
 	queryservice <name>:               Query service address by name. e. S1 queryservice roommgr
 	set_maintenance <true|false> [msg] [whitelist_csv|-]: Toggle login maintenance mode (wrap msg in "..." if it contains spaces; omit whitelist to keep, pass ""/"-"/"none"/"clear" to clear).
 	get_maintenance:                   Get current login maintenance state and whitelist.
+	pvpve_switch <on|off>:             Toggle PVPVE (GameMode 6) globally across roommgr & pvpvematchmgr. e. S1 pvpve_switch off
+	pvpve_cfg <key> <value>:           Hot-tune PVPVE runtime config (pvpve_enabled, pvpve_max_concurrent_matches, pvpve_match_rate_limit).
+	pvpve_status:                      Inspect PVPVE runtime switch, open window, queue counts & active matches.
 
 User command format:     U<uid> command params
 Command List:
@@ -1415,6 +1418,57 @@ function Console.trace_clear(...)
         return json.encode({ code = 0, result = res })
     end
     return Response(444, "trace_clear partial failed", res)
+end
+
+function Console.pvpve_switch(state_str)
+    local s = string.lower(tostring(state_str or ""))
+    local enable
+    if s == "on" or s == "true" or s == "1" then
+        enable = true
+    elseif s == "off" or s == "false" or s == "0" then
+        enable = false
+    else
+        return Response(444, "usage: pvpve_switch <on|off>")
+    end
+    local ok_m, err_m = clusterd.call(3999, "pvpvematchmgr", "PVPVEMatchMgr.SetRuntimeConfig", "pvpve_enabled", enable)
+    local rm_cmd = enable and "Roommgr.GMRemoveBanGameMode" or "Roommgr.GMAddBanGameMode"
+    local ok_r, err_r = clusterd.call(3999, "roommgr", rm_cmd, 6)
+    return json.encode({
+        code = (ok_m and ok_r) and 0 or -1,
+        pvpve_enabled = enable,
+        matchmgr = ok_m and "ok" or tostring(err_m),
+        roommgr = ok_r and "ok" or tostring(err_r),
+    })
+end
+
+function Console.pvpve_cfg(key, val_str)
+    if not key or key == "" or val_str == nil then
+        return Response(444, "usage: pvpve_cfg <key> <value>")
+    end
+    local v
+    local low = string.lower(tostring(val_str))
+    if low == "true" or low == "on" then
+        v = true
+    elseif low == "false" or low == "off" then
+        v = false
+    elseif tonumber(val_str) ~= nil then
+        v = tonumber(val_str)
+    else
+        v = tostring(val_str)
+    end
+    local ok, err = clusterd.call(3999, "pvpvematchmgr", "PVPVEMatchMgr.SetRuntimeConfig", tostring(key), v)
+    if ok then
+        return json.encode({ code = 0, key = key, value = v })
+    end
+    return Response(444, "pvpve_cfg failed: " .. tostring(err))
+end
+
+function Console.pvpve_status()
+    local res, err = clusterd.call(3999, "pvpvematchmgr", "PVPVEMatchMgr.GetRuntimeStatus")
+    if not res then
+        return Response(444, "pvpve_status failed: " .. tostring(err))
+    end
+    return json.encode({ code = 0, data = res })
 end
 
 return Console

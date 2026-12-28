@@ -131,7 +131,9 @@ function UserAttrLogic.GetOtherOfflineUserDetails(context, quest_uid)
 
     local ghosts = Database.loaduserghosts(addr_db, quest_uid)
     local cur_ghost_id = type(user_attr.cur_show_ghost) == "table" and user_attr.cur_show_ghost.config_id or nil
-    local ghost_data = (ghosts and ghosts.ghost_list and cur_ghost_id) and ghosts.ghost_list[cur_ghost_id] or nil
+    local battle_ghost_uid = ghosts and ghosts.battle_ghost_uniqid
+    local ghost_data = (ghosts and ghosts.ghost_list and battle_ghost_uid and battle_ghost_uid > 0) and ghosts.ghost_list[battle_ghost_uid]
+        or ((ghosts and ghosts.ghost_list and cur_ghost_id) and ghosts.ghost_list[cur_ghost_id] or nil)
 
     local bags = Database.loaduserbags_readonly(addr_db, quest_uid, { [BagDef.BagType.Consume] = true })
     local consume_bag_data = (bags and bags[BagDef.BagType.Consume]) or {}
@@ -141,6 +143,7 @@ function UserAttrLogic.GetOtherOfflineUserDetails(context, quest_uid)
         magic_item_image = item_images.magic_item_image,
         human_diagrams_image = item_images.human_diagrams_image,
         space_ring_image = item_images.space_ring_image,
+        ghost_relic_image = item_images.ghost_relic_image,
     } or {}
 
     local antique_showcase_data = Database.loaduserantiqueshowcase(addr_db, quest_uid)

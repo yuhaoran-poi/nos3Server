@@ -276,6 +276,8 @@ local function build_simple_info(info)
     }
 end
 
+local sync_summary_to_mgr
+
 local function complete_building_upgrade(info, op_name)
     local bid = info.upgrading_building_id or 0
     if bid < 1 or bid > 5 then
@@ -326,13 +328,15 @@ local function check_finish_building_upgrade(info, now_ts)
     return false
 end
 
-local function sync_summary_to_mgr(info)
+local function sync_summary_to_mgr_impl(info)
     local summary = build_simple_info(info)
     moon.async(function()
         pcall(cluster.send, CmdEnum.FixedNodeId.MANAGER, "guildmgr", "GuildMgr.UpdateGuildSummary", summary)
     end)
     return summary
 end
+
+sync_summary_to_mgr = sync_summary_to_mgr_impl
 
 local function check_roll_week(info, now_ts)
     local cur_week_id, elem_id, combo_id = GuildDef.GetBossWeekAffixes(now_ts)
@@ -384,8 +388,8 @@ local function prune_lists(info, now_ts)
         end
         info.restore_list = keep
     end
-    if info.pending_transfer and (info.pending_transfer.expire_ts or 0) <= now_ts then
-        info.pending_transfer = nil
+    if info.pending_transfer and (info.pending_transfer.target_uid or 0) > 0 and (info.pending_transfer.expire_ts or 0) <= now_ts then
+        info.pending_transfer = {}
         changed = true
     end
     return changed
@@ -688,7 +692,7 @@ function Guild.GetDetail(uid)
         my_duty = member.duty_id,
         my_rights = (member.duty_id == EGuildDuty.eGD_President) and ALL_RIGHTS_MASK or (member.duty_rights or 0),
         week_boss_score = info.boss_week.guild_week_score or 0,
-        pending_transfer = info.pending_transfer,
+        pending_transfer = (info.pending_transfer and (info.pending_transfer.target_uid or 0) > 0) and info.pending_transfer or nil,
         upgrading_building_id = info.upgrading_building_id or 0,
         upgrade_end_ts = info.upgrade_end_ts or 0,
         upgrade_total_sec = info.upgrade_total_sec or 0,
@@ -1275,8 +1279,22 @@ function Guild.Expel(op_uid, target_uid)
     end
 
     local target_nick = target.nickname or ""
-    if info.pending_transfer and info.pending_transfer.target_uid == target_uid then
-        info.pending_transfer = nil
+    if info.pending_transfer and (info.pending_transfer.target_uid or 0) == target_uid then
+        info.pending_transfer = {}
+    end
+    if info.appraise_shelf then
+        local refund_fee = 0
+        for sid, row in pairs(info.appraise_shelf) do
+            if row and row.owner_uid == target_uid then
+                if row.status == 0 and (row.prepaid_fee or 0) > 0 then
+                    refund_fee = refund_fee + row.prepaid_fee
+                end
+                info.appraise_shelf[sid] = nil
+            end
+        end
+        if refund_fee > 0 then
+            send_mail_template({ target_uid }, 2000033, info.name or "", { { config_id = 1, item_count = refund_fee } })
+        end
     end
     info.members[target_uid] = nil
     cluster.send(CmdEnum.FixedNodeId.MANAGER, "guildmgr", "GuildMgr.UnbindUserGuild", target_uid, context.guild_id)
@@ -1308,8 +1326,22 @@ function Guild.Quit(uid)
     if not m then
         return { code = ErrorCode.GuildMemberNotExist }
     end
-    if info.pending_transfer and info.pending_transfer.target_uid == uid then
-        info.pending_transfer = nil
+    if info.pending_transfer and (info.pending_transfer.target_uid or 0) == uid then
+        info.pending_transfer = {}
+    end
+    if info.appraise_shelf then
+        local refund_fee = 0
+        for sid, row in pairs(info.appraise_shelf) do
+            if row and row.owner_uid == uid then
+                if row.status == 0 and (row.prepaid_fee or 0) > 0 then
+                    refund_fee = refund_fee + row.prepaid_fee
+                end
+                info.appraise_shelf[sid] = nil
+            end
+        end
+        if refund_fee > 0 then
+            send_mail_template({ uid }, 2000033, info.name or "", { { config_id = 1, item_count = refund_fee } })
+        end
     end
     info.members[uid] = nil
     cluster.send(CmdEnum.FixedNodeId.MANAGER, "guildmgr", "GuildMgr.UnbindUserGuild", uid, context.guild_id)
@@ -1346,16 +1378,31 @@ function Guild.Dismiss(op_uid, confirm_name)
     info.members = {}
     info.apply_list = {}
     info.restore_list = {}
-    info.pending_transfer = nil
+    local refunded_shelves = {}
+    if info.appraise_shelf then
+        for _, row in pairs(info.appraise_shelf) do
+            if row and row.status == 0 and (row.prepaid_fee or 0) > 0 and (row.owner_uid or 0) > 0 then
+                refunded_shelves[#refunded_shelves + 1] = { uid = row.owner_uid, fee = row.prepaid_fee, uniq = row.item_uniq_id or 0 }
+            end
+        end
+        info.appraise_shelf = {}
+    end
+    info.pending_transfer = {}
     scripts.GuildRecord.AddRecord(EGuildRecordType.eRT_Dismiss, op_uid, "", 0, "", 0, 0, guild_name)
     scripts.GuildModel.Save(false) -- 低频高危立即同步落盘
 
     pcall(ChatLogic.RemoveGuildChannel, context.guild_id)
     cluster.send(CmdEnum.FixedNodeId.MANAGER, "guildmgr", "GuildMgr.OnGuildDismissed", context.guild_id, member_uids)
     send_mail_template(member_uids, 2000033, guild_name)
+    for _, rf in ipairs(refunded_shelves) do
+        send_mail_template({ rf.uid }, 2000033, guild_name, { { config_id = 1, item_count = rf.fee } })
+    end
     for _, uid in ipairs(member_uids) do
         notify_user_event(uid, "GuildProxy.OnGuildDismissed", guild_name)
     end
+    moon.timeout(1500, function()
+        moon.quit()
+    end)
     return { code = ErrorCode.None }
 end
 
@@ -1400,14 +1447,14 @@ function Guild.AnswerTransfer(uid, accept)
         return { code = ErrorCode.GuildNoPermission }
     end
     if not accept then
-        info.pending_transfer = nil
+        info.pending_transfer = {}
         return { code = ErrorCode.None }
     end
     local old_leader_uid = info.president_uid
     local old_leader = info.members[old_leader_uid]
     local new_leader = info.members[uid]
     if not new_leader then
-        info.pending_transfer = nil
+        info.pending_transfer = {}
         return { code = ErrorCode.GuildMemberNotExist }
     end
     if old_leader then
@@ -1418,7 +1465,7 @@ function Guild.AnswerTransfer(uid, accept)
     new_leader.duty_rights = ALL_RIGHTS_MASK
     info.president_uid = uid
     info.last_transfer_week_id = GuildDef.GetWeekId(now)
-    info.pending_transfer = nil
+    info.pending_transfer = {}
     scripts.GuildRecord.AddRecord(EGuildRecordType.eRT_Transfer, old_leader_uid,
         old_leader and old_leader.nickname or "", uid, new_leader.nickname)
     scripts.GuildModel.Save(false) -- 低频高危立即同步落盘
@@ -1480,7 +1527,7 @@ function Guild.CheckOfflineAutoTransfer()
     end
 
     scripts.GuildModel.MutGetGuildInfoDB()
-    info.pending_transfer = nil
+    info.pending_transfer = {}
     local old_uid = info.president_uid
     leader.duty_id = EGuildDuty.eGD_Disciple
     leader.duty_rights = 0
@@ -1747,6 +1794,9 @@ function Guild.ReportBossProgress(uid, delta_breaks, delta_score)
     if not info or info.status ~= EGuildStatus.eGS_Normal then
         return { code = ErrorCode.GuildNotExist }
     end
+    if not info.members[uid] then
+        return { code = ErrorCode.GuildMemberNotExist }
+    end
     check_roll_week(info, os.time())
     info.week_active_uids = info.week_active_uids or {}
     info.week_active_uids[uid] = true
@@ -1786,7 +1836,14 @@ function Guild.DispatchBossRankMail(rank, base_contrib, base_lingbi, template_id
     end
     if #join_uids > 0 then
         local params = string.format("%d,%d,%d", rank or 0, final_contrib, final_lingbi)
-        send_mail_template(join_uids, template_id or 2000030, params)
+        local attachments = {}
+        if final_contrib > 0 then
+            attachments[#attachments + 1] = { config_id = 26, item_count = final_contrib }
+        end
+        if final_lingbi > 0 then
+            attachments[#attachments + 1] = { config_id = 1, item_count = final_lingbi }
+        end
+        send_mail_template(join_uids, template_id or 2000030, params, attachments)
     end
 end
 
@@ -1935,34 +1992,48 @@ function Guild.ClaimSupply(uid, pending_days)
     }
 end
 
-local function ensure_appraise_state()
+local function ensure_appraise_state(info)
+    info = info or scripts.GuildModel.MutGetGuildInfoDB()
     context.appraise_seq = context.appraise_seq or 1000
-    context.appraise_shelf = context.appraise_shelf or {}
+    if info then
+        info.appraise_shelf = info.appraise_shelf or {}
+        for sid, _ in pairs(info.appraise_shelf) do
+            if type(sid) == "number" and sid > context.appraise_seq then
+                context.appraise_seq = sid
+            end
+        end
+    end
     local cur_day = GuildDef.GetDayId(os.time())
     if context.appraise_help_day ~= cur_day then
         context.appraise_help_day = cur_day
         context.appraise_help_cnt = {}
     end
     context.appraise_help_cnt = context.appraise_help_cnt or {}
-    return context.appraise_shelf
+    return (info and info.appraise_shelf) or {}
 end
 
 function Guild.AppraisePut(uid, owner_name, item_cfg_id, item_uniq_id, prepaid_fee)
     local scope <close> = lock()
-    local info = scripts.GuildModel.GetGuildInfoDB()
+    local info = scripts.GuildModel.MutGetGuildInfoDB()
     if not info or info.status ~= EGuildStatus.eGS_Normal then
         return { code = ErrorCode.GuildNotExist }
     end
     if not info.members[uid] then
         return { code = ErrorCode.GuildMemberNotExist }
     end
-    local shelf = ensure_appraise_state()
+    if (item_cfg_id or 0) <= 0 or (item_uniq_id or 0) <= 0 then
+        return { code = ErrorCode.ParamInvalid }
+    end
+    local shelf = ensure_appraise_state(info)
     local total_cnt = 0
     local my_cnt = 0
     for _, existing_row in pairs(shelf) do
         total_cnt = total_cnt + 1
         if existing_row.owner_uid == uid then
             my_cnt = my_cnt + 1
+        end
+        if (existing_row.item_uniq_id or 0) == item_uniq_id then
+            return { code = ErrorCode.OperationNotPermit }
         end
     end
     if my_cnt >= 3 or total_cnt >= 100 then
@@ -1974,29 +2045,31 @@ function Guild.AppraisePut(uid, owner_name, item_cfg_id, item_uniq_id, prepaid_f
         shelf_id = sid,
         owner_uid = uid,
         owner_name = owner_name or (info.members[uid].nickname or ""),
-        item_cfg_id = item_cfg_id or 0,
-        item_uniq_id = item_uniq_id or 0,
+        item_cfg_id = item_cfg_id,
+        item_uniq_id = item_uniq_id,
         remain_num = 1,
-        prepaid_fee = prepaid_fee or 0,
+        prepaid_fee = math.max(0, prepaid_fee or 0),
         status = 0,
         is_fake = false,
         helper_name = "",
         final_price = 0,
+        fake_cut_pct = 0,
     }
     shelf[sid] = row
+    scripts.GuildModel.Save(false)
     return { code = ErrorCode.None, item = row }
 end
 
 function Guild.AppraiseHelp(uid, helper_name, shelf_id)
     local scope <close> = lock()
-    local info = scripts.GuildModel.GetGuildInfoDB()
+    local info = scripts.GuildModel.MutGetGuildInfoDB()
     if not info or info.status ~= EGuildStatus.eGS_Normal then
         return { code = ErrorCode.GuildNotExist }
     end
     if not info.members[uid] then
         return { code = ErrorCode.GuildMemberNotExist }
     end
-    local shelf = ensure_appraise_state()
+    local shelf = ensure_appraise_state(info)
     local row = shelf[shelf_id]
     if not row or row.status ~= 0 then
         return { code = ErrorCode.OperationNotPermit }
@@ -2010,26 +2083,25 @@ function Guild.AppraiseHelp(uid, helper_name, shelf_id)
         return { code = ErrorCode.OperationNotPermit }
     end
     context.appraise_help_cnt[uid] = used_helps + 1
-    -- CAS 状态锁 0 -> 1；按鉴宝斋(building[4])等级降低赝品率
+    -- CAS 状态锁 0 -> 1；记录鉴宝斋(building[4])降低赝品率百分比，真实鉴定在玩家取回时按配置表结算
     row.status = 1
     row.helper_name = helper_name or (info.members[uid].nickname or "")
     local app_lv = (info.buildings and info.buildings[4]) or 1
     local app_cfg = GuildDef.GetBuildingCfg(4, app_lv)
-    local fake_cut_bp = (app_cfg and app_cfg.param1) or (app_lv * 100)
-    local base_fake_bp = 3000 -- 基准 30%
-    local final_fake_bp = math.max(500, base_fake_bp - fake_cut_bp)
-    row.is_fake = (math.random(1, 10000) <= final_fake_bp)
-    row.final_price = row.is_fake and 10000 or 120000
+    row.fake_cut_pct = math.max(0, math.min(50, (app_cfg and app_cfg.param1) or 0))
+    row.is_fake = false
+    row.final_price = 0
+    scripts.GuildModel.Save(false)
     return { code = ErrorCode.None, item = row, add_contrib = 20, owner_uid = row.owner_uid }
 end
 
 function Guild.AppraiseTake(uid, shelf_id, withdraw)
     local scope <close> = lock()
-    local info = scripts.GuildModel.GetGuildInfoDB()
+    local info = scripts.GuildModel.MutGetGuildInfoDB()
     if not info or info.status ~= EGuildStatus.eGS_Normal then
         return { code = ErrorCode.GuildNotExist }
     end
-    local shelf = ensure_appraise_state()
+    local shelf = ensure_appraise_state(info)
     local row = shelf[shelf_id]
     if not row or row.owner_uid ~= uid then
         return { code = ErrorCode.OperationNotPermit }
@@ -2041,12 +2113,17 @@ function Guild.AppraiseTake(uid, shelf_id, withdraw)
         return { code = ErrorCode.OperationNotPermit }
     end
     local refund_fee = withdraw and (row.prepaid_fee or 0) or 0
+    local fake_cut_pct = row.fake_cut_pct or 0
+    local item_cfg_id = row.item_cfg_id
+    local item_uniq_id = row.item_uniq_id or 0
     shelf[shelf_id] = nil
+    scripts.GuildModel.Save(false)
     return {
         code = ErrorCode.None,
         refund_fee = refund_fee,
-        item_cfg_id = row.item_cfg_id,
-        item_uniq_id = row.item_uniq_id or 0,
+        item_cfg_id = item_cfg_id,
+        item_uniq_id = item_uniq_id,
+        fake_cut_pct = fake_cut_pct,
         is_fake = row.is_fake,
         final_price = row.final_price or 0,
     }

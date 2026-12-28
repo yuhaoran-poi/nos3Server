@@ -1,0 +1,121 @@
+syntax = "proto3";
+import "item.proto";
+
+// 发起 PVPVE 匹配（1~3 人大厅小队或单人隐式房）
+message PBPvpveStartMatchReqCmd
+{
+    int64 uid        = 1;
+    int32 chapter    = 2; // 固定 5001
+    int32 difficulty = 3; // 1=普通场(5001_1), 2=高级场(5001_2)
+    int32 allow_fill = 4; // 1=允许补齐, 0=不补齐(独狼/双排)
+    int64 roomid     = 5; // 0=未建房由服务端自动建1人隐式房
+}
+
+message PBPvpveStartMatchRspCmd
+{
+    int32 code           = 1;
+    string error         = 2;
+    string ticket_id     = 3;
+    string pool_id       = 4; // "5001_1" / "5001_2"
+    int32 is_newbie_pool = 5; // 1=新手保护软池
+    int64 roomid         = 6; // 实际绑定的大厅房间 ID
+}
+
+// 取消 PVPVE 匹配
+message PBPvpveCancelMatchReqCmd
+{
+    int64 uid    = 1;
+    int64 roomid = 2;
+}
+
+message PBPvpveCancelMatchRspCmd
+{
+    int32 code  = 1;
+    string error = 2;
+}
+
+// 匹配状态主动推送
+// state: 0=空闲/取消, 1=排队中, 2=成局3秒倒计时(不可取消), 3=申请DS中, 4=已分配DS进图, 5=失败回滚
+message PBPvpveMatchStateSyncCmd
+{
+    int32 state         = 1;
+    string pool_id      = 2;
+    int32 wait_sec      = 3;
+    int32 countdown_sec = 4;
+    int64 match_id      = 5;
+    int32 squad_id      = 6;
+    string reason       = 7;
+    string queue_hint   = 8;
+}
+
+// 查询 PVPVE 开放窗口与当前匹配状态
+message PBPvpveGetMatchInfoReqCmd
+{
+    int64 uid = 1;
+}
+
+message PBPvpveGetMatchInfoRspCmd
+{
+    int32 code                 = 1;
+    string error               = 2;
+    int32 is_open              = 3;
+    int64 next_open_ts         = 4;
+    int64 stop_match_ts        = 5;
+    int32 cur_state            = 6;
+    string pool_id             = 7;
+    int64 match_id             = 8;
+    int32 pvpve_grade_score    = 9;
+    int32 pvpve_matches_played = 10;
+}
+
+// 局外乾坤匣档位状态
+message PBPvpveSafeBoxTierInfo
+{
+    int32 tier_id       = 1; // 0=基础, 1=典藏, 2=镇魂
+    int32 max_weight    = 2; // 万分位负重(100000=10斤)
+    int32 unlocked      = 3; // 1=已解锁未过期, 0=未解锁或已过期
+    int64 expire_ts     = 4; // 到期unix秒(0=永久)
+}
+
+// 查询局外乾坤匣状态与内容
+message PBPvpveSafeBoxInfoReqCmd
+{
+    int64 uid = 1;
+}
+
+message PBPvpveSafeBoxInfoRspCmd
+{
+    int32 code                         = 1;
+    string error                       = 2;
+    int32 active_tier                  = 3;
+    int32 max_weight                   = 4;
+    int32 used_weight                  = 5;
+    int32 is_overweight_readonly       = 6; // 1=过期/超重只出不进
+    repeated PBPvpveSafeBoxTierInfo tiers = 7;
+    repeated PBItemData items          = 8;
+}
+
+// 局外乾坤匣操作
+// op_type: 1=存入(src_bag/src_pos/count), 2=取出(src_pos/count), 3=全部取回仓库, 4=切换启用档位(target_tier), 5=购买/续费档位(target_tier)
+message PBPvpveSafeBoxOpReqCmd
+{
+    int64 uid         = 1;
+    int32 op_type     = 2;
+    string src_bag    = 3; // "Cangku" / "Consume"
+    int32 src_pos     = 4;
+    int64 count       = 5;
+    int32 target_tier = 6;
+}
+
+message PBPvpveSafeBoxOpRspCmd
+{
+    int32 code                         = 1;
+    string error                       = 2;
+    int32 op_type                      = 3;
+    int32 active_tier                  = 4;
+    int32 max_weight                   = 5;
+    int32 used_weight                  = 6;
+    int32 is_overweight_readonly       = 7;
+    repeated PBPvpveSafeBoxTierInfo tiers = 8;
+    repeated PBItemData items          = 9;
+}

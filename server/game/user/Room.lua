@@ -100,6 +100,12 @@ function Room.ForceExitRoom()
         return
     end
 
+    if context.pvpve_implicit_room then
+        clear_room_sync_markers()
+        clusterd.send(3999, "roommgr", "Roommgr.AwayRoom", { uid = context.uid, roomid = context.roomid })
+        return
+    end
+
     local chat_ret = ChatLogic.LeaveRoomChannel(context.roomid, context.uid)
     if chat_ret.code ~= ErrorCode.None then
         moon.error(string.format("LeaveRoomChannel uid:%d, roomid:%d, code:%d, error:%s", context.uid, context.roomid,
@@ -113,6 +119,12 @@ function Room.ForceExitRoom()
 end
 
 function Room.PBCreateRoomReqCmd(req)
+    if context.match_id then
+        return context.S2C(context.net_id, CmdCode["PBCreateRoomRspCmd"], {
+            code = ErrorCode.PvpveAlreadyInQueue,
+            error = "你已在 PVPVE 对局中",
+        }, req.msg_context.stub_id)
+    end
     if context.roomid then
         return context.S2C(context.net_id, CmdCode["PBCreateRoomRspCmd"], {
             code = ErrorCode.RoomAlreadyInRoom,
@@ -371,6 +383,18 @@ function Room.OnRoomInfoSync(sync_msg)
 end
 
 function Room.PBApplyRoomReqCmd(req)
+    if context.match_id then
+        return context.S2C(context.net_id, CmdCode["PBApplyRoomRspCmd"], {
+            code = ErrorCode.PvpveAlreadyInQueue,
+            error = "你已在 PVPVE 对局中",
+        }, req.msg_context.stub_id)
+    end
+    if context.lock_item_role == 1 then
+        return context.S2C(context.net_id, CmdCode["PBApplyRoomRspCmd"], {
+            code = ErrorCode.LockItemRole,
+            error = "当前正在匹配或锁定中，不可申请房间",
+        }, req.msg_context.stub_id)
+    end
     if context.roomid and context.roomid > 0 then
         return context.S2C(context.net_id, CmdCode["PBApplyRoomRspCmd"], {
             code = ErrorCode.RoomAlreadyInRoom,
@@ -466,6 +490,14 @@ function Room.OnDealApplyRoomSync(sync_msg)
 end
 
 function Room.PBEnterRoomReqCmd(req)
+    if context.match_id then
+        return context.S2C(context.net_id, CmdCode["PBEnterRoomRspCmd"], {
+            code = ErrorCode.PvpveAlreadyInQueue,
+            error = "你已在 PVPVE 对局中",
+            uid = context.uid,
+            roomid = context.roomid or 0,
+        }, req.msg_context.stub_id)
+    end
     if context.roomid and context.roomid > 0 then
         moon.error("PBEnterRoomReqCmd had room uid,roomid,req.msg.roomid", context.uid, context.roomid, req.msg.roomid)
         return context.S2C(context.net_id, CmdCode["PBEnterRoomRspCmd"], {
@@ -662,6 +694,12 @@ function Room.OnInviteRoomSync(res)
 end
 
 function Room.PBDealInviteRoomReqCmd(req)
+    if req.msg.deal_op == 1 and context.match_id then
+        return context.S2C(context.net_id, CmdCode["PBDealInviteRoomRspCmd"], {
+            code = ErrorCode.PvpveAlreadyInQueue,
+            error = "你已在 PVPVE 对局中",
+        }, req.msg_context.stub_id)
+    end
     if req.msg.deal_op == 1 and context.roomid then
         return context.S2C(context.net_id, CmdCode["PBDealInviteRoomRspCmd"], {
             code = ErrorCode.RoomAlreadyInRoom,
@@ -721,6 +759,20 @@ function Room.PBReadyRoomReqCmd(req)
     if user_attr.is_demo and user_attr.is_demo == 1 and user_attr.sum_online_time > MAX_DEMO_GAME_TIME then
         return context.S2C(context.net_id, CmdCode.PBReadyRoomRspCmd,
             { code = ErrorCode.DemoGameTimeOver, error = "试玩时间已超时" }, req.msg_context.stub_id)
+    end
+
+    -- PVPVE 房间点击准备(ready_op == 1)前校验穿戴装备品质与满耐久维修状态（非 5001 房间完全跳过）
+    if req.msg.ready_op == 1 and scripts.PvpveMatch and scripts.PvpveMatch.ValidateLocalLoadoutForRoom then
+        local brief = clusterd.call(3999, "roommgr", "Roommgr.GetRoomModeBrief", req.msg.roomid)
+        if brief and brief.found and brief.chapter == 5001 then
+            local ok_ld, err_code_ld, err_msg_ld = scripts.PvpveMatch.ValidateLocalLoadoutForRoom(brief.chapter, brief.difficulty)
+            if not ok_ld then
+                return context.S2C(context.net_id, CmdCode.PBReadyRoomRspCmd, {
+                    code = err_code_ld,
+                    error = err_msg_ld,
+                }, req.msg_context.stub_id)
+            end
+        end
     end
 
     local res, err = clusterd.call(3999, "roommgr", "Roommgr.UpdateReadyStatus", req.msg)
@@ -865,6 +917,12 @@ function Room.PBStartGameRoomReqCmd(req)
         return context.S2C(context.net_id, CmdCode.PBStartGameRoomRspCmd, {
             code = ErrorCode.ConfigError,
             error = "game chapter not found",
+        }, req.msg_context.stub_id)
+    end
+    if RoomDef.GetModeIdFromChapterId(game_chapter_cfg.chapterid or 0) == RoomDef.GameMode.PVPVE_MODE then
+        return context.S2C(context.net_id, CmdCode.PBStartGameRoomRspCmd, {
+            code = ErrorCode.ParamInvalid,
+            error = "PVPVE 请通过匹配入口开局",
         }, req.msg_context.stub_id)
     end
     -- 计算消耗资源
@@ -1210,8 +1268,16 @@ function Room.PBCheckReturnRoomReqCmd(req)
         context.roomid = res.room_data.roomid
         context.room_meta_synced_id = context.roomid
         context.room_channel_synced_id = context.roomid
-        if res.room_data.state and res.room_data.state == 1 then
-            context.lock_item_role = 1
+        if res.is_implicit then
+            context.pvpve_implicit_room = true
+        end
+        if res.room_data.state and (res.room_data.state == 1 or res.room_data.state == 2) then
+            local is_pvpve_lobby = (RoomDef.GetModeIdFromChapterId(res.room_data.chapter or 0) == RoomDef.GameMode.PVPVE_MODE)
+            if is_pvpve_lobby and (res.room_data.state == 1 or res.room_data.state == 2) and not context.match_id and not context.pvpve_in_queue then
+                context.lock_item_role = 0
+            else
+                context.lock_item_role = 1
+            end
         else
             context.lock_item_role = 0
         end
@@ -1393,9 +1459,14 @@ function Room.GameSettle(settle_info)
     --     end
     -- end
 
+    local is_pvpve_settle = (RoomDef.GetModeIdFromChapterId(settle_info.chapter_id or 0) == RoomDef.GameMode.PVPVE_MODE)
+    local has_pvpve_safebox_items = is_pvpve_settle and settle_info.safebox_bag and settle_info.safebox_bag.items and table.size(settle_info.safebox_bag.items) > 0
     local mod_params = {}
-    if settle_info.booty_items or settle_info.booty_use_items or settle_info.remain_items then
+    if settle_info.booty_items or settle_info.booty_use_items or settle_info.remain_items
+        or (settle_info.out_uniq_items and table.size(settle_info.out_uniq_items) > 0)
+        or has_pvpve_safebox_items then
         local item_list = {}
+        local safebox_uniq_items = {}
         if settle_info.booty_items and table.size(settle_info.booty_items) > 0 then
             for item_id, item_count in pairs(settle_info.booty_items) do
                 if not item_list[item_id] then
@@ -1406,6 +1477,26 @@ function Room.GameSettle(settle_info)
                     }
                 end
                 item_list[item_id].count = item_list[item_id].count + item_count
+            end
+        end
+        if has_pvpve_safebox_items then
+            -- PVPVE: 乾坤匣物品出对局自动归入仓库（与战利品结算一致，满仓转邮件）
+            for _, itemdata in pairs(settle_info.safebox_bag.items) do
+                if itemdata and itemdata.common_info and (itemdata.common_info.config_id or 0) > 0 and (itemdata.common_info.item_count or 0) > 0 then
+                    if (itemdata.common_info.uniqid or 0) > 0 then
+                        table.insert(safebox_uniq_items, itemdata)
+                    else
+                        local item_id = itemdata.common_info.config_id
+                        if not item_list[item_id] then
+                            item_list[item_id] = {
+                                id = item_id,
+                                count = 0,
+                                pos = 0,
+                            }
+                        end
+                        item_list[item_id].count = item_list[item_id].count + itemdata.common_info.item_count
+                    end
+                end
             end
         end
         if settle_info.booty_use_items and table.size(settle_info.booty_use_items) > 0 then
@@ -1435,7 +1526,10 @@ function Room.GameSettle(settle_info)
                 mod_params)
             if not ok then
                 moon.error(string.format("GameSettle GetItemDataFromIdCount err:\n%s", json.pretty_encode(item_list)))
-                return
+                if not is_pvpve_settle then
+                    return
+                end
+                item_list = {}
             end
 
             -- 从item_list中去除unstack_items中的item
@@ -1454,11 +1548,30 @@ function Room.GameSettle(settle_info)
             for _, itemdata in pairs(settle_info.out_uniq_items) do
                 local itype = ItemDefine.GetItemType(itemdata.common_info.config_id)
                 local item_type = 0
-                local item_cfg = GameCfg.Item[itemdata.common_info.config_id]
+                local item_cfg = GameCfg.Item[itemdata.common_info.config_id] or GameCfg.UniqueItem[itemdata.common_info.config_id]
                 if item_cfg then
-                    item_type = item_cfg.type1
+                    item_type = item_cfg.type1 or 0
                 end
                 local after_check_itemdata = ItemDef.newItemDataFromData(itemdata, itype, item_type)
+                -- PVPVE B6: rival/carry-in unique items (uniqid > 0) become non-tradable on extract; newly dropped in-match items remain tradable.
+                if is_pvpve_settle and after_check_itemdata and after_check_itemdata.common_info then
+                    after_check_itemdata.common_info.trade_cnt = 0
+                end
+                table.insert(unstack_items, after_check_itemdata)
+            end
+        end
+        if #safebox_uniq_items > 0 then
+            for _, itemdata in pairs(safebox_uniq_items) do
+                local itype = ItemDefine.GetItemType(itemdata.common_info.config_id)
+                local item_type = 0
+                local item_cfg = GameCfg.Item[itemdata.common_info.config_id] or GameCfg.UniqueItem[itemdata.common_info.config_id]
+                if item_cfg then
+                    item_type = item_cfg.type1 or 0
+                end
+                local after_check_itemdata = ItemDef.newItemDataFromData(itemdata, itype, item_type)
+                if is_pvpve_settle and after_check_itemdata and after_check_itemdata.common_info then
+                    after_check_itemdata.common_info.trade_cnt = 0
+                end
                 table.insert(unstack_items, after_check_itemdata)
             end
         end
@@ -1476,7 +1589,9 @@ function Room.GameSettle(settle_info)
             local mail_ret = scripts.Mail.RecvImmediateMail(mail_id_cfg.value, attach_items_simple, unstack_items, {})
             if not mail_ret then
                 moon.error(string.format("GameSettle RecvImmediateMail err:\n%s", json.pretty_encode(item_list)))
-                return
+                if not is_pvpve_settle then
+                    return
+                end
             end
         else
             -- 添加道具
@@ -1488,7 +1603,26 @@ function Room.GameSettle(settle_info)
                         json.pretty_encode(stack_items)))
                     moon.error(string.format("GameSettle AddItems unstack_items err:\n%s",
                         json.pretty_encode(unstack_items)))
-                    return
+                    if not is_pvpve_settle then
+                        return
+                    end
+                    -- PVPVE fallback: never skip wipe/durability/grade penalty on warehouse error, and include stackable booty/SafeBox items!
+                    local fallback_simple = {}
+                    for item_id, item in pairs(item_list) do
+                        local new_simple_item = ItemDef.newItemSimple()
+                        new_simple_item.config_id = item_id
+                        new_simple_item.item_count = item.count
+                        fallback_simple[item_id] = new_simple_item
+                    end
+                    local fallback_mail = scripts.Mail.RecvImmediateMail(mail_id_cfg.value, fallback_simple, unstack_items, {})
+                    if not fallback_mail then
+                        moon.error(string.format("GameSettle PVPVE fallback mail err uid=%d", context.uid))
+                    end
+                    bag_change_log = {}
+                elseif is_pvpve_settle and table.size(bag_change_log) > 0 then
+                    -- PVPVE: 立即落盘仓库战利品与乾坤匣入库，防止后续 DealCoins/Consume/Tool 同步失败时误回滚已发战利品并清空乾坤匣
+                    scripts.Bag.SaveAndLog(bag_change_log, ItemDef.ChangeReason.BattleSettle)
+                    bag_change_log = {}
                 end
             end
         end
@@ -1499,7 +1633,10 @@ function Room.GameSettle(settle_info)
         if ret_code ~= ErrorCode.None then
             scripts.Bag.RollBackWithChange(bag_change_log)
             moon.error(string.format("GameSettle DealCoins err:\n%s", json.pretty_encode(settle_info.booty_coins)))
-            return
+            if not is_pvpve_settle then
+                return
+            end
+            bag_change_log = {}
         end
     end
 
@@ -1513,13 +1650,13 @@ function Room.GameSettle(settle_info)
         if capacitys and capacitys[BagDef.BagType.Consume] then
             sync_baginfo.capacity = capacitys[BagDef.BagType.Consume]
         end
-        for pos, itemdata in pairs(settle_info.consume_bag.items) do
+        for pos, itemdata in pairs(settle_info.consume_bag.items or {}) do
             if itemdata and itemdata.common_info and itemdata.common_info.config_id then
                 local itype = ItemDefine.GetItemType(itemdata.common_info.config_id)
                 local item_type = 0
-                local item_cfg = GameCfg.Item[itemdata.common_info.config_id]
+                local item_cfg = GameCfg.Item[itemdata.common_info.config_id] or GameCfg.UniqueItem[itemdata.common_info.config_id]
                 if item_cfg then
-                    item_type = item_cfg.type1
+                    item_type = item_cfg.type1 or 0
                 end
                 sync_baginfo.items[pos] = ItemDef.newItemDataFromData(itemdata, itype, item_type)
             end
@@ -1529,7 +1666,10 @@ function Room.GameSettle(settle_info)
         if errcode ~= ErrorCode.None then
             scripts.Bag.RollBackWithChange(bag_change_log)
             moon.error(string.format("GameSettle SyncBagInfo err:\n%s", json.pretty_encode(sync_baginfo)))
-            return
+            if not is_pvpve_settle then
+                return
+            end
+            bag_change_log = {}
         end
     end
 
@@ -1543,13 +1683,13 @@ function Room.GameSettle(settle_info)
         if capacitys and capacitys[BagDef.BagType.Tool] then
             sync_baginfo.capacity = capacitys[BagDef.BagType.Tool]
         end
-        for pos, itemdata in pairs(settle_info.tool_bag.items) do
+        for pos, itemdata in pairs(settle_info.tool_bag.items or {}) do
             if itemdata and itemdata.common_info and itemdata.common_info.config_id then
                 local itype = ItemDefine.GetItemType(itemdata.common_info.config_id)
                 local item_type = 0
-                local item_cfg = GameCfg.Item[itemdata.common_info.config_id]
+                local item_cfg = GameCfg.Item[itemdata.common_info.config_id] or GameCfg.UniqueItem[itemdata.common_info.config_id]
                 if item_cfg then
-                    item_type = item_cfg.type1
+                    item_type = item_cfg.type1 or 0
                 end
                 sync_baginfo.items[pos] = ItemDef.newItemDataFromData(itemdata, itype, item_type)
             end
@@ -1559,7 +1699,19 @@ function Room.GameSettle(settle_info)
         if errcode ~= ErrorCode.None then
             scripts.Bag.RollBackWithChange(bag_change_log)
             moon.error(string.format("GameSettle SyncBagInfo err:\n%s", json.pretty_encode(sync_baginfo)))
-            return
+            if not is_pvpve_settle then
+                return
+            end
+            bag_change_log = {}
+        end
+    end
+
+    -- PVPVE: 乾坤匣物品已随结算并入仓库/邮件，清空局外匣内残留（防双倍刷物）
+    if is_pvpve_settle and scripts.PvpveMatch then
+        if scripts.PvpveMatch.ClearSafeBoxBagAfterSettle then
+            scripts.PvpveMatch.ClearSafeBoxBagAfterSettle()
+        elseif settle_info.safebox_bag and scripts.PvpveMatch.SyncSafeBoxBagFromSettle then
+            scripts.PvpveMatch.SyncSafeBoxBagFromSettle(settle_info.safebox_bag)
         end
     end
 
@@ -1595,6 +1747,7 @@ function Room.GameSettle(settle_info)
                     role_change.magic_item_durability,
                     role_change.digrams_cards_durability,
                     role_change.space_ring_durability,
+                    role_change.ghost_relic_durability,
                 }
                 for _, durability_map in pairs(durability_fields) do
                     if role_info and durability_map and table.size(durability_map) > 0 then
@@ -1633,6 +1786,14 @@ function Room.GameSettle(settle_info)
                         end
                     end
                 end
+                if role_info and role_change.ghost_relic_exp
+                    and table.size(role_change.ghost_relic_exp) > 0 then
+                    for config_id, add_exp in pairs(role_change.ghost_relic_exp) do
+                        if add_exp > 0 and scripts.ItemImage.UpExp(config_id, add_exp) == ErrorCode.None then
+                            table.insert(change_image_ids, config_id)
+                        end
+                    end
+                end
             end
         end
         if table.size(change_roles) > 0 then
@@ -1643,7 +1804,13 @@ function Room.GameSettle(settle_info)
         end
     end
 
-    if settle_info.grade_id and settle_info.change_score then
+    if is_pvpve_settle then
+        -- PVPVE 独立段位与 6 榜结算（完全隔离 PVE 段位/摸金榜）
+        local delta_score, new_score = scripts.Grade.ChangePvpveScore(settle_info)
+        if scripts.Rank and scripts.Rank.OnPvpveSettle then
+            scripts.Rank.OnPvpveSettle(settle_info, delta_score, new_score)
+        end
+    elseif settle_info.grade_id and settle_info.change_score then
         -- 变更段位积分
         scripts.Grade.ChangeScore(settle_info.change_score)
     end
@@ -1716,7 +1883,7 @@ function Room.GameSettle(settle_info)
     end
     local battle_type = settle_info.chapter_id * 1000 + settle_info.difficulty
     local kill_monster_cnt = 0
-    for _, kill_monster in pairs(settle_info.kill_monsters) do
+    for _, kill_monster in pairs(settle_info.kill_monsters or {}) do
         kill_monster_cnt = kill_monster_cnt + kill_monster.kill_cnt
     end
     local now_time = moon.time()
@@ -1808,7 +1975,7 @@ function Room.GameSettle(settle_info)
         end
     end
 
-    if settle_info.chapter_id and settle_info.difficulty and settle_info.is_complete == 1 then
+    if settle_info.chapter_id and settle_info.difficulty and settle_info.is_complete == 1 and not is_pvpve_settle then
         -- 周天轮转(门票流转)活动: 通关成功累计活动积分(内部按当周活动/主线章节池/难度分值过滤)
         scripts.WeekRotation.OnSettleSuccess(settle_info.chapter_id, settle_info.difficulty)
 
@@ -1866,7 +2033,7 @@ function Room.GameSettle(settle_info)
         end
     end
 
-    if settle_info.booty_value and settle_info.booty_value > 0
+    if not is_pvpve_settle and settle_info.booty_value and settle_info.booty_value > 0
         and settle_info.chapter_id and settle_info.difficulty then
         -- 增加战利品价值
         add_condition(MissionDef.EConditionIds.GET_BOOTY_VALUE_CNT,
@@ -1876,8 +2043,8 @@ function Room.GameSettle(settle_info)
             { settle_info.chapter_id, settle_info.difficulty }, settle_info.booty_value)
     end
 
-    -- 摸金榜(新): 成功带出(通关或撤离成功)的战利品估值累加, 死亡/撤退失败不计
-    if settle_info.booty_value and settle_info.booty_value > 0
+    -- 摸金榜(新): 成功带出(通关或撤离成功)的战利品估值累加, 死亡/撤退失败不计（PVPVE 独立走 1101/1102）
+    if not is_pvpve_settle and settle_info.booty_value and settle_info.booty_value > 0
         and ((settle_info.is_complete and settle_info.is_complete == 1)
             or (settle_info.is_retreat and settle_info.is_retreat == 1)) then
         scripts.Rank.OnBootyExtracted(settle_info.booty_value)
@@ -1921,7 +2088,7 @@ function Room.GameSettle(settle_info)
         add_condition(MissionDef.EConditionIds.SUB_TASK_COMPLETE_CNT, {}, settle_info.sub_task_cnt)
     end
 
-    if settle_info.chapter_id and settle_info.kill_monsters and table.size(settle_info.kill_monsters) > 0 then
+    if not is_pvpve_settle and settle_info.chapter_id and settle_info.kill_monsters and table.size(settle_info.kill_monsters) > 0 then
         -- 通关X章节并击杀Y类型Z怪物次数
         for _, kill_monster in pairs(settle_info.kill_monsters) do
             add_condition(MissionDef.EConditionIds.CLEAR_KILL_CNT,
@@ -1994,15 +2161,11 @@ function Room.GameSettle(settle_info)
         end
     end
 
-    if settle_info.fall_down_cnt then
-        -- 本局倒地次数不超过param1计1次: 判定为 change_cnt <= param1, 零倒地的局(如成就10384
-        -- "不倒地完成一局", param1=0)同样计1局, 必须上报0——之前 >0 的门把零倒地的局挡掉,
-        -- 导致此类成就/任务永不推进
+    if not is_pvpve_settle and settle_info.fall_down_cnt then
         add_condition(MissionDef.EConditionIds.FALL_LIMIT_CNT, {}, settle_info.fall_down_cnt)
-        -- 累计倒地次数: 纯累加, 0无增量, 仅>0时上报
-        if settle_info.fall_down_cnt > 0 then
-            add_condition(MissionDef.EConditionIds.TOTAL_FALL_CNT, {}, settle_info.fall_down_cnt)
-        end
+    end
+    if settle_info.fall_down_cnt and settle_info.fall_down_cnt > 0 then
+        add_condition(MissionDef.EConditionIds.TOTAL_FALL_CNT, {}, settle_info.fall_down_cnt)
     end
 
     if settle_info.pull_up_cnt and settle_info.pull_up_cnt > 0 then
@@ -2020,7 +2183,7 @@ function Room.GameSettle(settle_info)
             add_condition(MissionDef.EConditionIds.TOTAL_GAME_TIME, {}, game_time)
 
             -- 成功通关且有章节信息时, 判断通关时长(仅统计成功通关的对局时长)
-            if settle_info.is_complete and settle_info.is_complete == 1
+            if not is_pvpve_settle and settle_info.is_complete and settle_info.is_complete == 1
                 and settle_info.chapter_id and settle_info.difficulty then
                 -- 是否完美通关(与埋点83 PERFECT_CLEAR_CNT同口径: 主线+击杀鬼王+通关+未撤离)
                 local is_perfect = 0
@@ -2146,7 +2309,7 @@ function Room.GameSettle(settle_info)
         end
     end
 
-    if settle_info.change_score and settle_info.change_score > 0 then
+    if not is_pvpve_settle and settle_info.change_score and settle_info.change_score > 0 then
         -- 累计获取段位积分
         add_condition(MissionDef.EConditionIds.TOTAL_GRADE_SCORE, {}, settle_info.change_score)
     end
@@ -2205,14 +2368,39 @@ function Room.GameSettle(settle_info)
             settle_info.settle_simple_data)
     end
 
-    -- 宗门鬼王讨伐结算 (chapter 4001) 与同宗组队差事 (condition 94)
+    -- 宗门鬼王讨伐结算 (chapter 4001) 与同宗组队差事 (condition 94；排除 PVPVE 避免跨模式混发)
     if settle_info and scripts.GuildProxy then
         if settle_info.chapter_id == 4001 then
-            pcall(scripts.GuildProxy.OnGuildBossSettle, settle_info)
+            if context.with_econ_lock then
+                context.with_econ_lock(function()
+                    pcall(scripts.GuildProxy.OnGuildBossSettle, settle_info)
+                end)
+            else
+                pcall(scripts.GuildProxy.OnGuildBossSettle, settle_info)
+            end
         elseif settle_info.is_team == 1 and settle_info.chapter_id ~= 5001 then
             local attr = scripts.UserModel.GetUserAttr()
             if attr and attr.guild_id and attr.guild_id > 0 then
-                pcall(scripts.GuildProxy.OnGuildMissionProgress, 94, 1)
+                -- 校验本局存在真实同宗队友后，才计入同宗差事与聚义堂协战领取次数
+                local has_guildmate = false
+                if settle_info.settle_simple_data and settle_info.settle_simple_data.players then
+                    for _, pd in pairs(settle_info.settle_simple_data.players) do
+                        local puid = pd and pd.uid or 0
+                        if puid > 0 and puid ~= context.uid then
+                            local ok_g, other_gid = pcall(clusterd.call, 3999, "guildmgr", "GuildMgr.GetUserGuildId", puid)
+                            if ok_g and other_gid == attr.guild_id then
+                                has_guildmate = true
+                                break
+                            end
+                        end
+                    end
+                end
+                if has_guildmate then
+                    pcall(scripts.GuildProxy.OnGuildMissionProgress, 94, 1)
+                    if scripts.GuildProxy.OnTeamAssistMatchCleared then
+                        pcall(scripts.GuildProxy.OnTeamAssistMatchCleared)
+                    end
+                end
             end
         end
     end
@@ -2238,7 +2426,10 @@ function Room.GameReturnItems(return_info)
         local itype = ItemDefine.GetItemType(item_data.common_info.config_id)
         local item_type = 0
         local item_cfg = GameCfg.Item[item_data.common_info.config_id]
-        if item_cfg then
+        local has_durab_info = item_data.special_info
+            and item_data.special_info.durab_item
+            and next(item_data.special_info.durab_item) ~= nil
+        if item_cfg and not has_durab_info then
             local item_simple = items_simple[item_cfg.id]
             if not item_simple then
                 item_simple = ItemDef.newItemSimple()
@@ -2248,7 +2439,11 @@ function Room.GameReturnItems(return_info)
             item_simple.item_count = item_simple.item_count + item_data.common_info.item_count
         else
             local uniqitem_cfg = GameCfg.UniqueItem[item_data.common_info.config_id]
-            if uniqitem_cfg then
+            if uniqitem_cfg or (item_cfg and has_durab_info) then
+                local resolved_cfg = item_cfg or uniqitem_cfg
+                if resolved_cfg and resolved_cfg.type1 then
+                    item_type = resolved_cfg.type1
+                end
                 local new_item_data = ItemDef.newItemDataFromData(item_data, itype, item_type)
                 table.insert(item_datas, new_item_data)
             else
@@ -2371,6 +2566,14 @@ function Room.PBRoomKeepAliveReqCmd(req)
 end
 
 function Room.PBQuickJoinRoomReqCmd(req)
+    if context.match_id then
+        return context.S2C(context.net_id, CmdCode["PBQuickJoinRoomRspCmd"], {
+            code = ErrorCode.PvpveAlreadyInQueue,
+            error = "你已在 PVPVE 对局中",
+            uid = context.uid,
+            roomid = context.roomid or 0,
+        }, req.msg_context.stub_id)
+    end
     if context.roomid and context.roomid > 0 then
         return context.S2C(context.net_id, CmdCode["PBQuickJoinRoomRspCmd"], {
             code = ErrorCode.RoomAlreadyInRoom,

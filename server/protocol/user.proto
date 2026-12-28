@@ -57,6 +57,9 @@ message PBUserAttr
 	string guild_badge_char			= 34;
 	int32 guild_duty				= 35;
 	int32 guild_show_uid			= 36;
+	int32 safebox_active_tier		= 37; // [PVPVE] 乾坤匣当前启用档位(0/1/2)
+	map<int32, int64> safebox_expire_ts = 38; // [PVPVE] 档位到期时间戳(unix秒, key=1/2)
+	PBBag safebox_bag				= 39; // [PVPVE] 局外乾坤匣独立持久背包(纯负重无限滚动)
 	int32 guild_badge_frame_id		= 40; // V11.2: 宗门多形态宗印边框ID
 }
 

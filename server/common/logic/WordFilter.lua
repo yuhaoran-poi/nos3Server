@@ -16,7 +16,7 @@ local trie_root = {}
 
 local function utf8_chars(str)
     local chars = {}
-    if type(str) ~= "string" then
+    if type(str) ~= "string" or not utf8.len(str) then
         return chars
     end
     for _, code in utf8.codes(str) do

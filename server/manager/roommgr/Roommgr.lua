@@ -29,6 +29,13 @@ local context = ...
 
 local listenfd
 local maxplayers = 5
+local function get_room_max_players(chapter)
+    local cid = tonumber(chapter) or 0
+    if cid >= 5001 and cid <= 6000 then
+        return 3
+    end
+    return maxplayers
+end
 
 -- 卡死房间自愈参数: 兜底任何原因导致的state=1僵尸房间(玩家卡号)
 local STUCK_CHECK_INTERVAL = 30  -- 僵尸房间巡检周期(秒)
@@ -1123,7 +1130,7 @@ function Roommgr.SearchOpenRooms(req)
                 local idle = context.room_idle[roomid]
                 table.insert(candidates, {
                     room = room,
-                    is_not_full = (#room.players < maxplayers) and 1 or 0,
+                    is_not_full = (#room.players < get_room_max_players(room.room_data.chapter)) and 1 or 0,
                     no_warn = (not idle or idle.warn_reason == 0) and 1 or 0,
                     player_cnt = #room.players,
                     active_ts = idle and idle.master_active_ts or 0,
@@ -1180,6 +1187,9 @@ function Roommgr.SearchOpenRooms(req)
 end
 
 local function is_member_records_enough(chapterid, difficulty, records)
+    if chapterid and chapterid >= 5001 and chapterid <= 6000 then
+        return true
+    end
     if not difficulty or difficulty <= 1 then
         return true
     end
@@ -1257,12 +1267,13 @@ function Roommgr.QuickJoinRoom(req)
             and room.room_data.is_open == 1
             and room.room_data.needpwd == 0
             and room.room_data.needcheck == 0
-            and #room.players < maxplayers
+            and #room.players < get_room_max_players(room.room_data.chapter)
             and match_chapter
             and (difficulty == 0 or room.room_data.difficulty == difficulty)
             and count_online_players(room) >= 1
             and is_master_online(room)
-            and not is_recent_left_room(uid, roomid, now) then
+            and not is_recent_left_room(uid, roomid, now)
+            and ((room.room_data.guild_id or 0) == 0 or ((req.mem_info and req.mem_info.guild_id) or 0) == room.room_data.guild_id) then
             local idle = context.room_idle[roomid]
             local account_exp = req.mem_info and req.mem_info.account_exp
             if not context.ban_game_modes[game_mode]
@@ -1503,6 +1514,62 @@ function Roommgr.ModRoom(req)
         }
     end
 
+    local target_chapter = req.chapter or room.room_data.chapter
+    -- 宗门鬼王讨伐专属房校验：切换至 4001 时房主必须有宗门且全员同宗，并写入 guild_id
+    if target_chapter == 4001 then
+        local host_gid = 0
+        for _, p in pairs(room.players) do
+            if p.uid == room.master_id then
+                host_gid = p.guild_id or 0
+                break
+            end
+        end
+        if host_gid <= 0 then
+            return {
+                code = ErrorCode.GuildNotInGuild,
+                error = "未加入宗门，无法切换为宗门鬼王讨伐",
+                is_open = room.room_data.is_open,
+                needcheck = room.room_data.needcheck,
+                needpwd = room.room_data.needpwd,
+                pwd = room.room_data.pwd,
+                chapter = room.room_data.chapter,
+                difficulty = room.room_data.difficulty,
+                describe = room.room_data.describe,
+            }
+        end
+        for _, p in pairs(room.players) do
+            if (p.guild_id or 0) ~= host_gid then
+                return {
+                    code = ErrorCode.GuildBossMemberMismatch,
+                    error = "存在非同宗成员，无法切换为宗门鬼王讨伐",
+                    is_open = room.room_data.is_open,
+                    needcheck = room.room_data.needcheck,
+                    needpwd = room.room_data.needpwd,
+                    pwd = room.room_data.pwd,
+                    chapter = room.room_data.chapter,
+                    difficulty = room.room_data.difficulty,
+                    describe = room.room_data.describe,
+                }
+            end
+        end
+        room.room_data.guild_id = host_gid
+    end
+    local target_max_players = get_room_max_players(target_chapter)
+    local cur_player_cnt = table.size(room.players)
+    if cur_player_cnt > target_max_players then
+        return {
+            code = ErrorCode.PvpveSquadTooLarge,
+            error = string.format("当前队伍人数(%d人)超过该模式上限(最多%d人)，请先调整队伍人数后再切换", cur_player_cnt, target_max_players),
+            is_open = room.room_data.is_open,
+            needcheck = room.room_data.needcheck,
+            needpwd = room.room_data.needpwd,
+            pwd = room.room_data.pwd,
+            chapter = room.room_data.chapter,
+            difficulty = room.room_data.difficulty,
+            describe = room.room_data.describe,
+        }
+    end
+
     local was_public = is_public_room(room)
     room.room_data.is_open = req.is_open or room.room_data.is_open
     room.room_data.needcheck = req.needcheck or room.room_data.needcheck
@@ -1579,7 +1646,8 @@ function Roommgr.ApplyToRoom(req)
             return { code = ErrorCode.GuildBossMemberMismatch, error = "非同宗成员无法加入宗门专属房间" }
         end
     end
-    if table.size(room.players) >= maxplayers then
+
+    if table.size(room.players) >= get_room_max_players(room.room_data.chapter) then
         return { code = ErrorCode.RoomFull, error = "房间已满", roomid = req.msg.roomid }
     end
     if room.room_data.is_open == 1 and room.room_data.needcheck ~= 1 and room.room_data.needpwd ~= 1 then
@@ -1651,6 +1719,7 @@ function Roommgr.DealApply(req)
             return { code = ErrorCode.RoomAlreadyInRoom, error = "玩家已在其他房间" }
         end
 
+        -- 检查房间是否已满
         -- 宗门专属房/鬼王讨伐房 (guild_id > 0): 拒绝非同宗成员加入 (1048)
         if room.room_data.guild_id and room.room_data.guild_id > 0 then
             local joiner_gid = (apply_data.apply_info and apply_data.apply_info.guild_id) or 0
@@ -1658,8 +1727,8 @@ function Roommgr.DealApply(req)
                 return { code = ErrorCode.GuildBossMemberMismatch, error = "非同宗成员无法加入宗门专属房间" }
             end
         end
-        -- 检查房间是否已满
-        if table.size(room.players) >= maxplayers then
+
+        if table.size(room.players) >= get_room_max_players(room.room_data.chapter) then
             return { code = ErrorCode.RoomFull, error = "房间已满" }
         end
 
@@ -1674,7 +1743,7 @@ function Roommgr.DealApply(req)
         if context.uid_roomid[req.deal_uid] then
             return { code = ErrorCode.RoomAlreadyInRoom, error = "玩家已在其他房间" }
         end
-        if table.size(room.players) >= maxplayers then
+        if table.size(room.players) >= get_room_max_players(room.room_data.chapter) then
             return { code = ErrorCode.RoomFull, error = "房间已满" }
         end
         local apply_cityid = 0
@@ -1793,7 +1862,7 @@ function Roommgr.EnterRoom(req)
         end
     end
 
-    if table.size(room.players) >= maxplayers then
+    if table.size(room.players) >= get_room_max_players(room.room_data.chapter) then
         return { code = ErrorCode.RoomFull, error = "房间已满" }
     end
 
@@ -1822,7 +1891,7 @@ function Roommgr.EnterRoom(req)
     if context.uid_roomid[req.msg.uid] then
         return { code = ErrorCode.RoomAlreadyInRoom, error = "已在其他房间", roomid = context.uid_roomid[req.msg.uid] }
     end
-    if table.size(room.players) >= maxplayers then
+    if table.size(room.players) >= get_room_max_players(room.room_data.chapter) then
         return { code = ErrorCode.RoomFull, error = "房间已满" }
     end
     local mem_cityid = 0
@@ -1998,7 +2067,8 @@ function Roommgr.ReturnRoom(req)
         code = ErrorCode.None,
         error = "房间信息查询成功",
         room_data = room.room_data,
-        member_datas = {}
+        member_datas = {},
+        is_implicit = (context.pvpve_implicit_rooms and context.pvpve_implicit_rooms[req.roomid] == true) or false,
     }
 
     -- 填充成员数据
@@ -2262,7 +2332,7 @@ function Roommgr.EarlyRetreat(req)
     if not room then
         return { code = ErrorCode.RoomNotFound, error = "房间不存在" }
     end
-    if room.room_data.state ~= 1 then
+    if room.room_data.state ~= 1 and room.room_data.state ~= 2 then
         return { code = ErrorCode.RoomInGame, error = "房间不在游戏中" }
     end
 
@@ -2498,7 +2568,8 @@ function Roommgr.DealInvite(req)
                 return { code = ErrorCode.GuildBossMemberMismatch, error = "非同宗成员无法加入宗门专属房间" }
             end
         end
-        if table.size(room.players) >= maxplayers then
+
+        if table.size(room.players) >= get_room_max_players(room.room_data.chapter) then
             return { code = ErrorCode.RoomFull, error = "房间已满" }
         end
         -- 添加玩家到房间
@@ -2512,7 +2583,7 @@ function Roommgr.DealInvite(req)
         if context.uid_roomid[req.msg.uid] then
             return { code = ErrorCode.RoomAlreadyInRoom, error = "你已在其他房间" }
         end
-        if table.size(room.players) >= maxplayers then
+        if table.size(room.players) >= get_room_max_players(room.room_data.chapter) then
             return { code = ErrorCode.RoomFull, error = "房间已满" }
         end
         local invite_cityid = 0
@@ -2574,6 +2645,18 @@ function Roommgr.DealInvite(req)
     end
 
     return { code = ErrorCode.None, error = "", uid = req.msg.uid, roomid = req.msg.roomid, deal_op = req.msg.deal_op }
+end
+
+function Roommgr.GetRoomModeBrief(roomid)
+    local room = context.rooms[roomid]
+    if not room or room.is_dissolved or not room.room_data then
+        return { found = false, chapter = 0, difficulty = 0 }
+    end
+    return {
+        found = true,
+        chapter = room.room_data.chapter or 0,
+        difficulty = room.room_data.difficulty or 0,
+    }
 end
 
 function Roommgr.UpdateReadyStatus(req)
@@ -2664,7 +2747,8 @@ function Roommgr.GetRoomInfo(req)
         code = ErrorCode.None,
         error = "房间信息查询成功",
         room_data = room.room_data,
-        member_datas = {}
+        member_datas = {},
+        is_implicit = (context.pvpve_implicit_rooms and context.pvpve_implicit_rooms[req.roomid] == true) or false,
     }
 
     -- 填充成员数据
@@ -2797,6 +2881,9 @@ function Roommgr.GetMasterAndChapter(room_id)
     if Roommgr.start_is_close then
         return { code = ErrorCode.RoomStartClose, error = "开始游戏被关闭" }
     end
+    if RoomDef.GetModeIdFromChapterId(room.room_data.chapter or 0) == RoomDef.GameMode.PVPVE_MODE then
+        return { code = ErrorCode.ParamInvalid, error = "PVPVE 请通过匹配入口开局" }
+    end
 
     local game_mode_cfgs = GameCfg.GameMode
     if game_mode_cfgs and table.size(game_mode_cfgs) > 0 then
@@ -2915,6 +3002,9 @@ function Roommgr.StartGame(req)
     -- 验证房主身份
     if room.master_id ~= req.uid or room.room_data.state ~= 0 then
         return { code = ErrorCode.RoomPermissionDenied, error = "无开始游戏权限" }
+    end
+    if RoomDef.GetModeIdFromChapterId(room.room_data.chapter or 0) == RoomDef.GameMode.PVPVE_MODE then
+        return { code = ErrorCode.ParamInvalid, error = "PVPVE 请通过匹配入口开局" }
     end
 
     -- 检查所有玩家准备状态(0-yield, 防止在 state=1 置位前让出导致解散房/双开局竞态)
@@ -3234,10 +3324,18 @@ function Roommgr.CheckStuckRooms()
             elseif room.room_data.start_ts > 0 and now - room.room_data.start_ts > ROOM_MAX_PLAY_TIME then
                 stuck[#stuck + 1] = { roomid = roomid, reason = "play_timeout" }
             end
+        elseif room.room_data.state == 2 and context.pvpve_lock_ts and context.pvpve_lock_ts[roomid] then
+            if now - context.pvpve_lock_ts[roomid] > 3600 then
+                stuck[#stuck + 1] = { roomid = roomid, reason = "pvpve_state2_timeout" }
+            end
         end
     end
     for _, item in ipairs(stuck) do
-        force_end_play(item.roomid, "stuck:" .. item.reason)
+        if item.reason == "pvpve_state2_timeout" then
+            Roommgr.PvpveReleaseRoom({ roomid = item.roomid, reason = item.reason })
+        else
+            force_end_play(item.roomid, "stuck:" .. item.reason)
+        end
     end
     return #stuck
 end
@@ -3748,6 +3846,7 @@ end
 
 function Roommgr.GMAddBanGameMode(game_mode_id)
     context.ban_game_modes[game_mode_id] = true
+    return true
 end
 
 -- GM强制结束一局: 传roomid, 或传uid经uid_roomid定位, 紧急解卡死号, 无需重启roommgr
@@ -3768,6 +3867,176 @@ end
 
 function Roommgr.GMRemoveBanGameMode(game_mode_id)
     context.ban_game_modes[game_mode_id] = nil
+    return true
+end
+
+-- PVPVE: 入队锁定大厅房间（未建房单排自动创建 1 人隐式私有房, state=2）
+function Roommgr.PvpveLockRoomForMatch(req)
+    local uid = req.uid
+    local roomid = req.roomid or 0
+    if roomid == 0 then
+        roomid = context.uid_roomid[uid] or 0
+    end
+
+    local room
+    if roomid == 0 then
+        -- 创建 1 人隐式私有房，避免单独维护散人路径
+        room = RoomDef.newRoomWholeInfo()
+        roomid = generate_roomid()
+        room.room_data.roomid = roomid
+        room.room_data.is_open = 0
+        room.room_data.needcheck = 0
+        room.room_data.needpwd = 0
+        room.room_data.pwd = ""
+        room.room_data.chapter = req.chapter or 5001
+        room.room_data.difficulty = req.difficulty or 1
+        room.room_data.state = 2 -- 匹配中锁装
+        room.room_data.describe = ""
+        room.master_id = uid
+        room.room_data.master_id = uid
+        room.room_data.master_name = (req.self_info and req.self_info.name) or ""
+        table.insert(room.players, {
+            mem_info = req.self_info or { uid = uid },
+            is_ready = 1,
+            cityid = 0,
+            is_early_retreat = 0,
+        })
+        context.rooms[roomid] = room
+        context.uid_roomid[uid] = roomid
+        context.pvpve_implicit_rooms = context.pvpve_implicit_rooms or {}
+        context.pvpve_implicit_rooms[roomid] = true
+        context.pvpve_lock_ts = context.pvpve_lock_ts or {}
+        context.pvpve_lock_ts[roomid] = moon.time()
+        return { code = ErrorCode.None, roomid = roomid, member_uids = { uid }, is_implicit = true }
+    end
+
+    room = context.rooms[roomid]
+    if not room or room.is_dissolved then
+        return { code = ErrorCode.RoomNotFound, error = "房间不存在" }
+    end
+    if room.master_id ~= uid then
+        return { code = ErrorCode.PvpveNotMaster, error = "仅房主可发起 PVPVE 匹配" }
+    end
+    if room.room_data.guild_id and room.room_data.guild_id > 0 then
+        return { code = ErrorCode.RoomInvalidState, error = "宗门讨伐房间不可转入 PVPVE 匹配，请退出房间后重试" }
+    end
+    if room.room_data.state ~= 0 then
+        return { code = ErrorCode.RoomInvalidState, error = "房间当前状态不可发起匹配" }
+    end
+    if #room.players > 3 then
+        return { code = ErrorCode.PvpveSquadTooLarge, error = "诡域争锋小队人数不可超过 3 人" }
+    end
+
+    for _, p in ipairs(room.players) do
+        if p.is_ready ~= 1 then
+            return { code = ErrorCode.RoomNotAllReady, error = "存在未准备队员", error_uid = p.mem_info and p.mem_info.uid or 0 }
+        end
+    end
+
+    room.room_data.chapter = req.chapter or 5001
+    room.room_data.difficulty = req.difficulty or 1
+    room.room_data.state = 2 -- 匹配中锁装
+    context.pvpve_lock_ts = context.pvpve_lock_ts or {}
+    context.pvpve_lock_ts[roomid] = moon.time()
+    local member_uids = {}
+    for _, p in ipairs(room.players) do
+        p.is_early_retreat = 0
+        local mu = (p.mem_info and p.mem_info.uid) or 0
+        if mu > 0 then table.insert(member_uids, mu) end
+    end
+    sync_room_redis(room, 0)
+    return { code = ErrorCode.None, roomid = roomid, member_uids = member_uids, is_implicit = false }
+end
+
+-- PVPVE: 取消匹配或小队全员撤离后立即释放房间回空闲态（隐式单人房直接解散并清理映射）
+function Roommgr.PvpveReleaseRoom(req)
+    local roomid = req.roomid or 0
+    if context.pvpve_lock_ts then
+        context.pvpve_lock_ts[roomid] = nil
+    end
+    local room = context.rooms[roomid]
+    if not room or room.is_dissolved then
+        if context.pvpve_implicit_rooms then
+            context.pvpve_implicit_rooms[roomid] = nil
+        end
+        return { code = ErrorCode.None, was_implicit = false }
+    end
+    local was_implicit = (context.pvpve_implicit_rooms and context.pvpve_implicit_rooms[roomid] == true) or false
+    if was_implicit then
+        context.pvpve_implicit_rooms[roomid] = nil
+        room.is_dissolved = true
+        for _, p in ipairs(room.players) do
+            local mu = (p.mem_info and p.mem_info.uid) or 0
+            if mu > 0 and context.uid_roomid[mu] == roomid then
+                context.uid_roomid[mu] = nil
+            end
+        end
+        context.rooms[roomid] = nil
+        return { code = ErrorCode.None, was_implicit = true }
+    end
+    if room.room_data.state == 2 or room.room_data.state == 1 then
+        local now = moon.time()
+        room.room_data.state = 0
+        local notify_uids = {}
+        local away_uids = {}
+        local sync_players = {}
+        for i, p in ipairs(room.players) do
+            if p.is_ready == 2 then
+                if p.mem_info and p.mem_info.uid and p.mem_info.uid > 0 then
+                    table.insert(away_uids, p.mem_info.uid)
+                end
+            elseif p.mem_info and p.mem_info.uid == room.master_id then
+                p.is_ready = 1
+            else
+                p.is_ready = 0
+            end
+            p.is_early_retreat = 0
+            if p.mem_info and p.mem_info.uid and p.mem_info.uid > 0 then
+                table.insert(notify_uids, p.mem_info.uid)
+            end
+            table.insert(sync_players, {
+                seat_idx = i,
+                is_ready = p.is_ready,
+                mem_info = p.mem_info,
+                cityid = p.cityid,
+                is_early_retreat = p.is_early_retreat,
+                mode_monster_tags = p.mode_monster_tags,
+            })
+        end
+        if #notify_uids > 0 then
+            context.send_users(notify_uids, {}, "Room.OnRoomInfoSync", {
+                roomid = roomid,
+                sync_type = RoomDef.SyncType.GameEnd,
+                sync_info = {
+                    room_data = room.room_data,
+                    master_id = room.master_id,
+                    master_name = room.master_name,
+                    players = sync_players,
+                },
+            })
+        end
+        for _, auid in ipairs(away_uids) do
+            if is_room_alive(roomid, room) then
+                mark_member_away(room, auid, now)
+            end
+        end
+        if not is_room_alive(roomid, room) then
+            return { code = ErrorCode.None, was_implicit = false }
+        end
+        reset_room_idle_all(room, now, false)
+        if count_online_players(room) == 0 then
+            local cur_idle = ensure_room_idle(roomid, room, now)
+            if cur_idle.all_offline_ts == 0 then
+                cur_idle.all_offline_ts = now
+            end
+            sync_room_redis(room, 0)
+        else
+            local cur_idle = ensure_room_idle(roomid, room, now)
+            cur_idle.all_offline_ts = 0
+            sync_room_redis(room)
+        end
+    end
+    return { code = ErrorCode.None, was_implicit = false }
 end
 
 function Roommgr.Start()

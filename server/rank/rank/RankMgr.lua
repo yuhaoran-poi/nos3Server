@@ -377,7 +377,13 @@ function RankMgr.Init()
 
     loadGuildBossState()
     loadGuildWarState()
-    RankMgr.SettleGuildBossWeekRank()
+    -- 延迟 15s 执行周榜结算检查，确保 social/guildmgr 已完成宗门加载，避免启动竞态永久丢奖
+    moon.timeout(15000, function()
+        local ok_s, err_s = pcall(RankMgr.SettleGuildBossWeekRank)
+        if not ok_s then
+            moon.error("[RankMgr] deferred SettleGuildBossWeekRank err:", tostring(err_s))
+        end
+    end)
 
     RankMgr.setupRefreshTasks()
     RankMgr.setupSyncTasks()

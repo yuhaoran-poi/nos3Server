@@ -8,6 +8,7 @@ local clusterd = require("cluster")
 local serverconf = require("serverconf")
 local json = require "json"
 local UserAttrLogic = require("common.logic.UserAttrLogic")
+local PvpveLogic = require("common.logic.PvpveLogic")
 
 ---@type dsnode_context
 local context = ...
@@ -31,6 +32,15 @@ function DsNode.Load(req)
             })
             if err or res.code ~= ErrorCode.None then
                 return res
+            end
+        elseif PvpveLogic.IsPvpveDsId(req.dsid) then
+            local res, err = clusterd.call(3999, "pvpvematchmgr", "PVPVEMatchMgr.ConnectMatchDS", {
+                match_id = req.dsid,
+                nid = math.tointeger(moon.env("NODE")) or moon.env("NODE"),
+                addr_dsnode = req.addr_dsnode,
+            })
+            if err or not res or res.code ~= ErrorCode.None then
+                return res or { code = ErrorCode.ServerInternalError, error = tostring(err) }
             end
         else
             -- 暂时采用与city不同的处理方式
@@ -148,8 +158,24 @@ end
 -- moon.quit()
 -- return true
 function DsNode.Exit(msg)
-    -- 如果是副本则通知RoomMgr
-    if context.dsid > 10000 then
+    -- 如果是 PVPVE 对局 (dsid >= 100000001) 则路由至 pvpvematchmgr
+    if PvpveLogic.IsPvpveDsId(context.dsid) then
+        if context.is_end then
+            moon.warn("pvpve ds is play end", context.dsid)
+        elseif msg and msg.silent then
+            moon.warn("pvpve ds force exit by center, match_id = ", context.dsid)
+        else
+            moon.warn("pvpve ds crashed/disconnected before play end, rescue refund match_id = ", context.dsid)
+            clusterd.send(3999, "pvpvematchmgr", "PVPVEMatchMgr.PlayEnd", {
+                match_id = context.dsid,
+                roomid = context.dsid,
+                nid = math.tointeger(moon.env("NODE")) or moon.env("NODE"),
+                addr_dsnode = context.addr_dsnode,
+                crashed = true,
+            })
+        end
+    -- 如果是普通副本则通知RoomMgr
+    elseif context.dsid > 10000 then
         if context.is_end then
             moon.warn("ds is play end", context.dsid)
         elseif msg and msg.silent then
@@ -313,6 +339,7 @@ function DsNode.PBGetDsUserBagsReqCmd(req)
     }
     if res.bag_datas and table.size(res.bag_datas) >= 0 then
         ret.bag_datas = res.bag_datas
+        -- PVPVE 规则对齐：乾坤匣物品出对局自动归入仓库且不可从仓库放入，进局一律为空匣
         return context.S2D(context.net_id, CmdCode["PBGetDsUserBagsRspCmd"], ret, req.msg_context.stub_id)
     else
         ret.code = res.errcode
@@ -368,16 +395,24 @@ function DsNode.PBGetDsCreateDataReqCmd(req)
         return
     end
 
-    local res, err = clusterd.call(3999, "roommgr", "Roommgr.GetRoomCreateData", {
-        roomid = req.msg.roomid,
-    })
+    local res, err
+    if PvpveLogic.IsPvpveDsId(req.msg.roomid) then
+        res, err = clusterd.call(3999, "pvpvematchmgr", "PVPVEMatchMgr.GetMatchCreateData", {
+            match_id = req.msg.roomid,
+            roomid = req.msg.roomid,
+        })
+    else
+        res, err = clusterd.call(3999, "roommgr", "Roommgr.GetRoomCreateData", {
+            roomid = req.msg.roomid,
+        })
+    end
     if res then
         moon.warn(string.format("res = %s", json.pretty_encode(res)))
     end
     if err then
         moon.warn(string.format("err = %s", json.pretty_encode(err)))
     end
-    if res.code == ErrorCode.None then
+    if not err and res and res.code == ErrorCode.None then
         local ret = {
             code = res.code,
             error = res.error,
@@ -387,8 +422,8 @@ function DsNode.PBGetDsCreateDataReqCmd(req)
         context.S2D(context.net_id, CmdCode["PBGetDsCreateDataRspCmd"], ret, req.msg_context.stub_id)
     else
         local ret = {
-            code = res.code,
-            error = res.error,
+            code = (res and res.code) or ErrorCode.ServerInternalError,
+            error = (res and res.error) or tostring(err or "unknown error"),
             roomid = req.msg.roomid,
         }
         context.S2D(context.net_id, CmdCode["PBGetDsCreateDataRspCmd"], ret, req.msg_context.stub_id)
@@ -423,7 +458,22 @@ function DsNode.PBGetDsUserImageReqCmd(req)
         quest_uid = req.msg.quest_uid,
     }
     if res.errcode == ErrorCode.None and res.image_data then
-        ret.image_data = res.image_data
+        if PvpveLogic.IsPvpveDsId(context.dsid) then
+            -- PVPVE 初级场/高级场初始化不带入强化等级（清空所有装备/道具强化图鉴，保留外观皮肤与合成配方）
+            ret.image_data = {
+                item_image = {},
+                magic_item_image = {},
+                human_diagrams_image = {},
+                ghost_diagrams_image = {},
+                space_ring_image = {},
+                ghost_relic_image = {},
+                skin_image = res.image_data.skin_image,
+                item_wear_skin = res.image_data.item_wear_skin,
+                composite_formula = res.image_data.composite_formula,
+            }
+        else
+            ret.image_data = res.image_data
+        end
         --moon.warn(string.format("GetImagesInfo ret = %s", json.pretty_encode(ret)))
         return context.S2D(context.net_id, CmdCode["PBGetDsUserImageRspCmd"], ret, req.msg_context.stub_id)
     else
@@ -579,19 +629,93 @@ function DsNode.PBDsNotifyPlayerExitReqCmd(req)
         moon.warn("send_user User.OutPlay failed, node = ", node, " uid= ", req.msg.uid, "addr_user = ", addr_user)
     end
 
-    -- 往数据库中写入结算信息并通知User
+    -- 往数据库中写入结算信息并通知User（增加 already_settle[uid] 幂等锁防与 PlayEnd 双重结算）
+    local did_settle = false
     if req.msg.need_settle and req.msg.need_settle == 1 then
-        moon.warn(string.format("PBDsNotifyPlayerExitReqCmd settle uid = %d, player_settle = %s", req.msg.uid, json.pretty_encode(req.msg.player_settle)))
-        Database.BattleListPushRight(context.addr_db_redis, Database.GetBattleSettleKey(), req.msg.uid,
-            req.msg.player_settle)
+        if not context.already_settle then
+            context.already_settle = {}
+        end
+        if context.already_settle[req.msg.uid] then
+            moon.error(string.format("PBDsNotifyPlayerExitReqCmd uid = %d already settle", req.msg.uid))
+        else
+            context.already_settle[req.msg.uid] = true
+            did_settle = true
+            -- PVPVE: atomically claim uniqids from BOTH out_uniq_items AND safebox_bag BEFORE pushing settlement to Redis (blocks duplication before grant!)
+            if PvpveLogic.IsPvpveDsId(req.msg.roomid) and req.msg.player_settle then
+                local candidate_uqs = {}
+                if req.msg.player_settle.out_uniq_items then
+                    for _, it in pairs(req.msg.player_settle.out_uniq_items) do
+                        if it.common_info and it.common_info.uniqid and it.common_info.uniqid ~= 0 then
+                            table.insert(candidate_uqs, it.common_info.uniqid)
+                        end
+                    end
+                end
+                if req.msg.player_settle.safebox_bag and req.msg.player_settle.safebox_bag.items then
+                    for _, it in pairs(req.msg.player_settle.safebox_bag.items) do
+                        if it.common_info and it.common_info.uniqid and it.common_info.uniqid ~= 0 then
+                            table.insert(candidate_uqs, it.common_info.uniqid)
+                        end
+                    end
+                end
+                if #candidate_uqs > 0 then
+                    local ok_c, claim_res = pcall(clusterd.call, 3999, "pvpvematchmgr", "PVPVEMatchMgr.ClaimExtractUniqids", {
+                        match_id = req.msg.roomid,
+                        uid = req.msg.uid,
+                        uniqids = candidate_uqs,
+                    })
+                    if ok_c and claim_res and claim_res.rejected and next(claim_res.rejected) then
+                        if req.msg.player_settle.out_uniq_items then
+                            local filtered = {}
+                            for _, it in pairs(req.msg.player_settle.out_uniq_items) do
+                                local key = it.common_info and it.common_info.uniqid and tostring(it.common_info.uniqid) or ""
+                                if key == "" or key == "0" or not claim_res.rejected[key] then
+                                    table.insert(filtered, it)
+                                end
+                            end
+                            req.msg.player_settle.out_uniq_items = filtered
+                        end
+                        if req.msg.player_settle.safebox_bag and req.msg.player_settle.safebox_bag.items then
+                            local filtered_sb = {}
+                            for pos, it in pairs(req.msg.player_settle.safebox_bag.items) do
+                                local key = it.common_info and it.common_info.uniqid and tostring(it.common_info.uniqid) or ""
+                                if key == "" or key == "0" or not claim_res.rejected[key] then
+                                    filtered_sb[pos] = it
+                                end
+                            end
+                            req.msg.player_settle.safebox_bag.items = filtered_sb
+                        end
+                    end
+                end
+            end
+            moon.warn(string.format("PBDsNotifyPlayerExitReqCmd settle uid = %d, player_settle = %s", req.msg.uid, json.pretty_encode(req.msg.player_settle)))
+            Database.BattleListPushRight(context.addr_db_redis, Database.GetBattleSettleKey(), req.msg.uid,
+                req.msg.player_settle)
 
-        if node ~= 0 or addr_user ~= 0 then
-            if mine_node == node then
-                moon.send("lua", addr_user, "User.NotifyGameSettle")
-            else
-                clusterd.send(node, addr_user, "User.NotifyGameSettle")
+            if node ~= 0 or addr_user ~= 0 then
+                if mine_node == node then
+                    moon.send("lua", addr_user, "User.NotifyGameSettle")
+                else
+                    clusterd.send(node, addr_user, "User.NotifyGameSettle")
+                end
             end
         end
+    end
+
+    if PvpveLogic.IsPvpveDsId(req.msg.roomid) then
+        local uniqids = {}
+        if req.msg.player_settle and req.msg.player_settle.out_uniq_items then
+            for _, it in pairs(req.msg.player_settle.out_uniq_items) do
+                if it.common_info and it.common_info.uniqid and it.common_info.uniqid ~= 0 then
+                    table.insert(uniqids, it.common_info.uniqid)
+                end
+            end
+        end
+        clusterd.send(3999, "pvpvematchmgr", "PVPVEMatchMgr.OnPlayerExitMatch", {
+            match_id = req.msg.roomid,
+            uid = req.msg.uid,
+            settled = did_settle,
+            uniqids = uniqids,
+        })
     end
 
     context.uid_addr_map[req.msg.uid] = nil
@@ -629,13 +753,83 @@ function DsNode.PBDsNotifyPlayEndReqCmd(req)
                     context.already_settle = {}
                 end
                 context.already_settle[uid] = true
+                -- PVPVE: atomically claim uniqids from BOTH out_uniq_items AND safebox_bag BEFORE pushing batch settlement to Redis
+                if PvpveLogic.IsPvpveDsId(req.msg.roomid) and settle_info then
+                    local candidate_uqs = {}
+                    if settle_info.out_uniq_items then
+                        for _, it in pairs(settle_info.out_uniq_items) do
+                            if it and it.common_info and it.common_info.uniqid and it.common_info.uniqid ~= 0 then
+                                table.insert(candidate_uqs, it.common_info.uniqid)
+                            end
+                        end
+                    end
+                    if settle_info.safebox_bag and settle_info.safebox_bag.items then
+                        for _, it in pairs(settle_info.safebox_bag.items) do
+                            if it and it.common_info and it.common_info.uniqid and it.common_info.uniqid ~= 0 then
+                                table.insert(candidate_uqs, it.common_info.uniqid)
+                            end
+                        end
+                    end
+                    if #candidate_uqs > 0 then
+                        local ok_c, claim_res = pcall(clusterd.call, 3999, "pvpvematchmgr", "PVPVEMatchMgr.ClaimExtractUniqids", {
+                            match_id = req.msg.roomid,
+                            uid = uid,
+                            uniqids = candidate_uqs,
+                        })
+                        if ok_c and claim_res and claim_res.rejected and next(claim_res.rejected) then
+                            if settle_info.out_uniq_items then
+                                local filtered = {}
+                                for _, it in pairs(settle_info.out_uniq_items) do
+                                    local key = it and it.common_info and it.common_info.uniqid and tostring(it.common_info.uniqid) or ""
+                                    if key == "" or key == "0" or not claim_res.rejected[key] then
+                                        table.insert(filtered, it)
+                                    end
+                                end
+                                settle_info.out_uniq_items = filtered
+                            end
+                            if settle_info.safebox_bag and settle_info.safebox_bag.items then
+                                local filtered_sb = {}
+                                for pos, it in pairs(settle_info.safebox_bag.items) do
+                                    local key = it and it.common_info and it.common_info.uniqid and tostring(it.common_info.uniqid) or ""
+                                    if key == "" or key == "0" or not claim_res.rejected[key] then
+                                        filtered_sb[pos] = it
+                                    end
+                                end
+                                settle_info.safebox_bag.items = filtered_sb
+                            end
+                        end
+                    end
+                end
                 Database.BattleListPushRight(context.addr_db_redis, Database.GetBattleSettleKey(), uid, settle_info)
             end
         end
     end
 
-    clusterd.send(3999, "roommgr", "Roommgr.PlayEnd",
-        { roomid = req.msg.roomid, nid = moon.env("NODE"), addr_dsnode = context.addr_dsnode })
+    if PvpveLogic.IsPvpveDsId(req.msg.roomid) then
+        local end_uniqids = {}
+        if req.msg.players_settle then
+            for puid, psettle in pairs(req.msg.players_settle) do
+                if psettle and psettle.out_uniq_items then
+                    for _, it in pairs(psettle.out_uniq_items) do
+                        if it and it.common_info and it.common_info.uniqid and it.common_info.uniqid ~= 0 then
+                            table.insert(end_uniqids, { uid = puid, uniqid = it.common_info.uniqid })
+                        end
+                    end
+                end
+            end
+        end
+        clusterd.send(3999, "pvpvematchmgr", "PVPVEMatchMgr.PlayEnd", {
+            match_id = req.msg.roomid,
+            roomid = req.msg.roomid,
+            nid = math.tointeger(moon.env("NODE")) or moon.env("NODE"),
+            addr_dsnode = context.addr_dsnode,
+            crashed = false,
+            uniqids = end_uniqids,
+        })
+    else
+        clusterd.send(3999, "roommgr", "Roommgr.PlayEnd",
+            { roomid = req.msg.roomid, nid = moon.env("NODE"), addr_dsnode = context.addr_dsnode })
+    end
     context.is_end = true
 
     local ret = {
@@ -675,6 +869,141 @@ function DsNode.PBGetDsUserBattleGodsReqCmd(req)
     return context.S2D(context.net_id, CmdCode.PBGetDsUserBattleGodsRspCmd, ret, req.msg_context.stub_id)
 end
 
+function DsNode.PBGetDsUserBattleGhostReqCmd(req)
+    if not req.msg.dsid
+        or not req.msg.quest_uid then
+        local ret = {
+            code = ErrorCode.CityVerifyFailed,
+            error = "no dsid or no quest_uid"
+        }
+        return context.S2D(context.net_id, CmdCode.PBGetDsUserBattleGhostRspCmd, ret, req.msg_context.stub_id)
+    end
+
+    local res, err = context.call_user(req.msg.quest_uid, "Ghost.GetBattleGhostInfo")
+    if not res then
+        moon.error("GetDsUserBattleGhost failed:", err)
+        local ret = {
+            code = ErrorCode.UserOffline,
+            error = "no user"
+        }
+        return context.S2D(context.net_id, CmdCode.PBGetDsUserBattleGhostRspCmd, ret, req.msg_context.stub_id)
+    end
+
+    local ret = {
+        code = res.code or ErrorCode.None,
+        error = "",
+        dsid = context.dsid,
+        quest_uid = req.msg.quest_uid,
+        battle_ghost = res.battle_ghost,
+        relic_tags = res.relic_tags or {},
+    }
+    return context.S2D(context.net_id, CmdCode.PBGetDsUserBattleGhostRspCmd, ret, req.msg_context.stub_id)
+end
+
+-- v13: 主城 DS 12槽私密斗灵台权威结算上报
+function DsNode.PBDsGhostArenaSettleReqCmd(req)
+    local msg = req.msg or {}
+    local ticket_id = msg.ticket_id or 0
+    local uid = msg.uid or 0
+    if not msg.dsid or ticket_id <= 0 or uid <= 0 then
+        return context.S2D(context.net_id, CmdCode.PBDsGhostArenaSettleRspCmd, {
+            code = ErrorCode.ParamInvalid,
+            error = "invalid settle params",
+            ticket_id = ticket_id,
+        }, req.msg_context.stub_id)
+    end
+    local addr_arena = moon.queryservice("ghost_arena")
+    if not addr_arena or addr_arena == 0 then
+        return context.S2D(context.net_id, CmdCode.PBDsGhostArenaSettleRspCmd, {
+            code = ErrorCode.ServerInternalError,
+            error = "ghost_arena service unavailable",
+            ticket_id = ticket_id,
+        }, req.msg_context.stub_id)
+    end
+    local res = moon.call("lua", addr_arena, "SettleFromDs", ticket_id, uid, msg.winner or 2, msg.duration_ticks or 1)
+    local target_node = nil
+    -- 多 Game 节点容错：若本节点 ghost_arena 查无战票，经 usermgr 定位玩家所在节点并跨节点转发结算
+    if res and res.code == ErrorCode.ParamInvalid and res.error == "战票不存在或已结算" then
+        local ok_u, ures = pcall(clusterd.call, 3999, "usermgr", "Usermgr.getAddrUserByUid", uid)
+        if ok_u and ures and ures.node and ures.node ~= 0 then
+            local ok_r, remote_res = pcall(clusterd.call, ures.node, "ghost_arena", "SettleFromDs", ticket_id, uid, msg.winner or 2, msg.duration_ticks or 1)
+            if ok_r and remote_res then
+                res = remote_res
+                target_node = ures.node
+            end
+        end
+    end
+    if not res then
+        return context.S2D(context.net_id, CmdCode.PBDsGhostArenaSettleRspCmd, {
+            code = ErrorCode.ServerInternalError,
+            error = "settle rpc failed",
+            ticket_id = ticket_id,
+        }, req.msg_context.stub_id)
+    end
+    local function queue_offline(cmd_name, target_uid, payload)
+        if target_node then
+            pcall(clusterd.call, target_node, "ghost_arena", cmd_name, target_uid, payload)
+        else
+            pcall(moon.call, "lua", addr_arena, cmd_name, target_uid, payload)
+        end
+    end
+    if res and res.code == ErrorCode.None then
+        local ok, delivered = pcall(context.call_user, uid, "GhostArena.OnDsBattleSettled", res)
+        if (not ok or not delivered) and (res.run_finished or (res.host_cheer_bonus and res.host_cheer_bonus > 0)) then
+            -- 战斗结束瞬间玩家若掉线, 持久化入队待上线/重拉信息时自动补发, 杜绝丢奖!
+            queue_offline("QueueOfflineSettleReward", uid, {
+                code = res.code,
+                run_finished = res.run_finished,
+                score_delta = res.score_delta,
+                rewards = res.rewards,
+                replay = res.replay,
+                run_state = res.run_state,
+                new_score = res.new_score,
+                host_cheer_bonus = res.host_cheer_bonus,
+            })
+        end
+    end
+    -- v13.1: 转发公开大台(#0)押注派奖/退本结果给各围观押注玩家（含离线/对局失效退本队列兜底）
+    if res.bet_payouts then
+        for _, info in ipairs(res.bet_payouts) do
+            if info and info.uid and info.uid > 0 then
+                local ok, delivered = pcall(context.call_user, info.uid, "GhostArena.OnBetSettled", info)
+                if not ok or not delivered then
+                    queue_offline("QueueOfflineBetPayout", info.uid, info)
+                end
+            end
+        end
+    end
+    return context.S2D(context.net_id, CmdCode.PBDsGhostArenaSettleRspCmd, {
+        code = res.code or ErrorCode.None,
+        error = res.error or "",
+        ticket_id = ticket_id,
+    }, req.msg_context.stub_id)
+end
+
+-- 二期: 九州灵脉三宗战场 (10v10v10) DS 幂等战局结算上报 -> guildwarmgr
+function DsNode.PBDsGuildWarSettleReqCmd(req)
+    local msg = req.msg or {}
+    local match_id = msg.match_id or 0
+    if match_id <= 0 then
+        return context.S2D(context.net_id, CmdCode.PBDsGuildWarSettleRspCmd, {
+            code = ErrorCode.ParamInvalid or 1,
+            error = "invalid match_id",
+        }, req.msg_context.stub_id)
+    end
+    local ok, res = pcall(clusterd.call, 3999, "guildwarmgr", "OnDsMatchSettle", msg)
+    if not ok or not res then
+        return context.S2D(context.net_id, CmdCode.PBDsGuildWarSettleRspCmd, {
+            code = ErrorCode.ServerInternalError or 1,
+            error = tostring(res or "guildwarmgr settle rpc failed"),
+        }, req.msg_context.stub_id)
+    end
+    return context.S2D(context.net_id, CmdCode.PBDsGuildWarSettleRspCmd, {
+        code = res.code or ErrorCode.None,
+        error = res.error or "",
+    }, req.msg_context.stub_id)
+end
+
 function DsNode.PBDsNotifyRemainItemsReqCmd(req)
     if not req.msg.roomid or not req.msg.belong_uid or not req.msg.remain_items then
         local ret = {
@@ -684,19 +1013,55 @@ function DsNode.PBDsNotifyRemainItemsReqCmd(req)
         return context.S2D(context.net_id, CmdCode.PBDsNotifyRemainItemsRspCmd, ret, req.msg_context.stub_id)
     end
 
+    -- PVPVE: claim returned teammate item uniqids before crediting mail-back (blocks cross-player dup!)
+    if PvpveLogic.IsPvpveDsId(req.msg.roomid) and table.size(req.msg.remain_items) > 0 then
+        local ret_uqs = {}
+        for _, it in pairs(req.msg.remain_items) do
+            if it and it.common_info and it.common_info.uniqid and it.common_info.uniqid ~= 0 then
+                table.insert(ret_uqs, it.common_info.uniqid)
+            end
+        end
+        if #ret_uqs > 0 then
+            local ok_c, claim_res = pcall(clusterd.call, 3999, "pvpvematchmgr", "PVPVEMatchMgr.ClaimExtractUniqids", {
+                match_id = req.msg.roomid,
+                uid = req.msg.belong_uid,
+                uniqids = ret_uqs,
+            })
+            if ok_c and claim_res and claim_res.rejected and next(claim_res.rejected) then
+                local filtered = {}
+                for _, it in ipairs(req.msg.remain_items) do
+                    local key = it and it.common_info and it.common_info.uniqid and tostring(it.common_info.uniqid) or ""
+                    if key == "" or key == "0" or not claim_res.rejected[key] then
+                        table.insert(filtered, it)
+                    end
+                end
+                req.msg.remain_items = filtered
+            end
+        end
+    end
+
     -- 先往数据库中写入退还信息
     if table.size(req.msg.remain_items) > 0 then
         Database.BattleListPushRight(context.addr_db_redis, Database.GetBattleReturnKey(), req.msg.belong_uid,
             req.msg.remain_items)
 
         local mine_node = math.tointeger(moon.env("NODE"))
-        if context.uid_addr_map[req.msg.belong_uid] then
-            local node, addr_user = context.uid_addr_map[req.msg.belong_uid].node,
-            context.uid_addr_map[req.msg.belong_uid].addr_user
-            if mine_node == node then
-                moon.send("lua", addr_user, "User.NotifyGameReturnItems")
+        local target_info = context.uid_addr_map[req.msg.belong_uid]
+        local target_node, target_addr = nil, nil
+        if target_info then
+            target_node, target_addr = target_info.node, target_info.addr_user
+        else
+            local ok, online_map = pcall(clusterd.call, 3999, "usermgr", "Usermgr.getOnlineUsers", { req.msg.belong_uid })
+            local info = ok and online_map and online_map[req.msg.belong_uid] or nil
+            if info and info.nid and info.nid ~= 0 and info.addr_user and info.addr_user ~= 0 then
+                target_node, target_addr = info.nid, info.addr_user
+            end
+        end
+        if target_node and target_addr then
+            if mine_node == target_node then
+                moon.send("lua", target_addr, "User.NotifyGameReturnItems")
             else
-                clusterd.send(node, addr_user, "User.NotifyGameReturnItems")
+                clusterd.send(target_node, target_addr, "User.NotifyGameReturnItems")
             end
         end
     end
@@ -735,7 +1100,12 @@ function DsNode.PBGetDsUserAntiqueReqCmd(req)
         quest_uid = req.msg.quest_uid,
     }
     if res.errcode == ErrorCode.None and res.antique_showcase_data then
-        ret.antique_showcase_data = res.antique_showcase_data
+        if PvpveLogic.IsPvpveDsId(context.dsid) then
+            -- PVPVE 初级场/高级场初始化不带入藏品词条加成
+            ret.antique_showcase_data = {}
+        else
+            ret.antique_showcase_data = res.antique_showcase_data
+        end
         --moon.warn(string.format("GetImagesInfo ret = %s", json.pretty_encode(ret)))
         return context.S2D(context.net_id, CmdCode["PBGetDsUserAntiqueRspCmd"], ret, req.msg_context.stub_id)
     else
@@ -821,7 +1191,7 @@ function DsNode.PBGetDsUserAccountBuffReqCmd(req)
     if not buff_datas then
         moon.error("PBGetDsUserAccountBuffReqCmd failed:", err)
         local ret = {
-            code = err or ErrorCode.ServerInternalError,
+            code = (type(err) == "number" and err) or ErrorCode.UserOffline,
             error = tostring(err),
             dsid = req.msg.dsid,
             quest_uid = req.msg.quest_uid,
@@ -855,7 +1225,7 @@ function DsNode.PBGetDsUserAweItemReqCmd(req)
     if not res then
         moon.error("PBGetDsUserAweItemReqCmd failed:", err)
         local ret = {
-            code = err or ErrorCode.ServerInternalError,
+            code = (type(err) == "number" and err) or ErrorCode.UserOffline,
             error = tostring(err),
             dsid = req.msg.dsid,
             quest_uid = req.msg.quest_uid,
@@ -907,30 +1277,7 @@ function DsNode.PBDsTestGameSettleReqCmd(req)
     return context.S2D(context.net_id, CmdCode.PBDsTestGameSettleRspCmd, ret, req.msg_context.stub_id)
 end
 
--- 二期: 九州灵脉三宗战场 (10v10v10) DS 幂等战局结算上报 -> guildwarmgr
-function DsNode.PBDsGuildWarSettleReqCmd(req)
-    local msg = req.msg or {}
-    local match_id = msg.match_id or 0
-    if match_id <= 0 then
-        return context.S2D(context.net_id, CmdCode.PBDsGuildWarSettleRspCmd, {
-            code = ErrorCode.ParamInvalid or 1,
-            error = "invalid match_id",
-        }, req.msg_context.stub_id)
-    end
-    local ok, res = pcall(clusterd.call, 3999, "guildwarmgr", "OnDsMatchSettle", msg)
-    if not ok or not res then
-        return context.S2D(context.net_id, CmdCode.PBDsGuildWarSettleRspCmd, {
-            code = ErrorCode.ServerInternalError or 1,
-            error = tostring(res or "guildwarmgr settle rpc failed"),
-        }, req.msg_context.stub_id)
-    end
-    return context.S2D(context.net_id, CmdCode.PBDsGuildWarSettleRspCmd, {
-        code = res.code or ErrorCode.None,
-        error = res.error or "",
-    }, req.msg_context.stub_id)
-end
-
--- DS获取玩家宗门技能快照
+-- DS获取玩家11条宗门永久技能快照
 function DsNode.PBGetDsUserGuildSkillReqCmd(req)
     local dsid = (req.msg and req.msg.dsid) or 0
     local quest_uid = (req.msg and req.msg.quest_uid) or 0
@@ -940,6 +1287,16 @@ function DsNode.PBGetDsUserGuildSkillReqCmd(req)
             error = "param error",
             dsid = dsid,
             quest_uid = quest_uid,
+        }, req.msg_context.stub_id)
+    end
+    if PvpveLogic.IsPvpveDsId(context.dsid) then
+        -- PVPVE 不带入宗门技能加成
+        return context.S2D(context.net_id, CmdCode.PBGetDsUserGuildSkillRspCmd, {
+            code = ErrorCode.None,
+            error = "",
+            dsid = dsid,
+            quest_uid = quest_uid,
+            skill_data = { skill_levels = {} },
         }, req.msg_context.stub_id)
     end
     local skill_data, err = context.call_user(quest_uid, "GuildProxy.GetGuildSkillData")
@@ -961,7 +1318,7 @@ function DsNode.PBGetDsUserGuildSkillReqCmd(req)
     }, req.msg_context.stub_id)
 end
 
--- DS获取宗门讨伐当周双词条与建筑加成
+-- DS获取宗门讨伐当周双词条与镇妖台/灵脉祭坛建筑加成
 function DsNode.PBGetDsGuildBossBuffReqCmd(req)
     local dsid = (req.msg and req.msg.dsid) or 0
     local guild_id = (req.msg and req.msg.guild_id) or 0

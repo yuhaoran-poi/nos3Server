@@ -63,14 +63,15 @@ local GuildEnum = {
         eGR_WarCommand      = 32, -- Bit5: 二期三宗战场指挥
     },
 
-    -- 宗门建筑类型
+    -- 宗门建筑类型 (V12.0: 1山门大殿 2百宝阁 3聚义堂 4鉴宝斋 5灵签阁)
     EGuildBuildingType = {
         eGB_None        = 0,
-        eGB_MainHall    = 1, -- 山门大殿 (1..100)
-        eGB_Library     = 2, -- 藏经阁   (1..20)
-        eGB_Treasure    = 3, -- 百宝阁   (1..20)
-        eGB_DemonTower  = 4, -- 镇妖台   (1..20)
-        eGB_SpiritAltar = 5, -- 灵脉祭坛 (1..20)
+        eGB_MainHall    = 1, -- 山门大殿 (1..20)
+        eGB_Library     = 2, -- 兼容旧名 -> 百宝阁 (1..20)
+        eGB_Treasure    = 2, -- 百宝阁   (1..20)
+        eGB_Juyi        = 3, -- 聚义堂   (1..20)
+        eGB_DemonTower  = 4, -- 鉴宝斋   (1..20)
+        eGB_SpiritAltar = 5, -- 灵签阁   (1..20)
     },
 
     -- 捐献轨道

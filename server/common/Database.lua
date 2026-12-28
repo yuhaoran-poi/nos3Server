@@ -777,6 +777,18 @@ function _M.ensure_guild_tables(addr)
             updated_ts BIGINT NOT NULL DEFAULT 0,
             PRIMARY KEY (uid)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 ROW_FORMAT=DYNAMIC;]],
+        [[CREATE TABLE IF NOT EXISTS mlog.guild_op_log (
+            id BIGINT NOT NULL AUTO_INCREMENT,
+            guild_id BIGINT NOT NULL,
+            op_uid BIGINT NOT NULL DEFAULT 0,
+            target_uid BIGINT NOT NULL DEFAULT 0,
+            action_type INT NOT NULL DEFAULT 0,
+            detail VARCHAR(512) NOT NULL DEFAULT '',
+            ts BIGINT NOT NULL DEFAULT 0,
+            PRIMARY KEY (id),
+            KEY idx_guild_ts (guild_id, ts),
+            KEY idx_op_uid (op_uid)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;]],
     }
     for _, sql in ipairs(stmts) do
         local ok, err = moon.call("lua", addr, sql)
@@ -5629,7 +5641,18 @@ function _M.insert_guild_op_log(addr, guild_id, op_uid, target_uid, action_type,
     if not addr or addr == 0 then
         return
     end
-    local safe_detail = sql_escape(tostring(detail_str or ""):sub(1, 500))
+    local raw_detail = tostring(detail_str or "")
+    if #raw_detail > 500 then
+        local cut = 500
+        while cut > 0 and (raw_detail:byte(cut) & 0xC0) == 0x80 do
+            cut = cut - 1
+        end
+        if cut > 0 and raw_detail:byte(cut) >= 0xC0 then
+            cut = cut - 1
+        end
+        raw_detail = raw_detail:sub(1, cut)
+    end
+    local safe_detail = sql_escape(raw_detail)
     local cmd = string.format([[
         INSERT INTO mlog.guild_op_log (guild_id, op_uid, target_uid, action_type, detail, ts)
         VALUES (%d, %d, %d, %d, '%s', %d);

@@ -102,6 +102,10 @@ local defaultPBUserAttr = {
     is_demo = 0,                                                         --是否是demo账号 0-否 1-是
     ban_trade_ts = 0,                                                    --交易行被禁用
     ban_auction_ts = 0,                                                  --拍卖行被禁用
+    safebox_active_tier = 0,                                             --PVPVE 保险箱当前档位
+    safebox_expire_ts = {},                                              --PVPVE 保险箱各档位到期时间戳
+    safebox_bag = { bag_item_type = 0, capacity = 999, grid_id = 0, items = {}, item_lock = {}, uniq_item_lock = {} }, --PVPVE 保险箱背包
+    guild_badge_frame_id = 0,                                            --宗门徽章边框ID
 }
 
 ---@return PBBuffData

@@ -21,14 +21,16 @@ end
 ---@return table
 function GuildShop.GetShopMeta()
     local info = scripts.GuildModel.GetGuildInfoDB()
+    local treasure_bid = GuildEnum.EGuildBuildingType.eGB_Treasure -- V12.0: 2=百宝阁
     local treasure_lv = 1
     if info and info.buildings then
-        treasure_lv = info.buildings[GuildEnum.EGuildBuildingType.eGB_Treasure] or 1
+        treasure_lv = info.buildings[treasure_bid] or 1
     end
-    local cfg = GuildDef.GetBuildingCfg(GuildEnum.EGuildBuildingType.eGB_Treasure, treasure_lv)
+    local cfg = GuildDef.GetBuildingCfg(treasure_bid, treasure_lv)
     local unlock_tier = (cfg and cfg.param1) or 1
-    local discount_bp = (cfg and cfg.param2) or math.floor(treasure_lv / 2) * 100
-    local quota_tier = (cfg and cfg.param3) or ((treasure_lv >= 20) and 2 or ((treasure_lv >= 10) and 1 or 0))
+    -- 安全上限: 百宝阁折扣万分比严禁超过 5000 (50% 折扣)，杜绝零元购漏洞
+    local discount_bp = math.max(0, math.min(5000, (cfg and cfg.param2) or 0))
+    local quota_tier = math.max(0, (cfg and cfg.param3) or 0)
     return {
         treasure_lv = treasure_lv,
         unlock_tier = unlock_tier,

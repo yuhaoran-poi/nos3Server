@@ -20,9 +20,17 @@ local function get_board_cfg(rank_type)
     return boards and boards[rank_type] or nil
 end
 
+local function is_ghost_arena_enabled()
+    local cc = GameCfg.CommonConfig and GameCfg.CommonConfig[134]
+    return cc ~= nil and (cc.value or 0) ~= 0
+end
+
 local function is_board_enabled(rank_type)
     local cfg = get_board_cfg(rank_type)
     if not cfg then
+        return false
+    end
+    if cfg.category == RankDef.Category.GHOST_ARENA and not is_ghost_arena_enabled() then
         return false
     end
     if cfg.category == RankDef.Category.GUILD_WAR then
@@ -519,6 +527,9 @@ function RankLogic.GetAllRankTypes()
     local boards = GameCfg.RankBoard
     if boards then
         for rank_type, cfg in pairs(boards) do
+            if cfg.category == RankDef.Category.GHOST_ARENA and not is_ghost_arena_enabled() then
+                goto continue_rank_type
+            end
             local rank_info = {
                 rank_type = rank_type,
                 name = "",
@@ -538,6 +549,7 @@ function RankLogic.GetAllRankTypes()
                 end
             end
             table.insert(result, rank_info)
+            ::continue_rank_type::
         end
     end
     table.sort(result, function(a, b)
@@ -884,6 +896,19 @@ function RankLogic.UpdatePlayerRankInternal(rank_type, uid, player_data, force)
                 player_data = table.copy(player_data)
                 player_data.value = (existing_data.value or 0) + (player_data.value or 0)
             end
+            if rank_type == 1301 then
+                if (player_data.value or 0) <= 0 then
+                    if existing_data then
+                        rank.ps[rank_key] = nil
+                        RankLogic.SortRank(rank)
+                    end
+                    return ErrorCode.None
+                end
+            end
+            if player_data.ed and type(player_data.ed) == "table" then
+                player_data.ed = table.copy(player_data.ed)
+                player_data.ed.v = player_data.value
+            end
         elseif existing_data and (player_data.value or 0) <= (existing_data.value or 0) then
             if player_data.name ~= nil then existing_data.name = player_data.name end
             if player_data.avatar ~= nil then existing_data.avatar = player_data.avatar end
@@ -1158,12 +1183,14 @@ function RankLogic.GetBoardReward(category, uid, window)
         return ErrorCode.RankRewardNotExist -- 未上榜或已领取(claimed标记)
     end
 
-    -- 按最优名次匹配奖励档位(全局统一区间模板, 所有榜共用同一套奖励)
+    -- 按最优名次匹配奖励档位(全局统一区间模板; 斗灵台独立映射至奖励池6..10)
     local reward_id = RankLogic.GetBoardRewardIdByRank(best.player_data.rank)
     if not reward_id then
         return ErrorCode.RankRewardNotExist
     end
-    if category == RankDef.Category.GUILD_BOSS then
+    if category == RankDef.Category.GHOST_ARENA then
+        reward_id = reward_id + 5
+    elseif category == RankDef.Category.GUILD_BOSS then
         reward_id = reward_id + 10
     end
     local reward_pool_cfg = GameCfg.RankingListRewardPool[reward_id]

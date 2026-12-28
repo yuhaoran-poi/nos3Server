@@ -487,7 +487,21 @@ function M.OnDsMatchSettle(settle)
     if settled_matches[mid] then
         return { code = 0, error = "already settled" }
     end
-    settled_matches[mid] = true
+    local m = active_matches[mid]
+    if not m then
+        moon.warn(string.format("GuildWarMgr.OnDsMatchSettle rejected unknown match_id=%s", tostring(mid)))
+        return { code = ErrorCode.ParamInvalid or 1, error = "unknown or inactive match_id" }
+    end
+    settled_matches[mid] = moon.time()
+    -- 定时裁剪已结算记录，防止内存无限增长
+    if table.size(settled_matches) > 5000 then
+        local cutoff = moon.time() - 86400
+        for smid, sts in pairs(settled_matches) do
+            if type(sts) ~= "number" or sts < cutoff then
+                settled_matches[smid] = nil
+            end
+        end
+    end
 
     local sc = get_scale_cfg(settle.scale_id or DEFAULT_SCALE_ID)
     local week_id = get_week_id(settle.end_ts or moon.time())
@@ -510,7 +524,6 @@ function M.OnDsMatchSettle(settle)
     local guild_rank = {}
     local guild_granted_fund = {}
     local guild_granted_pts = {}
-    local m = active_matches[mid]
     local settle_ts = moon.time()
     for r, f in ipairs(sorted_facs) do
         local target_gid = f.guild_id
@@ -622,7 +635,7 @@ function M.OnDsMatchSettle(settle)
                             },
                         }
                         if merit > 0 then
-                            payload.attachments[#payload.attachments + 1] = { config_id = 32, item_count = merit }
+                            payload.attachments[#payload.attachments + 1] = { config_id = 43, item_count = merit }
                         end
                         local ok_mail, mail_info = MailLogic.DealSystemMail(json.encode(payload))
                         if ok_mail and mail_info then

@@ -788,6 +788,10 @@
 ---@field public uids integer[]
 ---@field public mode_monster_tags PBMonsterTags
 ---@field public energy_paid_full table<integer, integer> @[精力] uid->开局实扣精力值(10=足额, 0~9=不足额实扣数; 无条目=非门票模式未扣; DS按此判定是否发放宝箱)
+---@field public uid_squad_id table<integer, integer> @[PVPVE] uid->逻辑小队编号(1..4)
+---@field public mode_rule_id string @[PVPVE] 规则表主键 "5001_1" / "5001_2"
+---@field public safebox_max_weight_map table<integer, integer> @[PVPVE] uid->乾坤匣安全箱最大负重(万分位: 50000/150000/320000)
+---@field public uid_solo_flag table<integer, integer> @[PVPVE] uid->是否纯独狼进局(1=独狼享团灭豁免与+15%正分补偿)
 
 
 ---@class PBPacketCmd
@@ -820,6 +824,15 @@
 ---@field public magic_item_exp table<integer, integer> @法器增加经验
 ---@field public digrams_cards_exp table<integer, integer> @八卦牌增加经验
 ---@field public space_ring_exp table<integer, integer> @空间戒指增加经验
+---@field public ghost_relic_durability table<integer, integer> @诡器耐久值
+---@field public ghost_relic_exp table<integer, integer> @诡器增加经验
+
+
+---@class PBGhostSettleChange
+---@field public ghost_uniqid integer
+---@field public life_cost integer @本次对局累计扣减阴寿
+---@field public death_cnt integer @阵亡次数
+---@field public capture_cnt integer @成功捕获次数
 
 
 ---@class PBInGameKillMonster
@@ -879,10 +892,20 @@
 ---@field public game_consume_items table<integer, integer> @局内消耗的道具(局内道具id -> 数量, 局内id局外无配置, 仅用于任务埋点88)
 ---@field public ghost_king_kills table<integer, integer> @局内击杀鬼王统计(鬼王id -> 击杀次数, 竞速榜按鬼王分榜用)
 ---@field public mode_tags integer[] @本局生效的词条ID列表(开局时实际生效的词条, 未开词条为空; 竞速榜难度分=ΣAllTag.tagscore)
+---@field public ghost_change PBGhostSettleChange @局末出战灵宠阴寿结算(12.A一次性落库)
 ---@field public guild_boss_team_dmg integer @宗门讨伐全队总直伤
 ---@field public guild_boss_score integer @宗门讨伐个人有效得分
 ---@field public guild_boss_break_cnt integer @宗门讨伐本局破盾管数
 ---@field public guild_boss_stay_sec integer @宗门讨伐有效参战时长(秒)
+---@field public pvp_kills integer @[PVPVE] 有效PVP击杀数（同目标每局最多2次）
+---@field public pvp_assists integer @[PVPVE] 有效PVP助攻数
+---@field public pvp_yangqi_breaks integer @[PVPVE] 成功破阳次数
+---@field public loot_value_from_pvp integer @[PVPVE] 从敌方战利品盒缴获估值
+---@field public squad_rank integer @[PVPVE] 小队名次
+---@field public is_solo_entry integer @[PVPVE] 是否纯独狼进局(1=是)
+---@field public durability_capped integer @[PVPVE] 单局耐久损耗是否触发封顶(1=是)
+---@field public pvp_net_booty_value integer @[PVPVE] 净带出战利品估值（剔除原带入装备与道具栏）
+---@field public safebox_bag PBBag @[PVPVE] 结算后独立回写局外乾坤匣物品（不混入BootyItems防双倍刷物）
 
 
 ---@class PBEnterCityReqCmd
@@ -1123,6 +1146,34 @@
 ---@field public settle_str string @结算字符串
 
 
+---@class PBGetDsUserBattleGhostReqCmd
+---@field public dsid integer
+---@field public quest_uid integer
+
+
+---@class PBGetDsUserBattleGhostRspCmd
+---@field public code integer
+---@field public error string
+---@field public dsid integer
+---@field public quest_uid integer
+---@field public battle_ghost PBGhostData
+---@field public relic_tags PBTag[] @宿主角色equip_schemes[11]诡器词条
+
+
+---@class PBDsGhostArenaSettleReqCmd
+---@field public dsid integer
+---@field public uid integer
+---@field public ticket_id integer
+---@field public winner integer @1=我方 2=敌方
+---@field public duration_ticks integer
+
+
+---@class PBDsGhostArenaSettleRspCmd
+---@field public code integer
+---@field public error string
+---@field public ticket_id integer
+
+
 ---@class PBGetDsUserGuildSkillReqCmd
 ---@field public dsid integer
 ---@field public quest_uid integer
@@ -1351,11 +1402,38 @@
 ---@field public uniqid integer @唯一ID
 ---@field public star_level integer @星级
 ---@field public exp integer @经验值
----@field public digrams_cards table<integer, PBItemData> @八卦牌
----@field public passive_skills PBSkill[] @被动技能
----@field public active_skills PBSkill[] @主动技能
+---@field public digrams_cards table<integer, PBItemData> @八卦牌(旧线保留字段)
+---@field public passive_skills PBSkill[] @被动技能(旧线保留字段)
+---@field public active_skills PBSkill[] @主动技能(旧线保留字段)
 ---@field public attrs PBAttribute[] @属性
----@field public nature integer @性格
+---@field public nature integer @性格(0..47)
+---@field public quality integer @品阶(1凡..7不朽)
+---@field public life integer @当前阴寿
+---@field public max_life integer @阴寿上限
+---@field public trade_cnt integer @剩余可交易次数(1可交易/0绑定)
+---@field public is_locked boolean @防误删加锁标记
+---@field public nick_name string @自定义昵称
+---@field public skin_id integer @当前穿戴皮肤ID(0=原皮)
+---@field public unlocked_passive_slots integer @当前被动槽位上限(常规6..18,变异8..20)
+---@field public inherit_rates PBGhostInheritRates @四项独立万分比继承率
+---@field public pet_passives PBGhostPassiveSkill[] @已打被动技能书列表
+---@field public equipped_active_skills integer[] @已装备主动技ID(<=5)
+---@field public pet_state integer @0空闲/1出战/2养灵殿/3零寿休眠
+---@field public is_variant boolean @是否变异体(仅+2被动槽,不加资质)
+
+
+---@class PBGhostHallSlot
+---@field public slot_id integer @1..6
+---@field public ghost_uniqid integer @0=空席
+---@field public mode integer @0静置/1温养回寿/2夜游差遣
+---@field public start_ts integer @开始时间戳(秒)
+---@field public last_settle_ts integer @上次温养结算时间戳(秒)
+---@field public patrol_end_ts integer @夜游结束时间戳(秒)
+---@field public patrol_tier_idx integer @1=4h/2=8h/3=12h
+---@field public daily_healed integer @当日已温养回寿点数
+---@field public daily_incense integer @当日是否已点聚阴香(0/1)
+---@field public daily_reset_ymd integer @自然日YYYYMMDD
+---@field public incense_end_ts integer @聚阴香4h翻倍结束时间戳(秒)
 
 
 ---@class PBGhostImage
@@ -1377,6 +1455,11 @@
 ---@field public ghost_list table<integer, PBGhostData> @有key则覆盖
 ---@field public ghost_image_list table<integer, PBGhostImage> @有key则覆盖
 ---@field public mode_monster_tags table<integer, PBMonsterTags>
+---@field public bag_capacity integer @灵宠背包容量(默认4,最高32)
+---@field public expand_lv integer @已扩容次数(0..15)
+---@field public del_ghost_uniqids integer[] @增量删除通知ID列表
+---@field public gallery_slots table<integer, PBGhostHallSlot> @养灵殿6席位
+---@field public unlocked_gallery_slot integer @已解锁席位数量(初始1,最高6)
 
 
 ---@class PBGourd
@@ -1476,6 +1559,452 @@
 ---@field public uid integer
 ---@field public mode_difficulty_id integer
 ---@field public now_tags PBMonsterTags
+
+
+---@class PBGhostSetBattleReqCmd
+---@field public uid integer
+---@field public ghost_uniqid integer
+
+
+---@class PBGhostSetBattleRspCmd
+---@field public code integer
+---@field public error string
+---@field public battle_ghost_uniqid integer
+---@field public battle_ghost_id integer
+
+
+---@class PBGhostFeedQualityReqCmd
+---@field public uid integer
+---@field public main_uniqid integer
+---@field public food_uniqids integer[] @背包副宠ID
+---@field public urn_uniqids integer[] @仓库封灵魂瓮ID
+
+
+---@class PBGhostFeedQualityRspCmd
+---@field public code integer
+---@field public error string
+---@field public main_ghost PBGhostData
+
+
+---@class PBGhostFuseReqCmd
+---@field public uid integer
+---@field public main_uniqid integer
+---@field public sub_uniqid integer
+
+
+---@class PBGhostFuseRspCmd
+---@field public code integer
+---@field public error string
+---@field public main_ghost PBGhostData
+
+
+---@class PBGhostLearnSkillBookReqCmd
+---@field public uid integer
+---@field public ghost_uniqid integer
+---@field public book_item_id integer @技能书ID(95011..95227)
+---@field public lock_slot_indices integer[] @临时锁定槽位索引(0起,<=5格)
+
+
+---@class PBGhostLearnSkillBookRspCmd
+---@field public code integer
+---@field public error string
+---@field public ghost PBGhostData
+---@field public replaced_slot integer @-1=新增,否则为覆盖槽位索引
+
+
+---@class PBGhostRestoreLifeReqCmd
+---@field public uid integer
+---@field public ghost_uniqid integer
+---@field public item_id integer @延寿丹ID(34201..34210)
+---@field public item_count integer
+
+
+---@class PBGhostRestoreLifeRspCmd
+---@field public code integer
+---@field public error string
+---@field public ghost PBGhostData
+
+
+---@class PBGhostDecomposeReqCmd
+---@field public uid integer
+---@field public ghost_uniqids integer[]
+---@field public urn_uniqids integer[]
+
+
+---@class PBGhostDecomposeRspCmd
+---@field public code integer
+---@field public error string
+---@field public rewards table<integer, integer>
+
+
+---@class PBGhostLockOrRenameReqCmd
+---@field public uid integer
+---@field public ghost_uniqid integer
+---@field public op integer
+---@field public is_locked boolean
+---@field public nick_name string
+
+
+---@class PBGhostLockOrRenameRspCmd
+---@field public code integer
+---@field public error string
+---@field public ghost PBGhostData
+
+
+---@class PBGhostExpandBagReqCmd
+---@field public uid integer
+
+
+---@class PBGhostExpandBagRspCmd
+---@field public code integer
+---@field public error string
+---@field public bag_capacity integer
+---@field public expand_lv integer
+
+
+---@class PBGhostGalleryOpReqCmd
+---@field public uid integer
+---@field public op integer
+---@field public slot_id integer
+---@field public ghost_uniqid integer
+---@field public patrol_tier_idx integer @1=4h/2=8h/3=12h
+
+
+---@class PBGhostGalleryOpRspCmd
+---@field public code integer
+---@field public error string
+---@field public unlocked_gallery_slot integer
+---@field public slots table<integer, PBGhostHallSlot>
+---@field public rewards table<integer, integer>
+---@field public updated_ghosts PBGhostData[]
+
+
+---@class PBGhostSealToUrnReqCmd
+---@field public uid integer
+---@field public ghost_uniqid integer
+
+
+---@class PBGhostSealToUrnRspCmd
+---@field public code integer
+---@field public error string
+---@field public removed_ghost_id integer
+---@field public urn_item PBItemData
+
+
+---@class PBGhostActiveSkillSwitchReqCmd
+---@field public uid integer
+---@field public ghost_uniqid integer
+---@field public skill_ids integer[]
+
+
+---@class PBGhostActiveSkillSwitchRspCmd
+---@field public code integer
+---@field public error string
+---@field public ghost PBGhostData
+
+
+---@class PBGhostMergeBookReqCmd
+---@field public uid integer
+---@field public book_counts table<integer, integer> @item_id -> 投入数量(总数须=10且同tier∈[1..6])
+
+
+---@class PBGhostMergeBookRspCmd
+---@field public code integer
+---@field public error string
+---@field public new_book_item_id integer
+---@field public cost_coin_32 integer
+
+
+---@class PBArenaPieceInst
+---@field public inst_id integer @Run内唯一实例ID
+---@field public piece_id integer @GhostArenaPiece.id (1001..2013)
+---@field public star integer @1..3
+---@field public row integer @0..3 (-1=盘外暂存备战槽)
+---@field public col integer @0..5 (备战槽时存槽位索引0..3)
+---@field public rot integer @0..3 (顺时针90°旋转次数)
+---@field public stacks integer @v2.0: 浊煞内丹养丹层数(0..6)
+---@field public absorbed_json string @v2.0: 浊煞内丹已吞噬尸料属性JSON
+
+
+---@class PBArenaPetSlot
+---@field public ghost_uniqid integer @0=新手体验游魂
+---@field public config_id integer @1017000..1017014
+---@field public row integer @0..3
+---@field public col integer @0..3
+---@field public slot_idx integer @v2.0: 3D 6战术位(0..2前排, 3..5后排)
+---@field public is_core boolean @v2.0: 是否阵眼主将
+
+
+---@class PBArenaShopItem
+---@field public slot_idx integer @0..3
+---@field public piece_id integer @0=已售出
+---@field public cost integer
+---@field public locked boolean
+---@field public is_black_market boolean @v2.0: 黑市半价货(附带不可售业障死灰)
+
+
+---@class PBArenaRunState
+---@field public run_id integer
+---@field public round integer
+---@field public wins integer
+---@field public lives integer
+---@field public gold integer
+---@field public unlock_mask integer @v2.0: 24-bit 6×4 掩码 (bit = row*6 + col)
+---@field public pending_expand integer @本轮待点亮外圈格数
+---@field public weekly_affix_id integer @本周天时词缀 (301..303)
+---@field public pets PBArenaPetSlot[]
+---@field public pieces PBArenaPieceInst[]
+---@field public shop PBArenaShopItem[]
+---@field public talent_id integer @开局阴司秘卷 (101..106)
+---@field public mid_event_id integer @第3轮幽冥奇遇 (201..206)
+---@field public mid_event_done boolean
+---@field public pending_choices integer[] @待选3选1候选ID(秘卷/奇遇/藏宝阁)
+---@field public core_slot integer @v2.0: 阵眼主将所在3D槽位(0..5)
+---@field public talisman_id integer @v2.0: 御主锦囊符(1定身符/2霹雳弹/3回春符)
+---@field public active_wish integer @v2.0: 香火祈愿(0无/1..6流派/7法宝/8尸料)
+---@field public streak integer @v2.0: 连胜(+) / 连败(-)
+---@field public free_refresh integer @v2.0: 免费刷新剩余次数
+---@field public in_endless boolean @v2.0: 是否已踏入无尽论道 R6-R8
+---@field public treasure_done boolean @v2.0: R4 阴司藏宝阁是否已选
+---@field public free_rerolls_left integer @v2.0: 今日剩余0战免费重开次数(/2)
+---@field public pending_r5_choice boolean @v2.0: 5胜封尊等待玩家二选一(见好就收/进无尽)
+---@field public endless_stage integer @v2.0: 无尽独立场次(0=未进无尽, 1..3=R6/R7/R8)
+
+
+---@class PBArenaReplayFrame
+---@field public tick integer @200ms 步长
+---@field public ev_type integer @1..11
+---@field public src_idx integer @0..5 (0..2我方,3..5敌方)
+---@field public dst_idx integer
+---@field public val integer
+
+
+---@class PBArenaReplayRecord
+---@field public replay_id integer
+---@field public ts integer
+---@field public round integer
+---@field public winner integer @1=我方 2=敌方
+---@field public duration_ticks integer
+---@field public opp_name string
+---@field public my_pets PBArenaPetSlot[]
+---@field public opp_pets PBArenaPetSlot[]
+---@field public frames PBArenaReplayFrame[]
+
+
+---@class PBGhostArenaInfoReqCmd
+---@field public uid integer
+
+
+---@class PBGhostArenaInfoRspCmd
+---@field public code integer
+---@field public error string
+---@field public enabled boolean
+---@field public score integer
+---@field public daily_reward_used integer @今日已领日常奖励局数(/3)
+---@field public weekly_affix_id integer
+---@field public run_state PBArenaRunState
+
+
+---@class PBGhostArenaStartRunReqCmd
+---@field public uid integer
+---@field public pet_uniqids integer[] @长度<=3, 空缺传0补体验游魂
+---@field public pet_slots integer[] @v2.0: 对应3D 6战术位(0..5)
+---@field public core_slot integer @v2.0: 阵眼主将槽位(0..5)
+
+
+---@class PBGhostArenaStartRunRspCmd
+---@field public code integer
+---@field public error string
+---@field public run_state PBArenaRunState
+
+
+---@class PBGhostArenaShopOpReqCmd
+---@field public uid integer
+---@field public op integer
+---@field public arg1 integer @shop_slot / inst_id_low / cell_idx / affix_id
+---@field public arg2 integer @row / rot / partner_inst_id
+---@field public arg3 integer @col
+---@field public arg4 integer @rot
+---@field public inst_id integer
+---@field public inst_id_b integer
+
+
+---@class PBGhostArenaShopOpRspCmd
+---@field public code integer
+---@field public error string
+---@field public run_state PBArenaRunState
+---@field public settled_score_delta integer @op=11放弃结算时返回
+
+
+---@class PBArenaUnitMod
+---@field public slot_idx integer @0..2我方, 3..5敌方
+---@field public config_id integer @1017000..1017014
+---@field public row integer
+---@field public col integer
+---@field public quality integer
+---@field public is_variant boolean
+---@field public max_hp integer
+---@field public atk integer
+---@field public armor integer
+---@field public atk_spd_pm integer @万分比(10000=1.0x)
+---@field public init_shield integer
+---@field public reflect_pm integer
+---@field public lifesteal_pm integer
+---@field public heal_in_pm integer
+---@field public dmg_down_pm integer
+---@field public cc_red_pm integer
+---@field public cd_red_pm integer
+---@field public revive_cnt integer
+---@field public revive_hp_pm integer
+---@field public thunder_pct integer
+---@field public thunder_period_ms integer
+---@field public poison_stacks integer
+---@field public poison_dps_pm integer
+---@field public heal_pct integer
+---@field public heal_period_ms integer
+---@field public bind_ms integer
+---@field public silence_ms integer
+---@field public on_skill_heal_pm integer
+---@field public on_skill_shield_pm integer
+---@field public on_skill_thunder_pm integer
+---@field public def_flat integer @防御力
+---@field public armor_piercing integer @固定破甲
+---@field public armor_ignore integer @护甲穿透(%)
+---@field public crit_prob integer @攻击暴击率(%)
+---@field public crit_dmg integer @攻击爆伤(%)
+---@field public crit_res integer @暴击抗性(%)
+---@field public crit_dmg_res integer @暴伤减免(%)
+---@field public wx_atk integer @全属性攻击
+---@field public wx_def integer @全属性防御
+---@field public final_pct integer @全伤害加成(%)
+---@field public taken_pct integer @受到伤害(%)
+---@field public taken_enemy_pct integer @敌方受到伤害(%)
+---@field public exec_pct integer @半血斩杀(%)
+---@field public hp_regen_pm integer @生命回复万分比/秒
+---@field public damage_share_pm integer @锁魂玄铁链伤害分摊万分比(2200=22%)
+---@field public is_core boolean @是否阵眼主将
+---@field public race_id integer @种族ID(1鬼/2尸/3恶/4怪/5魔/6妖)
+---@field public personality_id integer @性格ID(0..47)
+---@field public start_hp_loss_pct integer @v2.0: 阵眼开场自扣生命上限百分比(如断头闸刀30/尸王玺20)
+---@field public has_revive6_ramp boolean @v2.0: 还魂续命6件每5s叠加+10%全伤害加成(上限6层)
+
+
+---@class PBArenaBattleTicket
+---@field public ticket_id integer
+---@field public uid integer
+---@field public run_id integer
+---@field public round integer
+---@field public max_duration_sec integer
+---@field public frenzy_start_sec integer
+---@field public frenzy_dmg_per_sec integer
+---@field public opp_name string
+---@field public my_units PBArenaUnitMod[]
+---@field public opp_units PBArenaUnitMod[]
+---@field public sign_ts integer
+---@field public is_public_stage boolean @v13.1: true=主城中心公开大台槽#0
+---@field public bet_prep_sec integer @v13.1: 公开大台亮相押注倒计时(默认15s)
+---@field public talisman_id integer @御主锦囊符(1定身符/2霹雳弹/3回春符)
+---@field public extra_talisman_casts integer @天师法阵4件额外施放次数
+---@field public qi_speed_pm integer @灵气蓄气速率万分比(10000=1.0x)
+---@field public fabao_dmg_mult_pm integer @法宝伤盾倍率万分比(10000=1.0x)
+---@field public artifacts_json string @已激活法宝触发参数JSON数组
+---@field public opp_artifacts_json string @敌方已激活法宝触发参数JSON数组
+---@field public opp_fabao_dmg_mult_pm integer @敌方法宝伤盾倍率万分比
+---@field public opp_talisman_id integer @敌方御主锦囊符(1定身符/2霹雳弹/3回春符)
+---@field public opp_extra_talisman_casts integer @敌方天师法阵4件额外施放次数
+---@field public opp_qi_speed_pm integer @敌方灵气蓄气速率万分比
+
+
+---@class PBGhostArenaBattleRoundReqCmd
+---@field public uid integer
+
+
+---@class PBGhostArenaBattleRoundRspCmd
+---@field public code integer
+---@field public error string
+---@field public run_finished boolean
+---@field public score_delta integer
+---@field public rewards table<integer, integer>
+---@field public replay PBArenaReplayRecord
+---@field public run_state PBArenaRunState
+---@field public battle_ticket PBArenaBattleTicket @v13: 主城DS权威开战一次性战票
+---@field public queued boolean @v13: 12槽满排队中
+---@field public queue_pos integer
+
+
+---@class PBGhostArenaSettleSyncCmd
+---@field public code integer
+---@field public run_finished boolean
+---@field public score_delta integer
+---@field public rewards table<integer, integer>
+---@field public replay PBArenaReplayRecord
+---@field public run_state PBArenaRunState
+
+
+---@class PBGhostArenaReplayReqCmd
+---@field public uid integer
+---@field public replay_id integer @0=列表摘要
+
+
+---@class PBGhostArenaReplayRspCmd
+---@field public code integer
+---@field public error string
+---@field public list PBArenaReplayRecord[]
+
+
+---@class PBArenaPublicStageInfo
+---@field public ticket_id integer
+---@field public host_uid integer
+---@field public host_name string
+---@field public opp_name string
+---@field public round integer
+---@field public phase integer @0=空闲 1=押注亮相期 2=战斗中
+---@field public bet_close_ts integer
+---@field public pool_side1 integer
+---@field public pool_side2 integer
+---@field public bettor_cnt_1 integer
+---@field public bettor_cnt_2 integer
+---@field public my_bet_side integer @0=未押 1=红方(擂主) 2=蓝方(对手)
+---@field public my_bet_amount integer
+---@field public my_units PBArenaUnitMod[]
+---@field public opp_units PBArenaUnitMod[]
+---@field public daily_bet_used integer
+---@field public daily_net_profit integer
+
+
+---@class PBGhostArenaPublicStageReqCmd
+---@field public uid integer
+
+
+---@class PBGhostArenaPublicStageRspCmd
+---@field public code integer
+---@field public error string
+---@field public bet_enabled boolean
+---@field public stage_info PBArenaPublicStageInfo
+
+
+---@class PBGhostArenaPlaceBetReqCmd
+---@field public uid integer
+---@field public ticket_id integer
+---@field public side integer @1=红方(擂主) 2=蓝方(对手)
+---@field public tier integer @1/2/3
+
+
+---@class PBGhostArenaPlaceBetRspCmd
+---@field public code integer
+---@field public error string
+---@field public amount integer
+---@field public stage_info PBArenaPublicStageInfo
+
+
+---@class PBGhostArenaBetSettleSyncCmd
+---@field public ticket_id integer
+---@field public winner integer
+---@field public bet_side integer
+---@field public bet_amount integer
+---@field public payout integer
+---@field public host_cheer_bonus integer
+---@field public refunded boolean
 
 
 ---@class PBGodImage
@@ -1605,6 +2134,7 @@
 ---@class PBGradePlayerData
 ---@field public cur_season_id integer
 ---@field public grade_infos table<integer, PBGradeInfo>
+---@field public pvpve_grade_infos table<integer, PBGradeInfo> @PVPVE 独立段位（双场共用，物理隔离 PVE）
 
 
 ---@class PBGetGradeDataReqCmd
@@ -1622,6 +2152,7 @@
 ---@class PBGetGradeRewardReqCmd
 ---@field public uid integer
 ---@field public level_ids integer[]
+---@field public mode_type integer @0=PVE主线, 1=PVPVE
 
 
 ---@class PBGetGradeRewardRspCmd
@@ -2189,6 +2720,48 @@
 ---@field public ability_tag PBTag[] @能力词条
 
 
+---@class PBGhostRelic
+---@field public cur_durability integer @当前耐久度
+---@field public strong_value integer @当前坚固值
+---@field public tabooword_id integer @讳字id
+---@field public light_cnt integer @开光次数
+---@field public repair_strong_cnt integer @修理坚固值次数
+---@field public tags PBTag[] @随机词条id (AllTag 200001..200017)
+---@field public ability_tag PBTag[] @预留能力词条
+
+
+---@class PBGhostPassiveSkill
+---@field public book_item_id integer @对应技能书ID (95011..95227)
+---@field public attr_group integer @属性组推导值
+---@field public tier integer @品质档(1灰..7粉)
+
+
+---@class PBGhostInheritRates
+---@field public health_rate integer @生命继承率
+---@field public atk_rate integer @攻击继承率
+---@field public yangqi_rate integer @阳气(削韧)继承率
+---@field public def_rate integer @正气防御继承率
+
+
+---@class PBSealedGhost
+---@field public config_id integer @灵宠模板ID(1017000..1017014)
+---@field public uniqid integer @原灵宠唯一ID
+---@field public quality integer @品阶(1凡..7不朽)
+---@field public life integer @当前阴寿
+---@field public max_life integer @阴寿上限
+---@field public trade_cnt integer @剩余可交易次数
+---@field public is_locked boolean @是否锁定
+---@field public nick_name string @昵称
+---@field public skin_id integer @封灵时强制清零为0
+---@field public nature integer @性格ID(0..47)
+---@field public unlocked_passive_slots integer @已解锁被动槽位
+---@field public inherit_rates PBGhostInheritRates @四项继承率
+---@field public pet_passives PBGhostPassiveSkill[] @已打被动技能列表
+---@field public equipped_active_skills integer[] @已装备主动技ID
+---@field public is_variant boolean @是否变异灵宠(仅+2被动槽不加资质)
+---@field public exp integer @当前品阶经验
+
+
 ---@class PBAntique
 ---@field public quality integer @品质
 ---@field public price PBCoin @价格
@@ -2212,6 +2785,8 @@
 ---@field public diagrams_item PBDiagramsCard
 ---@field public antique_item PBAntique
 ---@field public space_ring PBSpaceRing
+---@field public sealed_ghost PBSealedGhost @封灵魂瓮(882001..882005)
+---@field public ghost_relic PBGhostRelic @诡器新装备(640001..640006)
 
 
 ---@class PBItemData
@@ -2311,6 +2886,7 @@
 ---@field public space_ring_image table<integer, PBImage> @空间戒指图鉴		有key则执行覆盖
 ---@field public item_wear_skin table<integer, integer> @道具皮肤佩戴
 ---@field public composite_formula table<integer, integer> @合成配方
+---@field public ghost_relic_image table<integer, PBImage> @诡器图鉴 有key则执行覆盖
 
 
 ---@class PBAntiqueShowcaseData
@@ -2754,6 +3330,104 @@
 ---@field public vitality_type integer @回显点数类型
 ---@field public award_ids integer[] @本次领取成功的档位id
 ---@field public total_vitality integer @领取后的该类型累计点数
+
+
+---@class PBPvpveStartMatchReqCmd
+---@field public uid integer
+---@field public chapter integer @固定 5001
+---@field public difficulty integer @1=普通场(5001_1), 2=高级场(5001_2)
+---@field public allow_fill integer @1=允许补齐, 0=不补齐(独狼/双排)
+---@field public roomid integer @0=未建房由服务端自动建1人隐式房
+
+
+---@class PBPvpveStartMatchRspCmd
+---@field public code integer
+---@field public error string
+---@field public ticket_id string
+---@field public pool_id string @"5001_1" / "5001_2"
+---@field public is_newbie_pool integer @1=新手保护软池
+---@field public roomid integer @实际绑定的大厅房间 ID
+
+
+---@class PBPvpveCancelMatchReqCmd
+---@field public uid integer
+---@field public roomid integer
+
+
+---@class PBPvpveCancelMatchRspCmd
+---@field public code integer
+---@field public error string
+
+
+---@class PBPvpveMatchStateSyncCmd
+---@field public state integer
+---@field public pool_id string
+---@field public wait_sec integer
+---@field public countdown_sec integer
+---@field public match_id integer
+---@field public squad_id integer
+---@field public reason string
+---@field public queue_hint string
+
+
+---@class PBPvpveGetMatchInfoReqCmd
+---@field public uid integer
+
+
+---@class PBPvpveGetMatchInfoRspCmd
+---@field public code integer
+---@field public error string
+---@field public is_open integer
+---@field public next_open_ts integer
+---@field public stop_match_ts integer
+---@field public cur_state integer
+---@field public pool_id string
+---@field public match_id integer
+---@field public pvpve_grade_score integer
+---@field public pvpve_matches_played integer
+
+
+---@class PBPvpveSafeBoxTierInfo
+---@field public tier_id integer @0=基础, 1=典藏, 2=镇魂
+---@field public max_weight integer @万分位负重(100000=10斤)
+---@field public unlocked integer @1=已解锁未过期, 0=未解锁或已过期
+---@field public expire_ts integer @到期unix秒(0=永久)
+
+
+---@class PBPvpveSafeBoxInfoReqCmd
+---@field public uid integer
+
+
+---@class PBPvpveSafeBoxInfoRspCmd
+---@field public code integer
+---@field public error string
+---@field public active_tier integer
+---@field public max_weight integer
+---@field public used_weight integer
+---@field public is_overweight_readonly integer @1=过期/超重只出不进
+---@field public tiers PBPvpveSafeBoxTierInfo[]
+---@field public items PBItemData[]
+
+
+---@class PBPvpveSafeBoxOpReqCmd
+---@field public uid integer
+---@field public op_type integer
+---@field public src_bag string @"Cangku" / "Consume"
+---@field public src_pos integer
+---@field public count integer
+---@field public target_tier integer
+
+
+---@class PBPvpveSafeBoxOpRspCmd
+---@field public code integer
+---@field public error string
+---@field public op_type integer
+---@field public active_tier integer
+---@field public max_weight integer
+---@field public used_weight integer
+---@field public is_overweight_readonly integer
+---@field public tiers PBPvpveSafeBoxTierInfo[]
+---@field public items PBItemData[]
 
 
 ---@class RankItemData
@@ -4350,6 +5024,9 @@
 ---@field public guild_badge_char string
 ---@field public guild_duty integer
 ---@field public guild_show_uid integer
+---@field public safebox_active_tier integer @[PVPVE] 乾坤匣当前启用档位(0/1/2)
+---@field public safebox_expire_ts table<integer, integer> @[PVPVE] 档位到期时间戳(unix秒, key=1/2)
+---@field public safebox_bag PBBag @[PVPVE] 局外乾坤匣独立持久背包(纯负重无限滚动)
 ---@field public guild_badge_frame_id integer @V11.2: 宗门多形态宗印边框ID
 
 
@@ -4793,6 +5470,7 @@
 ---@field City City
 ---@field Friend Friend
 ---@field Ghost Ghost
+---@field GhostArena GhostArena
 ---@field Gods Gods
 ---@field Grade Grade
 ---@field GuildProxy GuildProxy
@@ -4804,6 +5482,7 @@
 ---@field MatchProxy MatchProxy
 ---@field Mission Mission
 ---@field NewBag NewBag
+---@field PvpveMatch PvpveMatch
 ---@field Rank Rank
 ---@field Role Role
 ---@field Room Room
@@ -4902,6 +5581,10 @@
 ---@field Nodemgr Nodemgr
 
 
+---@class pvpvematchmgr_scripts
+---@field PVPVEMatchMgr PVPVEMatchMgr
+
+
 ---@class roommgr_scripts
 ---@field Roommgr Roommgr
 
@@ -4974,8 +5657,15 @@
 ---@field GameModeBoss GameModeBoss_cfg[]
 ---@field GamePropUpLv GamePropUpLv_cfg[]
 ---@field GameTagPool GameTagPool_cfg[]
+---@field GhostArenaAffix GhostArenaAffix_cfg[]
+---@field GhostArenaBot GhostArenaBot_cfg[]
+---@field GhostArenaPiece GhostArenaPiece_cfg[]
+---@field GhostArenaReward GhostArenaReward_cfg[]
+---@field GhostBagExpansion GhostBagExpansion_cfg[]
 ---@field GhostEquipmentUpLv GhostEquipmentUpLv_cfg[]
 ---@field GhostInfo GhostInfo_cfg[]
+---@field GhostPersonality GhostPersonality_cfg[]
+---@field GhostTierRule GhostTierRule_cfg[]
 ---@field GhostUpLv GhostUpLv_cfg[]
 ---@field GodLevel GodLevel_cfg[]
 ---@field GodList GodList_cfg[]
@@ -4989,6 +5679,7 @@
 ---@field GuildDivinationConfig GuildDivinationConfig_cfg[]
 ---@field GuildDonateConfig GuildDonateConfig_cfg[]
 ---@field GuildShopConfig GuildShopConfig_cfg[]
+---@field GuildSkillConfig GuildSkillConfig_cfg[]
 ---@field GuildWarDeployConfig GuildWarDeployConfig_cfg[]
 ---@field GuildWarScaleConfig GuildWarScaleConfig_cfg[]
 ---@field HumanRole HumanRole_cfg[]
@@ -5020,6 +5711,7 @@
 ---@field RechargeStoreConfig RechargeStoreConfig_cfg[]
 ---@field RoleLvAward RoleLvAward_cfg[]
 ---@field RoleUpLv RoleUpLv_cfg[]
+---@field SafeBoxExpansion SafeBoxExpansion_cfg[]
 ---@field Season Season_cfg[]
 ---@field SeasonPassShop SeasonPassShop_cfg[]
 ---@field SeasonPassShopItem SeasonPassShopItem_cfg[]

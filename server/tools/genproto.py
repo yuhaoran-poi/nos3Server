@@ -133,8 +133,8 @@ namespace CommonNetCmd
 '''
 
 ######################TEMPLATE END#######################
-special_file_list=["common","team","room","guild","guild_war","chat","city","bag","item","role","ghost","itemimage","friend","mail","shop","gods","grade","trade","bill","mission","seasonpass","auction"]
-user_file_list=["team","room","guild","guild_war","chat","city","bag","item","role","ghost","itemimage","friend","mail","shop","gods","grade","trade","bill","mission","seasonpass","auction"]
+special_file_list=["common","team","room","guild","guild_war","chat","city","bag","item","role","ghost","ghost_arena","itemimage","friend","mail","shop","gods","grade","trade","bill","mission","seasonpass","auction","pvpve_match"]
+user_file_list=["team","room","guild","guild_war","chat","city","bag","item","role","ghost","ghost_arena","itemimage","friend","mail","shop","gods","grade","trade","bill","mission","seasonpass","auction","pvpve_match"]
 CommonNetUE = "./proto_out"
 LuaPB = ""
 

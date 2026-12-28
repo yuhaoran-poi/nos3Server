@@ -26,6 +26,20 @@ end
 -- 客户端消息请求
 -- 房主发起匹配请求
 function MatchProxy.PBMatchReqCmd(req)
+    if context.match_id then
+        context.R2C(CmdCode.PBMatchRspCmd, {
+            code = ErrorCode.PvpveAlreadyInQueue,
+            error = "你已在 PVPVE 对局中",
+        }, req)
+        return ErrorCode.PvpveAlreadyInQueue
+    end
+    if context.lock_item_role == 1 then
+        context.R2C(CmdCode.PBMatchRspCmd, {
+            code = ErrorCode.LockItemRole,
+            error = "当前正在匹配或锁定中",
+        }, req)
+        return ErrorCode.LockItemRole
+    end
     local DB = scripts.UserModel.Get()
     local match_info = DB.match_info
     if match_info.room_id ~= 0 then

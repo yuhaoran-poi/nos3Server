@@ -32,6 +32,7 @@ message PBGradePlayerData
 {
 	int32 cur_season_id	= 1;
 	map<int32, PBGradeInfo> grade_infos	= 2;
+	map<int32, PBGradeInfo> pvpve_grade_infos	= 3; // PVPVE 独立段位（双场共用，物理隔离 PVE）
 }
 
 // 获取段位数据
@@ -55,6 +56,7 @@ message PBGetGradeRewardReqCmd
 	int64 uid	= 1;
 	//int32 grade_id	= 2;
 	repeated int32 level_ids	= 3;
+	int32 mode_type	= 4; // 0=PVE主线, 1=PVPVE
 }
 
 message PBGetGradeRewardRspCmd

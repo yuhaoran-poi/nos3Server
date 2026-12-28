@@ -14,3 +14,8 @@ local context = {
 }
 
 setup(context, "guildnamemgr")
+
+moon.shutdown(function()
+    moon.info("[service_guildnamemgr] shutting down")
+    moon.quit()
+end)

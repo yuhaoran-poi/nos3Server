@@ -324,9 +324,15 @@ local defaultPBGuildInfoDB = {
     restore_list = {},
     last_badge_modify_day = 0,
     last_transfer_week_id = 0,
-    pending_transfer = nil,
+    pending_transfer = {},
     exp_overflow = 0,
     notice = "",
+    recruit_notice = "",
+    supply_stipend_tier = 0,
+    divination_day_id = 0,
+    divination_resonance_pts = 0,
+    war_tier = 0,
+    appraise_shelf = {},
     buildings = { [1] = 1, [2] = 1, [3] = 1, [4] = 1, [5] = 1 },
     boss_week = {
         week_id = 0,
@@ -404,6 +410,13 @@ local defaultPBUserGuildExtDB = {
     boss_joined_this_week = false,
     week_personal_active = 0,
     week_chest_mask = 0,
+    daily_exp_contrib_used = 0,
+    team_assist_cnt_today = 0,
+    team_assist_earned_today = 0,
+    divination_free_used = 0,
+    divination_paid_used = 0,
+    divination_resonance_mask = 0,
+    supply_claimed_today = false,
 }
 
 ---@return PBGuildInfoDB
@@ -457,7 +470,7 @@ function GuildDef.EnsureGuildInfoDefaults(info, now_ts)
             info.buildings[b] = (b == 1 and info.level and info.level >= 1) and info.level or 1
         end
     end
-    info.level = info.buildings[1]
+    info.level = math.max(1, info.level or info.buildings[1] or 1)
     if not info.member_max_num or info.member_max_num < 30 then
         info.member_max_num = GuildDef.GetMainHallMaxMembers(info.level)
     end

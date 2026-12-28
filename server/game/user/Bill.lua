@@ -900,7 +900,8 @@ function Bill.PBApplyBillOrderReqCmd(req)
     -- -- 参数验证
     if not req.msg.bill_id
         or not req.msg.bill_num
-        or req.msg.bill_num <= 0 then
+        or req.msg.bill_num <= 0
+        or req.msg.bill_num > 99 then
         return context.S2C(context.net_id, CmdCode.PBApplyBillOrderRspCmd, {
             code = ErrorCode.ParamInvalid,
             error = "无效请求参数",
@@ -924,6 +925,18 @@ function Bill.PBApplyBillOrderReqCmd(req)
     end
 
     local mem_order_info = Bill.GetCurrentOrder()
+    if bills.on_order_id > 0 and not mem_order_info then
+        -- 自愈：DB 残留 on_order_id 但内存无快照时从数据库重载，避免整会话永久无法充值
+        local ok_ld, reloaded = pcall(Database.loadbillorder, context.addr_db_user, bills.on_order_id)
+        if ok_ld and reloaded and reloaded.uid == context.uid then
+            if is_terminal_bill_state(reloaded.state) then
+                clear_matching_order_pointer(bills.on_order_id, bills, true)
+            else
+                Bill.SetCurrentOrder(reloaded, nil)
+                mem_order_info = reloaded
+            end
+        end
+    end
     if bills.on_order_id > 0 or mem_order_info then
         if bills.on_order_id <= 0 or not mem_order_info or mem_order_info.orderid ~= bills.on_order_id then
             local conflict_orderid = bills.on_order_id > 0 and bills.on_order_id or mem_order_info.orderid
@@ -960,7 +973,7 @@ function Bill.PBApplyBillOrderReqCmd(req)
                                     -- 超时10分钟: 释放指针让玩家可下新单.
                                     -- 必须同时从billmgr名单摘除, 否则老单随后Succeeded时
                                     -- OnBillPaid会因指针已指向新单而miss, 玩家付了钱当场不到账
-                                    clear_matching_order_pointer(target_orderid, bills, false)
+                                    clear_matching_order_pointer(target_orderid, bills, true)
                                     clusterd.send(3999, "billmgr", "Billmgr.DelBill", target_orderid)
                                 end
                             end
@@ -1056,12 +1069,15 @@ function Bill.PBApplyBillOrderReqCmd(req)
     local steamid = tonumber(query_res.user_attr[ProtoEnum.UserAttrType.plateform_id])
     local amount = req.msg.bill_num * bill_cfg.price
 
+    local user_attr = scripts.UserModel.GetUserAttr()
+    local is_demo_session = (user_attr and user_attr.is_demo == 1)
+    local effective_bill_demo = is_demo_session and 1 or 0
     local order_form = {
         key = serverconf.STEAM_CONF.order_key,
         orderid = res,
         steamid = steamid,
-        appid = serverconf.STEAM_CONF.appId,
-        itemcount = req.msg.bill_num,
+        appid = effective_bill_demo == 1 and serverconf.DEMO_APP_ID or serverconf.STEAM_CONF.appId,
+        itemcount = 1,
         language = serverconf.STEAM_CONF.language,
         currency = serverconf.STEAM_CONF.currency,
         ['itemid[0]'] = req.msg.bill_id,
@@ -1069,9 +1085,6 @@ function Bill.PBApplyBillOrderReqCmd(req)
         ['amount[0]'] = amount,
         ['description[0]'] = bill_cfg.description or "test bill",
     }
-    if req.msg.bill_demo and req.msg.bill_demo == 1 then
-        order_form.appid = serverconf.DEMO_APP_ID
-    end
     local use_url = serverconf.STEAM_CONF.create_order_url
     if serverconf.STEAM_CONF.is_sandbox and serverconf.STEAM_CONF.is_sandbox == 1 then
         use_url = serverconf.STEAM_CONF.sandbox_create_order_url
@@ -1116,10 +1129,10 @@ function Bill.PBApplyBillOrderReqCmd(req)
             create_ts = moon.time(),
             is_sanbox = serverconf.STEAM_CONF.is_sandbox or 0,
             state = BillDef.orderStatus.WAIT,
-            bill_demo = req.msg.bill_demo or 0,
+            bill_demo = effective_bill_demo,
         }
         local ret_rows = Database.addbillorder(context.addr_db_user, order_info)
-        if ret_rows <= 0 then
+        if not ret_rows or ret_rows <= 0 then
             return context.S2C(context.net_id, CmdCode.PBApplyBillOrderRspCmd, {
                 code = ErrorCode.AddOrderFailed,
                 error = "添加订单失败",
@@ -1165,6 +1178,17 @@ function Bill.PBCheckBillOrderReqCmd(req)
     end
 
     local cur_order_info = Bill.GetCurrentOrder(req.msg.on_order_id)
+    if (not cur_order_info) and bills.on_order_id == req.msg.on_order_id then
+        local ok_ld, reloaded = pcall(Database.loadbillorder, context.addr_db_user, bills.on_order_id)
+        if ok_ld and reloaded and reloaded.uid == context.uid then
+            if is_terminal_bill_state(reloaded.state) then
+                clear_matching_order_pointer(bills.on_order_id, bills, true)
+            else
+                Bill.SetCurrentOrder(reloaded, nil)
+                cur_order_info = reloaded
+            end
+        end
+    end
     if not cur_order_info
         or bills.on_order_id ~= req.msg.on_order_id then
         -- 指针不一致时保守返回订单不存在, 避免旧内存指针覆盖可信新单

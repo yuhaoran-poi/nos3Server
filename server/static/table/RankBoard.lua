@@ -33,7 +33,15 @@ return {
 [605] = { id=605,category=3,sub_id=625025,window=2,merge=1 },
 [606] = { id=606,category=3,sub_id=625024,window=2,merge=1 },
 [607] = { id=607,category=3,sub_id=625018,window=2,merge=1 },
+[701] = { id=701,category=4,sub_id=0,window=1,merge=1 },
+[702] = { id=702,category=4,sub_id=0,window=2,merge=1 },
 [801] = { id=801,category=5,sub_id=0,window=1,merge=2 },
 [901] = { id=901,category=6,sub_id=0,window=2,merge=2 },
+[1101] = { id=1101,category=7,sub_id=0,window=1,merge=2 },
+[1201] = { id=1201,category=7,sub_id=0,window=2,merge=2 },
+[1301] = { id=1301,category=8,sub_id=0,window=1,merge=2 },
+[1401] = { id=1401,category=8,sub_id=0,window=2,merge=2 },
+[1501] = { id=1501,category=9,sub_id=0,window=1,merge=2 },
+[1601] = { id=1601,category=9,sub_id=0,window=2,merge=1 },
 [1701] = { id=1701,category=10,sub_id=0,window=1,merge=2 }
 }

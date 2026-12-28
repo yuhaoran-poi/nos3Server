@@ -29,6 +29,7 @@ local defaultPBGradeShowInfo = {
 local defaultPBGradePlayerData = {
     cur_season_id = 0,
     grade_infos = {},
+    pvpve_grade_infos = {},
 }
 
 ---@return PBGradeData

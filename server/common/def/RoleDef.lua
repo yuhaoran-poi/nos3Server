@@ -7,6 +7,7 @@ local RoleDef = {
         MagicInfo = 3,
         DiagramsInfo = 4,
         SpaceRingInfo = 5,
+        GhostRelicInfo = 6,
     },
     RoleDefine = {
         RoleID = { Start = 1000000, End = 1000999 },
@@ -27,6 +28,7 @@ local RoleDef = {
         BaguaBase = 0,     -- 八卦槽位 = BaguaBase + UniqueItem.type5 (1~8: 乾巽坎艮坤震离兑)
         MagicItem = 9,     -- 法器槽
         SpaceRing = 10,    -- 空间戒指槽
+        GhostRelic = 11,   -- 诡器槽(灵宠系统新装备)
     },
     -- 装备分页规则(方案数量/解锁费用/初始解锁/槽位类型校验 全部走 LoadoutConfig 表):
     --   unlock: 0=初始解锁 1=需付费解锁; unlock_cost: map{coin_id: 数量}

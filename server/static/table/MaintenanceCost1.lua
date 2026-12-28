@@ -21,5 +21,11 @@ return {
 [15] = { id=15,type1=3,type2=6,cost={[1]=4167} },
 [16] = { id=16,type1=1,type2=7,cost={[1]=2083} },
 [17] = { id=17,type1=2,type2=7,cost={[1]=17500} },
-[18] = { id=18,type1=3,type2=7,cost={[1]=11667} }
+[18] = { id=18,type1=3,type2=7,cost={[1]=11667} },
+[19] = { id=19,type1=4,type2=2,cost={[1]=174} },
+[20] = { id=20,type1=4,type2=3,cost={[1]=446} },
+[21] = { id=21,type1=4,type2=4,cost={[1]=781} },
+[22] = { id=22,type1=4,type2=5,cost={[1]=1736} },
+[23] = { id=23,type1=4,type2=6,cost={[1]=4167} },
+[24] = { id=24,type1=4,type2=7,cost={[1]=11667} }
 }

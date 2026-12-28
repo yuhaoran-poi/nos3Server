@@ -552,8 +552,13 @@ function Auction.OnAuctionLogBuyMail(auction_log)
         return
     end
     local orig_trade_cnt = info.trade_cnt
+    local sealed_snap = type(item.special_info) == "table" and item.special_info.sealed_ghost
+    local orig_sealed_trade_cnt = type(sealed_snap) == "table" and sealed_snap.trade_cnt or nil
     if orig_trade_cnt > 0 then
         info.trade_cnt = orig_trade_cnt - 1
+    end
+    if type(sealed_snap) == "table" then
+        sealed_snap.trade_cnt = info.trade_cnt
     end
 
     local items_data = {}
@@ -562,6 +567,9 @@ function Auction.OnAuctionLogBuyMail(auction_log)
     local mail_ret = scripts.Mail.RecvImmediateMail(auction_cfg.shipments_email, {}, items_data, {})
     if mail_ret ~= true then
         info.trade_cnt = orig_trade_cnt
+        if type(sealed_snap) == "table" and orig_sealed_trade_cnt ~= nil then
+            sealed_snap.trade_cnt = orig_sealed_trade_cnt
+        end
         moon.error(string.format("OnAuctionLogBuyMail mail_ret false auction_log = %s", json.pretty_encode(auction_log)))
         return
     end
@@ -790,6 +798,13 @@ function Auction.PBAuctionSaleReqCmd(req)
             { code = ErrorCode.TradeCntNotEnough, error = "交易次数不足", uid = context.uid }, req.msg_context.stub_id)
     end
 
+    if item_data.special_info
+        and item_data.special_info.sealed_ghost
+        and item_data.special_info.sealed_ghost.is_locked then
+        return context.S2C(context.net_id, CmdCode["PBAuctionSaleRspCmd"],
+            { code = ErrorCode.GhostLocked, error = "封灵魂瓮已锁定", uid = context.uid }, req.msg_context.stub_id)
+    end
+
     local bag_change_log = {}
     local auction_cost_items = {}
     auction_cost_items[req.msg.pos] = {
@@ -908,6 +923,25 @@ function Auction.PBAuctionSaleReqCmd(req)
             if table.size(item_data.special_info.space_ring.ability_tag) > 0 then
                 sale_data.custom_condition2 = item_data.special_info.space_ring.ability_tag[1].tag_id
             end
+        elseif item_data.special_info.ghost_relic then
+            if table.size(item_data.special_info.ghost_relic.tags) > 0 then
+                for _, tag in pairs(item_data.special_info.ghost_relic.tags) do
+                    table.insert(sale_data.custom_conditions1, tag.tag_id)
+                end
+            end
+            if table.size(item_data.special_info.ghost_relic.ability_tag) > 0 then
+                sale_data.custom_condition2 = item_data.special_info.ghost_relic.ability_tag[1].tag_id
+            end
+        elseif item_data.special_info.sealed_ghost then
+            local snap = item_data.special_info.sealed_ghost
+            if snap.pet_passives and table.size(snap.pet_passives) > 0 then
+                for _, sk in pairs(snap.pet_passives) do
+                    if sk.book_item_id and sk.book_item_id > 0 then
+                        table.insert(sale_data.custom_conditions1, sk.book_item_id)
+                    end
+                end
+            end
+            sale_data.custom_condition2 = snap.quality or 0
         end
     end
     

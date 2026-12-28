@@ -25,8 +25,12 @@ RankDef.Category = {
     SPEED = 1,      -- 鬼王竞速
     GOLD = 2,       -- 摸金
     ANTIQUE = 3,    -- 古董
-    GUILD_BOSS = 5, -- 宗门讨伐周榜 (RankBoard 801/1701)
+    GHOST_ARENA = 4,-- 斗灵台
+    GUILD_BOSS = 5, -- 宗门讨伐周榜 (RankBoard 801)
     GUILD_WAR = 6,  -- 三宗战场赛季榜 (RankBoard 901, 二期预留)
+    PVPVE_BOOTY = 7, -- PVPVE 诡域摸金榜 (RankBoard 1101周/1201总)
+    PVPVE_KILL = 8,  -- PVPVE 诡域猎杀榜 (RankBoard 1301周/1401总)
+    PVPVE_GRADE = 9, -- PVPVE 诡域段位榜 (RankBoard 1501周/1601总)
 }
 -- 成绩合并方式
 RankDef.MergeType = {

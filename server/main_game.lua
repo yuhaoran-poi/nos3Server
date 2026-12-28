@@ -160,6 +160,12 @@ local function run(node_conf)
             port = node_conf.dport,
             threadid = 10,
         },
+        {
+            unique = true,
+            name = "ghost_arena",
+            file = "game/service_ghost_arena.lua",
+            threadid = 11,
+        },
         -- {
         --     name = "robot",
         --     file = "robot/robot.lua",

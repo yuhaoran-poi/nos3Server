@@ -13,5 +13,6 @@ return {
 [3] = { id=3,begin_id=2001,end_id=3000,cost1={},cost2={},recover_week=3,recover_time=18000,recover_num={[104]=0} },
 [4] = { id=4,begin_id=3001,end_id=4000,cost1={},cost2={},recover_week=3,recover_time=18000,recover_num={[106]=0} },
 [5] = { id=5,begin_id=4001,end_id=5000,cost1={},cost2={},recover_week=0,recover_time=0,recover_num={} },
+[6] = { id=6,begin_id=5001,end_id=6000,cost1={},cost2={},recover_week=0,recover_time=0,recover_num={} },
 [7] = { id=7,begin_id=6001,end_id=7000,cost1={},cost2={},recover_week=0,recover_time=0,recover_num={} }
 }

@@ -786,6 +786,80 @@ local ErrorCode = {
     ChosenChestGiftLevelNotEnough = 2506,
     --- 购买令数量非法
     ChosenChestBuyNumInvalid = 2507,
+
+    --灵宠与斗灵台相关错误码(2601..2620)
+    --- 灵宠系统未解锁
+    GhostNotUnlocked = 2601,
+    --- 灵宠不存在(复用现有 Role/Ghost 错误码 GhostNotExist = 1702，避免覆盖旧定义)
+    -- GhostNotExist = 2602,
+    --- 灵宠已锁定
+    GhostLocked = 2603,
+    --- 灵宠正在出战中
+    GhostInBattle = 2604,
+    --- 灵宠处于养灵殿中
+    GhostInGallery = 2605,
+    --- 灵宠阴寿已耗尽(休眠中)
+    GhostZeroLife = 2606,
+    --- 灵宠背包已满
+    GhostBagFull = 2607,
+    --- 灵宠背包容量已达上限
+    GhostBagMaxCap = 2608,
+    --- 灵宠品阶已达上限
+    GhostQualityMax = 2609,
+    --- 灵宠技能锁槽超限
+    GhostSkillLockLimit = 2610,
+    --- 灵宠技能书无效或冲突
+    GhostSkillBookInvalid = 2611,
+    --- 灵宠封灵魂瓮数据无效
+    GhostUrnInvalid = 2612,
+    --- 养灵殿席位未解锁或无效
+    GhostHallSlotInvalid = 2613,
+    --- 养灵殿席位状态冲突
+    GhostHallStateConflict = 2614,
+    --- 养灵殿夜游尚未完成
+    GhostHallPatrolNotDone = 2615,
+    --- 养灵殿当日聚阴香已点
+    GhostHallIncenseUsed = 2616,
+    --- 灵宠昵称非法或过长
+    GhostNicknameInvalid = 2617,
+    --- 灵宠技能书10合1材料不合法
+    GhostBookMergeInvalid = 2618,
+    --- 斗灵台未开启(Pet_ArenaEnable=0)
+    GhostArenaClosed = 2619,
+    --- 斗灵台阵盘校验失败(越界/重叠/非法法物)
+    GhostArenaInvalidBoard = 2620,
+
+    --诡域争锋(PVPVE)相关错误码(2701..2715)
+    --- 诡域争锋玩法暂未开启或处于熔断维护中
+    PvpveClosed = 2701,
+    --- 当前不在开放时段内（每日 19:00~23:00，22:50 停止匹配）
+    PvpveNotInOpenWindow = 2702,
+    --- 小队人数超限（诡域争锋最多 3 人）
+    PvpveSquadTooLarge = 2703,
+    --- 仅房主可发起诡域争锋匹配
+    PvpveNotMaster = 2704,
+    --- 已在诡域争锋匹配队列或对局中
+    PvpveAlreadyInQueue = 2705,
+    --- 不在诡域争锋匹配队列中
+    PvpveNotInQueue = 2706,
+    --- 当前已进入成局3秒不可取消倒计时
+    PvpveCountdownLocked = 2707,
+    --- 穿戴装备品质不符合当前场次要求（普通场限白/蓝/紫，高级场限金/红/粉）
+    PvpveEquipValueInvalid = 2708,
+    --- 穿戴装备单件品质超出当前场次上限
+    PvpveEquipQualityInvalid = 2709,
+    --- 穿戴装备存在耐久为0的破损装备，请先修复后再入场
+    PvpveEquipDurabilityLow = 2710,
+    --- 道具栏物品品质不符合当前场次要求，请调整后再入场
+    PvpveBagValueInvalid = 2711,
+    --- 道具栏单件品质超出当前场次上限
+    PvpveBagQualityInvalid = 2712,
+    --- 门票灵币不足（普通100万/高级500万）
+    PvpveTicketNotEnough = 2713,
+    --- 账户等级未达到当前场次要求
+    PvpveLevelNotEnough = 2714,
+    --- 当前并发对局已达熔断上限，请稍后再试
+    PvpveConcurrencyLimit = 2715,
 }
 
 return ErrorCode

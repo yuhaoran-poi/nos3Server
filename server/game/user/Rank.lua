@@ -476,6 +476,62 @@ function Rank.OnAntiqueAppraised(antique_id, price)
     update_board(RankDef.Category.ANTIQUE, antique_id, RankDef.WindowType.SEASON, price, { aid = antique_id, v = price })
 end
 
+--- 斗灵台结算上报(周榜701/总榜702, 受 CommonConfig 134 门控)
+function Rank.OnGhostArenaSettled(score)
+    local cc = GameCfg.CommonConfig and GameCfg.CommonConfig[134]
+    if not cc or (cc.value or 0) == 0 or not score or score <= 0 then
+        return
+    end
+    update_board(RankDef.Category.GHOST_ARENA, 0, RankDef.WindowType.WEEKLY, score, { v = score })
+    update_board(RankDef.Category.GHOST_ARENA, 0, RankDef.WindowType.SEASON, score, { v = score })
+end
+
+-- ==================== PVPVE 独立 6 榜上报 (1101/1201 摸金, 1301/1401 猎杀, 1501/1601 段位) ====================
+
+function Rank.OnPvpveBootyExtracted(net_booty_value)
+    if not net_booty_value or net_booty_value <= 0 then
+        return
+    end
+    update_board(RankDef.Category.PVPVE_BOOTY, 0, RankDef.WindowType.WEEKLY, net_booty_value, { v = net_booty_value })
+    update_board(RankDef.Category.PVPVE_BOOTY, 0, RankDef.WindowType.SEASON, net_booty_value, { v = net_booty_value })
+end
+
+function Rank.OnPvpveKillSettle(kill_score)
+    if not kill_score or kill_score <= 0 then
+        return
+    end
+    update_board(RankDef.Category.PVPVE_KILL, 0, RankDef.WindowType.WEEKLY, kill_score, { v = kill_score })
+    update_board(RankDef.Category.PVPVE_KILL, 0, RankDef.WindowType.SEASON, kill_score, { v = kill_score })
+end
+
+function Rank.OnPvpveGradeChanged(delta_score, cur_score)
+    if delta_score and delta_score ~= 0 then
+        update_board(RankDef.Category.PVPVE_GRADE, 0, RankDef.WindowType.WEEKLY, delta_score, { v = delta_score })
+    end
+    if cur_score and cur_score > 0 then
+        update_board(RankDef.Category.PVPVE_GRADE, 0, RankDef.WindowType.SEASON, cur_score, { v = cur_score })
+    end
+end
+
+function Rank.OnPvpveSettle(settle_info, delta_score, new_score)
+    if not settle_info then return end
+    local extracted = (settle_info.is_retreat == 1) or (settle_info.is_complete == 1)
+    if extracted then
+        -- Use pvp_net_booty_value exclusively (never fall back to gross booty_value)
+        local net_booty = math.max(0, tonumber(settle_info.pvp_net_booty_value) or 0)
+        if net_booty > 0 then
+            Rank.OnPvpveBootyExtracted(net_booty)
+        end
+    end
+    local kills = settle_info.pvp_kills or 0
+    if kills > 0 then
+        -- 猎杀折算分：普通场 1.0/杀 (×10存整数=10), 高级场 1.5/杀 (×10存整数=15)
+        local mult10 = (settle_info.difficulty == 2) and 15 or 10
+        Rank.OnPvpveKillSettle(kills * mult10)
+    end
+    Rank.OnPvpveGradeChanged(delta_score, new_score)
+end
+
 --===========================================================================
 -- 新三榜: 聚合领奖(两段式)与上期锁榜排名查询
 --===========================================================================

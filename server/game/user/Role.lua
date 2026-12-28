@@ -191,6 +191,7 @@ function Role.SaveAndLog(change_roles)
                 or reason == "AddRole"
                 or reason == "LightMagicItem"
                 or reason == "LightSpaceRing"
+                or reason == "LightGhostRelic"
                 or reason == "LightDiagramsCard"
                 or reason == "UnlockEquipScheme"
                 or reason == "SwitchEquipScheme"
@@ -220,9 +221,11 @@ function Role.SaveAndLog(change_roles)
                 end
 
                 local prev_star = nil
+                local prev_magic_item_id = nil
                 local cur_user_attr = scripts.UserModel.GetUserAttr()
                 if cur_user_attr and cur_user_attr.cur_show_role then
                     prev_star = rawget(cur_user_attr.cur_show_role, "star_level")
+                    prev_magic_item_id = rawget(cur_user_attr.cur_show_role, "magic_item_id")
                 end
                 local update_user_attr = {}
                 if roleid == roles.battle_role_id then
@@ -232,8 +235,10 @@ function Role.SaveAndLog(change_roles)
                     update_user_attr[ProtoEnum.UserAttrType.cur_model_role] = show_role
                 end
                 scripts.User.SetUserAttr(update_user_attr, true)
-                if roleid == roles.battle_role_id and reason == "UpStar"
-                    and (prev_star == nil or prev_star ~= show_role.star_level) then
+                if roleid == roles.battle_role_id and (
+                    (reason == "UpStar" and (prev_star == nil or prev_star ~= show_role.star_level))
+                    or (prev_magic_item_id ~= nil and prev_magic_item_id ~= show_role.magic_item_id)
+                ) then
                     scripts.Room.SyncRoleInfo(roleinfo)
                 end
             end
@@ -707,6 +712,43 @@ function Role.ModSpaceRing(roleid, item_data, slot)
     return ErrorCode.None
 end
 
+-- [诡器槽位11] 权威存储在 equip_schemes[cur_scheme_idx].equips[11], 无需改动 role.proto
+function Role.GetActiveGhostRelic(role_info)
+    if not role_info or not role_info.equip_schemes then
+        return nil
+    end
+    local scheme = role_info.equip_schemes[role_info.cur_scheme_idx or 1]
+    if not scheme or not scheme.equips then
+        return nil
+    end
+    local relic = scheme.equips[RoleDef.EquipSlotType.GhostRelic]
+    if relic and relic.common_info then
+        return relic
+    end
+    return nil
+end
+
+function Role.ModGhostRelic(roleid, item_data)
+    local roles = scripts.UserModel.GetRoles()
+    if not roles or not roles.role_list or not roles.role_list[roleid] then
+        return ErrorCode.RoleNotExist
+    end
+    local role_info = roles.role_list[roleid]
+    role_info.equip_schemes = role_info.equip_schemes or {}
+    local idx = (role_info.cur_scheme_idx and role_info.cur_scheme_idx > 0) and role_info.cur_scheme_idx or 1
+    role_info.cur_scheme_idx = idx
+    if not role_info.equip_schemes[idx] then
+        role_info.equip_schemes[idx] = { scheme_idx = idx, unlocked = 1, equips = {} }
+    end
+    role_info.equip_schemes[idx].equips = role_info.equip_schemes[idx].equips or {}
+    if item_data then
+        role_info.equip_schemes[idx].equips[RoleDef.EquipSlotType.GhostRelic] = item_data
+    else
+        role_info.equip_schemes[idx].equips[RoleDef.EquipSlotType.GhostRelic] = nil
+    end
+    return ErrorCode.None
+end
+
 function Role.PBClientGetUsrRolesInfoReqCmd(req)
     local roles = scripts.UserModel.GetRoles()
     if not roles then
@@ -828,7 +870,11 @@ local function MoveSchemeToBody(role_info, scheme)
         end
     end
     role_info.digrams_cards = digrams
-    scheme.equips = {}   -- 激活方案永远为空壳: 装备只在"身上"和"非激活方案"两处之一
+    local relic = equips[RoleDef.EquipSlotType.GhostRelic]
+    scheme.equips = {}   -- 激活方案其余槽位保持空壳, 仅诡器(槽位11)常驻 equips[11]
+    if relic and relic.common_info then
+        scheme.equips[RoleDef.EquipSlotType.GhostRelic] = relic
+    end
 end
 
 -- 登录校准: 初始化装备分页(方案1空壳, 身上装备保持在旧三字段不动)
@@ -1145,6 +1191,8 @@ function Role.GetEquipSlotKey(item_small_type, config_id, equip_idx)
         return RoleDef.EquipSlotType.MagicItem
     elseif item_small_type == ItemDefine.EItemSmallType.SpaceRing then
         return RoleDef.EquipSlotType.SpaceRing
+    elseif item_small_type == ItemDefine.EItemSmallType.GhostRelic then
+        return RoleDef.EquipSlotType.GhostRelic
     elseif item_small_type == ItemDefine.EItemSmallType.HumanDiagrams then
         local uniqitem_cfg = GameCfg.UniqueItem[config_id]
         if uniqitem_cfg and uniqitem_cfg.type5 then
@@ -1174,6 +1222,11 @@ function Role.GetRoleEquipment(role_info, config_id, equip_idx)
         if role_info.space_ring and role_info.space_ring.common_info then
             return item_small_type, role_info.space_ring
         end
+    elseif item_small_type == ItemDefine.EItemSmallType.GhostRelic then
+        local relic = Role.GetActiveGhostRelic(role_info)
+        if relic then
+            return item_small_type, relic
+        end
     end
 
     return item_small_type, nil
@@ -1197,6 +1250,8 @@ function Role.SetEquipDurabilityByUniqid(role_info, uniqid, cur_durability)
                     special.diagrams_item.cur_durability = cur_durability
                 elseif special.space_ring then
                     special.space_ring.cur_durability = cur_durability
+                elseif special.ghost_relic then
+                    special.ghost_relic.cur_durability = cur_durability
                 end
             end
             return true
@@ -1241,6 +1296,12 @@ function Role.ChangeEquipment(battle_role_id, model_role_id, role_info, config_i
                 show_role.magic_item_id = 0
             end
 
+            local prev_magic_item_id = nil
+            local cur_user_attr = scripts.UserModel.GetUserAttr()
+            if cur_user_attr and cur_user_attr.cur_show_role then
+                prev_magic_item_id = rawget(cur_user_attr.cur_show_role, "magic_item_id")
+            end
+
             local update_user_attr = {}
             if battle_role_id == role_info.config_id then
                 update_user_attr[ProtoEnum.UserAttrType.cur_show_role] = show_role
@@ -1249,6 +1310,10 @@ function Role.ChangeEquipment(battle_role_id, model_role_id, role_info, config_i
                 update_user_attr[ProtoEnum.UserAttrType.cur_model_role] = show_role
             end
             scripts.User.SetUserAttr(update_user_attr, true)
+            if battle_role_id == role_info.config_id
+                and (prev_magic_item_id == nil or prev_magic_item_id ~= show_role.magic_item_id) then
+                scripts.Room.SyncRoleInfo(role_info)
+            end
         end
     elseif item_small_type == ItemDefine.EItemSmallType.HumanDiagrams then
         if equip_item_data then
@@ -1262,6 +1327,8 @@ function Role.ChangeEquipment(battle_role_id, model_role_id, role_info, config_i
         else
             role_info.space_ring = {}
         end
+    elseif item_small_type == ItemDefine.EItemSmallType.GhostRelic then
+        Role.ModGhostRelic(role_info.config_id, equip_item_data)
     end
 end
 
@@ -1296,6 +1363,11 @@ function Role.InlayTabooWord(roleid, taboo_word_id, inlay_type, uniqid)
             and role_info.space_ring.common_info.uniqid == uniqid then
             item_data = role_info.space_ring
         end
+    elseif inlay_type == 4 then
+        local relic = Role.GetActiveGhostRelic(role_info)
+        if relic and relic.common_info and relic.common_info.uniqid == uniqid then
+            item_data = relic
+        end
     else
         return ErrorCode.InlayTypeInvalid
     end
@@ -1304,7 +1376,8 @@ function Role.InlayTabooWord(roleid, taboo_word_id, inlay_type, uniqid)
     end
     if (inlay_type == 1 and (not item_data.special_info or not item_data.special_info.magic_item))
         or (inlay_type == 2 and (not item_data.special_info or not item_data.special_info.diagrams_item))
-        or (inlay_type == 3 and (not item_data.special_info or not item_data.special_info.space_ring)) then
+        or (inlay_type == 3 and (not item_data.special_info or not item_data.special_info.space_ring))
+        or (inlay_type == 4 and (not item_data.special_info or not item_data.special_info.ghost_relic)) then
         return ErrorCode.ItemNotExist
     end
 
@@ -1362,6 +1435,8 @@ function Role.InlayTabooWord(roleid, taboo_word_id, inlay_type, uniqid)
         item_data.special_info.diagrams_item.tabooword_id = taboo_word_id
     elseif inlay_type == 3 then
         item_data.special_info.space_ring.tabooword_id = taboo_word_id
+    elseif inlay_type == 4 then
+        item_data.special_info.ghost_relic.tabooword_id = taboo_word_id
     end
 
     return ErrorCode.None, bag_change_log
@@ -1936,7 +2011,8 @@ function Role.PBRoleWearEquipReqCmd(req)
     end
     if item_small_type ~= ItemDefine.EItemSmallType.MagicItem
         and item_small_type ~= ItemDefine.EItemSmallType.HumanDiagrams
-        and item_small_type ~= ItemDefine.EItemSmallType.SpaceRing then
+        and item_small_type ~= ItemDefine.EItemSmallType.SpaceRing
+        and item_small_type ~= ItemDefine.EItemSmallType.GhostRelic then
         return context.S2C(context.net_id, CmdCode["PBRoleWearEquipRspCmd"],
             { code = ErrorCode.ItemNotExist, error = "装备不存在", uid = context.uid }, req.msg_context.stub_id)
     end
@@ -1957,6 +2033,9 @@ function Role.PBRoleWearEquipReqCmd(req)
                 item_type_val = uniqitem_cfg.type1
             elseif item_small_type == ItemDefine.EItemSmallType.SpaceRing then
                 slot_allowed = loadout_cfg["type" .. RoleDef.EquipSlotType.SpaceRing]
+                item_type_val = uniqitem_cfg.type1
+            elseif item_small_type == ItemDefine.EItemSmallType.GhostRelic then
+                slot_allowed = loadout_cfg["type" .. RoleDef.EquipSlotType.GhostRelic]
                 item_type_val = uniqitem_cfg.type1
             end
             if slot_allowed and slot_allowed > 0 and item_type_val ~= slot_allowed then
@@ -2132,7 +2211,8 @@ function Role.PBRoleTakeOffEquipReqCmd(req)
     end
     if item_small_type ~= ItemDefine.EItemSmallType.MagicItem
         and item_small_type ~= ItemDefine.EItemSmallType.HumanDiagrams
-        and item_small_type ~= ItemDefine.EItemSmallType.SpaceRing then
+        and item_small_type ~= ItemDefine.EItemSmallType.SpaceRing
+        and item_small_type ~= ItemDefine.EItemSmallType.GhostRelic then
         return context.S2C(context.net_id, CmdCode["PBRoleTakeOffEquipRspCmd"],
             { code = ErrorCode.ItemNotExist, error = "装备不存在", uid = context.uid }, req.msg_context.stub_id)
     end
@@ -2347,6 +2427,13 @@ function Role.PBRoleSwitchEquipSchemeReqCmd(req)
         show_role.star_level = role_info.star_level or 0
         if role_info.magic_item and role_info.magic_item.common_info then
             show_role.magic_item_id = role_info.magic_item.common_info.config_id
+        else
+            show_role.magic_item_id = 0
+        end
+        local prev_magic_item_id = nil
+        local cur_user_attr = scripts.UserModel.GetUserAttr()
+        if cur_user_attr and cur_user_attr.cur_show_role then
+            prev_magic_item_id = rawget(cur_user_attr.cur_show_role, "magic_item_id")
         end
         local update_user_attr = {}
         if roles.battle_role_id == role_info.config_id then
@@ -2356,6 +2443,10 @@ function Role.PBRoleSwitchEquipSchemeReqCmd(req)
             update_user_attr[ProtoEnum.UserAttrType.cur_model_role] = show_role
         end
         scripts.User.SetUserAttr(update_user_attr, true)
+        if roles.battle_role_id == role_info.config_id
+            and (prev_magic_item_id == nil or prev_magic_item_id ~= show_role.magic_item_id) then
+            scripts.Room.SyncRoleInfo(role_info)
+        end
     end
 
     local change_roles = {}
@@ -2532,6 +2623,10 @@ function Role.PBChangeModelRoleReqCmd(req)
 end
 
 function Role.PBRoleSkillUpStarReqCmd(req)
+    if context.lock_item_role == 1 then
+        return context.S2C(context.net_id, CmdCode.PBRoleSkillUpStarRspCmd,
+            { code = ErrorCode.LockItemRole, error = "变更操作被锁定", uid = context.uid }, req.msg_context.stub_id)
+    end
     local roles = scripts.UserModel.GetRoles()
     if not roles then
         return context.S2C(context.net_id, CmdCode["PBRoleSkillUpStarRspCmd"],
@@ -2847,6 +2942,10 @@ function Role.PBRoleGetUpLvRewardReqCmd(req)
 end
 
 function Role.PBRoleStudyBookReqCmd(req)
+    if context.lock_item_role == 1 then
+        return context.S2C(context.net_id, CmdCode.PBRoleStudyBookRspCmd,
+            { code = ErrorCode.LockItemRole, error = "变更操作被锁定", uid = context.uid }, req.msg_context.stub_id)
+    end
     --local retxx = LuaPanda and LuaPanda.BP and LuaPanda.BP()
     -- 参数验证
     if not req.msg.uid or not req.msg.roleid or not req.msg.book_id then
@@ -3197,6 +3296,10 @@ function Role.PBRoleSkillCompositeReqCmd(req)
 end
 
 function Role.PBRoleSkillSwitchReqCmd(req)
+    if context.lock_item_role == 1 then
+        return context.S2C(context.net_id, CmdCode.PBRoleSkillSwitchRspCmd,
+            { code = ErrorCode.LockItemRole, error = "变更操作被锁定", uid = context.uid }, req.msg_context.stub_id)
+    end
     -- 参数验证
     if not req.msg.uid or not req.msg.roleid or not req.msg.skill_id or not req.msg.skill_type then
         return context.S2C(context.net_id, CmdCode.PBRoleSkillSwitchRspCmd, {
@@ -3363,6 +3466,9 @@ function Role.PBRoleEquipmentRepairReqCmd(req)
             moon.error("role_repair_func uniq_item_cfg is nil", item_data.common_info.config_id)
             return ErrorCode.ConfigError, 0
         end
+        if not uniq_item_cfg.sturdy or uniq_item_cfg.sturdy <= 0 then
+            return ErrorCode.ItemTypeMismatch, 0
+        end
         local cur_maintenance_cfg
         for _, maintenance_cfg in pairs(maintenance_cfgs) do
             if maintenance_cfg.type1 == uniq_item_cfg.type1
@@ -3405,6 +3511,15 @@ function Role.PBRoleEquipmentRepairReqCmd(req)
             end
             fix_durability = math.min(uniq_item_cfg.durability - item_data.special_info.space_ring.cur_durability,
                 item_data.special_info.space_ring.strong_value)
+        elseif smallType == ItemDefine.EItemSmallType.GhostRelic then
+            if item_data.special_info.ghost_relic.strong_value <= 0 then
+                return ErrorCode.StrongNotEnough, 0
+            end
+            if item_data.special_info.ghost_relic.cur_durability >= uniq_item_cfg.durability then
+                return ErrorCode.DurabilityMax, 0
+            end
+            fix_durability = math.min(uniq_item_cfg.durability - item_data.special_info.ghost_relic.cur_durability,
+                item_data.special_info.ghost_relic.strong_value)
         else
             return ErrorCode.ItemTypeMismatch, 0
         end
@@ -3571,6 +3686,30 @@ function Role.PBRoleEquipmentRepairReqCmd(req)
                     table.insert(add_durability_list, add_durability)
                 end
             end
+        elseif smallType == ItemDefine.EItemSmallType.GhostRelic then
+            local relic = Role.GetActiveGhostRelic(role_info)
+            if relic and relic.common_info
+                and relic.common_info.config_id == need_repair.config_id
+                and relic.common_info.uniqid == need_repair.uniqid then
+                local ret_code, fix_durability, change_cost_items, change_cost_coins = role_repair_func(
+                    relic, smallType, cost_items, cost_coins)
+                last_ret_code = ret_code
+                if ret_code == ErrorCode.None then
+                    if change_cost_items and table.size(change_cost_items) > 0 then
+                        cost_items = change_cost_items
+                    end
+                    if change_cost_coins and table.size(change_cost_coins) > 0 then
+                        cost_coins = change_cost_coins
+                    end
+                    table.insert(add_durability_list, {
+                        config_id = need_repair.config_id,
+                        uniqid = need_repair.uniqid,
+                        pos = need_repair.pos,
+                        smallType = smallType,
+                        fix_durability = fix_durability,
+                    })
+                end
+            end
         end
     end
 
@@ -3637,6 +3776,15 @@ function Role.PBRoleEquipmentRepairReqCmd(req)
                     add_durability.fix_durability
                 item_data.special_info.space_ring.strong_value = item_data.special_info.space_ring.strong_value -
                     add_durability.fix_durability
+            elseif add_durability.smallType == ItemDefine.EItemSmallType.GhostRelic then
+                -- 增加诡器耐久度
+                local item_data = Role.GetActiveGhostRelic(role_info)
+                if item_data and item_data.special_info and item_data.special_info.ghost_relic then
+                    item_data.special_info.ghost_relic.cur_durability = item_data.special_info.ghost_relic.cur_durability +
+                        add_durability.fix_durability
+                    item_data.special_info.ghost_relic.strong_value = item_data.special_info.ghost_relic.strong_value -
+                        add_durability.fix_durability
+                end
             end
         end
 
@@ -3726,6 +3874,9 @@ function Role.PBRoleEquipmentStrongRepairReqCmd(req)
     end
 
     local function role_repair_strong_func(item_data, smallType)
+        if not uniqitem_cfg.sturdy or uniqitem_cfg.sturdy <= 0 then
+            return ErrorCode.ItemTypeMismatch
+        end
         local old_item_data = table.copy(item_data)
 
         -- 消耗配置
@@ -3785,6 +3936,19 @@ function Role.PBRoleEquipmentStrongRepairReqCmd(req)
                 return ErrorCode.StrongRepairMax
             end
             local repair_cost_key = "cost" .. (item_data.special_info.space_ring.repair_strong_cnt + 1)
+            if not cur_maintenance_cfg[repair_cost_key]
+                or table.size(cur_maintenance_cfg[repair_cost_key]) <= 0 then
+                return ErrorCode.ConfigError
+            end
+            ItemDefine.GetItemsFromCfg(cur_maintenance_cfg[repair_cost_key], 1, true, cost_items, cost_coins)
+        elseif smallType == ItemDefine.EItemSmallType.GhostRelic then
+            if item_data.special_info.ghost_relic.strong_value > 0 then
+                return ErrorCode.StrongNotZero
+            end
+            if item_data.special_info.ghost_relic.repair_strong_cnt >= cur_maintenance_cfg.sturdy_reset_count then
+                return ErrorCode.StrongRepairMax
+            end
+            local repair_cost_key = "cost" .. (item_data.special_info.ghost_relic.repair_strong_cnt + 1)
             if not cur_maintenance_cfg[repair_cost_key]
                 or table.size(cur_maintenance_cfg[repair_cost_key]) <= 0 then
                 return ErrorCode.ConfigError
@@ -3884,6 +4048,34 @@ function Role.PBRoleEquipmentStrongRepairReqCmd(req)
                 [req.msg.pos].special_info.diagrams_item.repair_strong_cnt + 1
 
             -- 存储数据
+            if table.size(bag_change_logs) > 0 then
+                scripts.Bag.SaveAndLog(bag_change_logs, ItemDef.ChangeReason.ItemRepair)
+            end
+            local change_roles = {}
+            change_roles[req.msg.roleid] = "RepairEquipment"
+            scripts.Role.SaveAndLog(change_roles)
+        end
+    elseif smallType == ItemDefine.EItemSmallType.GhostRelic then
+        local relic = Role.GetActiveGhostRelic(role_info)
+        if relic and relic.common_info
+            and relic.common_info.config_id == req.msg.config_id
+            and relic.common_info.uniqid == req.msg.uniqid then
+            local ret_code, bag_change_logs = role_repair_strong_func(relic, smallType)
+            if ret_code ~= ErrorCode.None then
+                return context.S2C(context.net_id, CmdCode.PBRoleEquipmentStrongRepairRspCmd,
+                    {
+                        code = ret_code,
+                        error = "修理失败",
+                        uid = req.msg.uid,
+                        roleid = req.msg.roleid,
+                        config_id = req.msg.config_id,
+                        uniqid = req.msg.uniqid,
+                        pos = req.msg.pos or 0,
+                    },
+                    req.msg_context.stub_id)
+            end
+            relic.special_info.ghost_relic.strong_value = uniqitem_cfg.sturdy
+            relic.special_info.ghost_relic.repair_strong_cnt = relic.special_info.ghost_relic.repair_strong_cnt + 1
             if table.size(bag_change_logs) > 0 then
                 scripts.Bag.SaveAndLog(bag_change_logs, ItemDef.ChangeReason.ItemRepair)
             end
@@ -4007,6 +4199,9 @@ function Role.PBRoleEquipmentBatchStrongRepairReqCmd(req)
         if not uniqitem_cfg then
             return send_rsp(ErrorCode.ConfigError, "配置不存在")
         end
+        if not uniqitem_cfg.sturdy or uniqitem_cfg.sturdy <= 0 then
+            return send_rsp(ErrorCode.ItemTypeMismatch, "该物品不可维修")
+        end
 
         local cur_maintenance_cfg
         for _, maintenance_cfg in pairs(maintenance_cfgs) do
@@ -4049,6 +4244,14 @@ function Role.PBRoleEquipmentBatchStrongRepairReqCmd(req)
                 and role_info.space_ring.common_info.uniqid == need_repair.uniqid then
                 item_data = role_info.space_ring
                 sub_info = item_data.special_info and item_data.special_info.space_ring
+            end
+        elseif smallType == ItemDefine.EItemSmallType.GhostRelic then
+            local relic = Role.GetActiveGhostRelic(role_info)
+            if relic and relic.common_info
+                and relic.common_info.config_id == need_repair.config_id
+                and relic.common_info.uniqid == need_repair.uniqid then
+                item_data = relic
+                sub_info = item_data.special_info and item_data.special_info.ghost_relic
             end
         else
             return send_rsp(ErrorCode.ItemTypeMismatch, "物品类型不匹配")
