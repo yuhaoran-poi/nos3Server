@@ -427,6 +427,9 @@ local function build_view(uid)
 end
 
 local function notify_online_user(target_uid, view)
+    if not target_uid or target_uid <= 0 or not view then
+        return
+    end
     local addr_usermgr = moon.queryservice("usermgr")
     if addr_usermgr and addr_usermgr > 0 then
         moon.send("lua", addr_usermgr, "Usermgr.SendToUser", target_uid, "InviteFriend.OnInviteStatePush", view)
@@ -490,6 +493,12 @@ function Invitemgr.BindInviter(invitee_uid, invitee_name, invitee_level, invitee
         return ErrorCode.ParamInvalid, "对方邀请列表已满", nil
     end
 
+    -- 先加载邀请方状态, 确保任意存储异常都在任何落盘之前失败返回(避免半写入)
+    local inviter_st, st_err = load_state(inviter_uid)
+    if not inviter_st then
+        return ErrorCode.ServerInternalError, "存储服务繁忙，请稍后重试", nil
+    end
+
     local full_lv = cfg.full_tier_level or 40
     local is_full = (invitee_level or 1) >= full_lv and 1 or 0
     local rel = {
@@ -508,10 +517,6 @@ function Invitemgr.BindInviter(invitee_uid, invitee_name, invitee_level, invitee
     active_list[invitee_uid] = true
     save_active_list(inviter_uid, active_list)
 
-    local inviter_st, st_err = load_state(inviter_uid)
-    if not inviter_st then
-        return ErrorCode.ServerInternalError, "存储服务繁忙，请稍后重试", nil
-    end
     inviter_st.total_bound_history = (inviter_st.total_bound_history or 0) + 1
     if is_full == 1 then
         inviter_st.full_achieved_history = (inviter_st.full_achieved_history or 0) + 1
@@ -536,7 +541,10 @@ function Invitemgr.RemoveInvitee(inviter_uid, invitee_uid)
         return ErrorCode.ParamInvalid, "该好友不在您的邀请列表中", nil
     end
 
-    local rel = load_rel(invitee_uid)
+    local rel, rel_err = load_rel(invitee_uid)
+    if rel_err then
+        return ErrorCode.ServerInternalError, "存储服务繁忙，请稍后重试", nil
+    end
     if rel and rel.inviter_uid == inviter_uid then
         rel.status = STATUS_REMOVED
         rel.remove_time = moon.time()
@@ -727,8 +735,8 @@ function Invitemgr.TryClaimReward(uid, my_level, msg)
 
     -- 3. 单项领取(type 1 / 2 / 3 / 4)
     else
-        local rid = msg.reward_id or 0
-        local tuid = msg.target_uid or 0
+        local rid = tonumber(msg.reward_id) or 0
+        local tuid = tonumber(msg.target_uid) or 0
         local rcfg = GameCfg.InviteRewardConfig and GameCfg.InviteRewardConfig[rid] or nil
         if not rcfg then
             return ErrorCode.ConfigError, "奖励配置不存在", nil
