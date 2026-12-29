@@ -135,6 +135,15 @@ local function r2c(cmd_name, payload, req)
     context.S2C(context.net_id, CmdCode[cmd_name], payload, stub_id)
 end
 
+local function get_effective_coin_count(coin_id)
+    local total = (scripts.Bag and scripts.Bag.GetCoinCount and scripts.Bag.GetCoinCount(coin_id)) or 0
+    local cfg = GameCfg.Coin and GameCfg.Coin[coin_id]
+    if cfg and cfg.coin_bound and cfg.coin_bound ~= 0 and cfg.coin_bound ~= coin_id then
+        total = total + ((scripts.Bag and scripts.Bag.GetCoinCount and scripts.Bag.GetCoinCount(cfg.coin_bound)) or 0)
+    end
+    return total
+end
+
 local function add_coins(coin_map, reason)
     local change_log = {}
     local coins = {}
@@ -740,7 +749,7 @@ function GuildProxy.PBGuildCreateGuildReqCmd(req)
     end
     local cost_coin = GuildDef.GetBaseConst("CreateCostCoinId", COIN_STONE)
     local cost_num = GuildDef.GetBaseConst("CreateCostNum", 10000)
-    if scripts.Bag.GetCoinCount(cost_coin) < cost_num then
+    if get_effective_coin_count(cost_coin) < cost_num then
         return r2c("PBGuildCreateGuildRspCmd", { code = ErrorCode.CoinNotEnough }, req)
     end
 
@@ -1085,7 +1094,7 @@ function GuildProxy.PBGuildModifyNameReqCmd(req)
     end
     local cost_coin = GuildDef.GetBaseConst("CreateCostCoinId", COIN_STONE)
     local cost_num = GuildDef.GetBaseConst("RenameCostNum", 3000)
-    if scripts.Bag.GetCoinCount(cost_coin) < cost_num then
+    if get_effective_coin_count(cost_coin) < cost_num then
         return r2c("PBGuildModifyNameRspCmd", { code = ErrorCode.CoinNotEnough }, req)
     end
     local pay_code, change_log = add_coins({ [cost_coin] = -cost_num }, ItemDef.ChangeReason.GuildRename)
@@ -1108,7 +1117,7 @@ function GuildProxy.PBGuildModifyBadgeReqCmd(req)
     end
     local cost_coin = GuildDef.GetBaseConst("CreateCostCoinId", COIN_STONE)
     local cost_num = GuildDef.GetBaseConst("BadgeModifyCostNum", 1000)
-    if cost_num > 0 and scripts.Bag.GetCoinCount(cost_coin) < cost_num then
+    if cost_num > 0 and get_effective_coin_count(cost_coin) < cost_num then
         return r2c("PBGuildModifyBadgeRspCmd", { code = ErrorCode.CoinNotEnough }, req)
     end
     local change_log = nil
