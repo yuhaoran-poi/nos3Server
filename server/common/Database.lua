@@ -429,6 +429,14 @@ function _M.RedisHasChatSpoke(addr_db_redis, uid)
     return tonumber(res) == 1
 end
 
+-- 清理玩家近期发言标记（触发自动禁言后重置，防止解禁后旧消息被重复触发二次自动禁言）
+function _M.RedisClearChatSpoke(addr_db_redis, uid)
+    if not addr_db_redis or not uid then
+        return
+    end
+    redis_send(addr_db_redis, "DEL", "chat:spoke:" .. tostring(uid))
+end
+
 -- 获取举报人当日已举报次数
 function _M.RedisGetChatReportDailyCount(addr_db_redis, day_key, reporter_uid)
     if not addr_db_redis or not reporter_uid then
@@ -491,6 +499,40 @@ function _M.RedisClearChatReportTarget(addr_db_redis, target_uid)
         return
     end
     redis_send(addr_db_redis, "DEL", "chat:report_uids:" .. tostring(target_uid))
+end
+
+-- 自动禁言冷却期内的独立举报人去重集合（不污染正式计数集合 chat:report_uids:<uid>）
+-- 返回: is_duplicate(bool), err(string|nil)
+function _M.RedisAddChatReportCooldownDedup(addr_db_redis, target_uid, reporter_uid, ttl_sec)
+    if not addr_db_redis or not target_uid or not reporter_uid then
+        return false, "invalid redis params"
+    end
+    local key = "chat:report_cd_uids:" .. tostring(target_uid)
+    local is_member, m_err = redis_call(addr_db_redis, "SISMEMBER", key, tostring(reporter_uid))
+    if is_member == false then
+        moon.error("RedisAddChatReportCooldownDedup SISMEMBER failed:", tostring(m_err))
+        return false, tostring(m_err)
+    end
+    if tonumber(is_member) == 1 then
+        return true, nil
+    end
+    local added, a_err = redis_call(addr_db_redis, "SADD", key, tostring(reporter_uid))
+    if added == false then
+        moon.error("RedisAddChatReportCooldownDedup SADD failed:", tostring(a_err))
+        return false, tostring(a_err)
+    end
+    local ttl = redis_call(addr_db_redis, "TTL", key)
+    if tonumber(ttl) and tonumber(ttl) < 0 then
+        redis_send(addr_db_redis, "EXPIRE", key, math.max(10, tonumber(ttl_sec) or 3600))
+    end
+    return false, nil
+end
+
+function _M.RedisClearChatReportCooldownDedup(addr_db_redis, target_uid)
+    if not addr_db_redis or not target_uid then
+        return
+    end
+    redis_send(addr_db_redis, "DEL", "chat:report_cd_uids:" .. tostring(target_uid))
 end
 
 -- 获取用户方法

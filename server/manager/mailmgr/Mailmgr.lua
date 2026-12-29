@@ -210,6 +210,48 @@ function Mailmgr.ReportChatPlayer(data)
     end
     local cur_ban_chat_ts = tonumber(acc_res[1].ban_chat_ts) or 0
 
+    -- 自动禁言冷却期提前检查：使用独立去重集合仅留存审计日志，绝不污染正式计数集合 chat:report_uids:<uid>
+    local cd_key = "chat:report_autoban_cd:" .. tostring(target_uid)
+    local in_cd = false
+    local cd_ttl = 0
+    if context.addr_db_redis and context.addr_db_redis > 0 then
+        local ok_cd, raw_ttl = pcall(redisd.call, context.addr_db_redis, "TTL", cd_key)
+        local num_ttl = tonumber(raw_ttl)
+        if ok_cd and num_ttl and num_ttl > 0 then
+            in_cd = true
+            cd_ttl = num_ttl
+        end
+    end
+    if in_cd then
+        local is_cd_dup, cd_err = Database.RedisAddChatReportCooldownDedup(
+            context.addr_db_redis, target_uid, reporter_uid, cd_ttl)
+        if cd_err then
+            return { code = ErrorCode.ServerInternalError }
+        end
+        if is_cd_dup then
+            return { code = ErrorCode.ChatReportDuplicate }
+        end
+        Database.RedisIncrChatReportDailyCount(context.addr_db_redis, day_key, reporter_uid)
+        Database.insert_chat_report_log(context.addr_db_game, {
+            reporter_uid = reporter_uid,
+            target_uid = target_uid,
+            channel_type = channel_type,
+            reason_type = reason_type,
+            msg_content = msg_content,
+            msg_send_time = msg_send_time,
+            triggered_ban = false,
+            ban_duration = 0,
+        })
+        moon.info(string.format("Mailmgr.ReportChatPlayer cooldown-audited: reporter=%d target=%d ch=%d reason=%d cd_ttl=%d",
+            reporter_uid, target_uid, channel_type, reason_type, cd_ttl))
+        return {
+            code = ErrorCode.None,
+            triggered_ban = false,
+            count = 0,
+            ban_end_ts = cur_ban_chat_ts,
+        }
+    end
+
     if not Database.RedisHasChatSpoke(context.addr_db_redis, target_uid) then
         return { code = ErrorCode.ChatReportNoRecentMsg }
     end
@@ -229,31 +271,23 @@ function Mailmgr.ReportChatPlayer(data)
     local applied_ban_duration = 0
     local target_ban_ts = 0
     if report_cnt >= threshold then
-        -- 防止多人群起围猎同一条旧发言反复叠加自动禁言：自动禁言冷却期内仅留存审计日志，不重复续期禁言
-        local cd_key = "chat:report_autoban_cd:" .. tostring(target_uid)
-        local in_cd = false
+        triggered_ban = true
+        applied_ban_duration = auto_ban_sec
+        -- 严格取 max，避免自动禁言覆盖/缩短运营手动设置的更长 GM 禁言
+        target_ban_ts = math.max(cur_ban_chat_ts, now_ts + auto_ban_sec)
+        local ok_ban, ban_err = Mailmgr.SetUserChatBants(target_uid, target_ban_ts)
+        if not ok_ban then
+            moon.error(string.format("Mailmgr.ReportChatPlayer auto ban failed: target=%d err=%s",
+                target_uid, tostring(ban_err)))
+            return { code = ErrorCode.ServerInternalError }
+        end
         if context.addr_db_redis and context.addr_db_redis > 0 then
-            local ok_cd, cd_val = pcall(redisd.call, context.addr_db_redis, "GET", cd_key)
-            if ok_cd and type(cd_val) == "string" and cd_val ~= "" then
-                in_cd = true
-            end
+            pcall(redisd.send, context.addr_db_redis, "SETEX", cd_key, math.max(60, auto_ban_sec), tostring(now_ts))
         end
-        if not in_cd then
-            triggered_ban = true
-            applied_ban_duration = auto_ban_sec
-            -- 严格取 max，避免自动禁言覆盖/缩短运营手动设置的更长 GM 禁言
-            target_ban_ts = math.max(cur_ban_chat_ts, now_ts + auto_ban_sec)
-            local ok_ban, ban_err = Mailmgr.SetUserChatBants(target_uid, target_ban_ts)
-            if not ok_ban then
-                moon.error(string.format("Mailmgr.ReportChatPlayer auto ban failed: target=%d err=%s",
-                    target_uid, tostring(ban_err)))
-                return { code = ErrorCode.ServerInternalError }
-            end
-            if context.addr_db_redis and context.addr_db_redis > 0 then
-                pcall(redisd.send, context.addr_db_redis, "SETEX", cd_key, math.max(60, auto_ban_sec), tostring(now_ts))
-            end
-            Database.RedisClearChatReportTarget(context.addr_db_redis, target_uid)
-        end
+        -- 同步清理正式计数集合、旧发言标记与冷却期去重集合，确保解禁后需重新发言才可再次计入
+        Database.RedisClearChatReportTarget(context.addr_db_redis, target_uid)
+        Database.RedisClearChatSpoke(context.addr_db_redis, target_uid)
+        Database.RedisClearChatReportCooldownDedup(context.addr_db_redis, target_uid)
     end
 
     Database.insert_chat_report_log(context.addr_db_game, {
