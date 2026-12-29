@@ -1052,6 +1052,9 @@ function User.CheckAccountLevel()
     local update_user_attr = {}
     update_user_attr[ProtoEnum.UserAttrType.account_level] = now_level
     User.SetUserAttr(update_user_attr, false)
+    if scripts.InviteFriend and scripts.InviteFriend.OnAccountLevelUp then
+        scripts.InviteFriend.OnAccountLevelUp(now_level)
+    end
 end
 
 function User.AddAccountExp(add_exp)
@@ -3818,6 +3821,9 @@ function User.PBModNickNameReqCmd(req)
     end
 
     local new_nick_name = req.msg.nick_name
+    if scripts.InviteFriend and scripts.InviteFriend.OnNickNameChanged then
+        scripts.InviteFriend.OnNickNameChanged(new_nick_name)
+    end
     moon.async(function()
         clusterd.call(3004, "rank", "RankMgr.UpdatePlayerInfo", {
             uid = context.uid,

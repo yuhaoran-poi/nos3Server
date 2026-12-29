@@ -9,7 +9,6 @@
 
 local moon = require("moon")
 local redisd = require("redisd")
-local clusterd = require("cluster")
 local common = require("common")
 local json = require("json")
 local GameCfg = common.GameCfg
@@ -428,7 +427,10 @@ local function build_view(uid)
 end
 
 local function notify_online_user(target_uid, view)
-    clusterd.send(3999, "usermgr", "Usermgr.SendToUser", target_uid, "InviteFriend.OnInviteStatePush", view)
+    local addr_usermgr = moon.queryservice("usermgr")
+    if addr_usermgr and addr_usermgr > 0 then
+        moon.send("lua", addr_usermgr, "Usermgr.SendToUser", target_uid, "InviteFriend.OnInviteStatePush", view)
+    end
 end
 
 function Invitemgr.GetPlayerInviteView(uid)
@@ -585,6 +587,196 @@ function Invitemgr.OnPlayerLevelUp(invitee_uid, new_level, nick_name)
     return true
 end
 
+function Invitemgr.OnPlayerNameChanged(uid, new_name)
+    local scope <close> = lock()
+    if not uid or not new_name or new_name == "" then
+        return false
+    end
+
+    -- 1. 若本人是受邀人, 更新 invitee_name 并通知在线邀请人
+    local my_rel = load_rel(uid)
+    if my_rel and my_rel.invitee_name ~= new_name then
+        my_rel.invitee_name = new_name
+        save_rel(my_rel)
+        if my_rel.status == STATUS_ACTIVE and my_rel.inviter_uid and my_rel.inviter_uid > 0 then
+            notify_online_user(my_rel.inviter_uid, build_view(my_rel.inviter_uid))
+        end
+    end
+
+    -- 2. 若本人是邀请人, 更新旗下所有活跃受邀人的 inviter_name
+    local active_list = load_active_list(uid)
+    for invitee_uid, _ in pairs(active_list) do
+        local rel = load_rel(invitee_uid)
+        if rel and rel.inviter_uid == uid and rel.inviter_name ~= new_name then
+            rel.inviter_name = new_name
+            save_rel(rel)
+        end
+    end
+    return true
+end
+
+local function merge_item_map(dst, src)
+    if not src then return end
+    for item_id, cnt in pairs(src) do
+        local id = tonumber(item_id)
+        local n = tonumber(cnt) or 0
+        if id and n > 0 then
+            dst[id] = (dst[id] or 0) + n
+        end
+    end
+end
+
+-- 单次原子 RPC: 校验 + 汇总应发道具 + 扣减/提交领奖(大幅缩短 econ_lock 跨节点等待时间)
+-- 支持 claim_all_tiers=1 同时一键领取好友等级档(type=2)与满档重磅大奖(type=4)
+function Invitemgr.TryClaimReward(uid, my_level, msg)
+    local scope <close> = lock()
+    local cfg = get_cfg()
+    local st = load_state(uid)
+    local my_rel = load_rel(uid)
+    local active_list = load_active_list(uid)
+
+    local normal_rewards = {}
+    local unique_rewards = {}
+    local ops = { keys = {}, add_score = 0, cost_score = 0, add_weekly = 0, add_box_cnt = 0 }
+    msg = msg or {}
+
+    local function is_claimed(rid, tuid)
+        return st.claimed[tostring(rid) .. "_" .. tostring(tuid or 0)] ~= nil
+    end
+
+    -- 1. 开启循环古董礼盒
+    if msg.open_cycle_box == 1 then
+        local cost = cfg.cycle_box_cost or 100
+        if (st.cycle_score or 0) < cost then
+            return ErrorCode.ParamInvalid, "循环积分不足", nil
+        end
+        ops.cost_score = cost
+        ops.add_box_cnt = 1
+        merge_item_map(normal_rewards, cfg.cycle_box_rewards)
+
+    -- 2. 一键领取(同时涵盖满档大奖 type=4 与好友等级达标 type=2)
+    elseif msg.claim_all_tiers == 1 then
+        -- 2a. 满档大奖(type=4)
+        for rid, rcfg in pairs(GameCfg.InviteRewardConfig or {}) do
+            if rcfg.reward_type == 4 then
+                if (st.full_achieved_history or 0) >= (rcfg.target_value or 0) and not is_claimed(rid, 0) then
+                    table.insert(ops.keys, { reward_id = rid, target_uid = 0 })
+                    merge_item_map(normal_rewards, rcfg.rewards)
+                    merge_item_map(unique_rewards, rcfg.unique_rewards)
+                end
+            end
+        end
+        -- 2b. 好友等级达标(type=2)
+        local weekly_limit = cfg.weekly_cycle_limit or 30
+        local rem = (weekly_limit > 0) and math.max(0, weekly_limit - (st.weekly_cycle_used or 0)) or 999
+        for invitee_uid, _ in pairs(active_list) do
+            local rel = load_rel(invitee_uid)
+            if rel and rel.status == STATUS_ACTIVE then
+                for rid, rcfg in pairs(GameCfg.InviteRewardConfig or {}) do
+                    if rcfg.reward_type == 2 and rem > 0 then
+                        if (rel.invitee_max_level or 1) >= (rcfg.target_value or 0) and not is_claimed(rid, invitee_uid) then
+                            table.insert(ops.keys, { reward_id = rid, target_uid = invitee_uid })
+                            ops.add_weekly = ops.add_weekly + 1
+                            ops.add_score = ops.add_score + (rcfg.cycle_score or 0)
+                            merge_item_map(normal_rewards, rcfg.rewards)
+                            merge_item_map(unique_rewards, rcfg.unique_rewards)
+                            rem = rem - 1
+                        end
+                    end
+                end
+            end
+        end
+        if #ops.keys == 0 then
+            return ErrorCode.ParamInvalid, "暂无可领取的奖励", nil
+        end
+
+    -- 3. 单项领取(type 1 / 2 / 3 / 4)
+    else
+        local rid = msg.reward_id or 0
+        local tuid = msg.target_uid or 0
+        local rcfg = GameCfg.InviteRewardConfig and GameCfg.InviteRewardConfig[rid] or nil
+        if not rcfg then
+            return ErrorCode.ConfigError, "奖励配置不存在", nil
+        end
+
+        if rcfg.reward_type == 1 then
+            tuid = 0
+            if (st.total_bound_history or 0) < (rcfg.target_value or 0) then
+                return ErrorCode.ParamInvalid, "累计邀请人数未达标", nil
+            end
+        elseif rcfg.reward_type == 4 then
+            tuid = 0
+            if (st.full_achieved_history or 0) < (rcfg.target_value or 0) then
+                return ErrorCode.ParamInvalid, "满档好友人数未达标", nil
+            end
+        elseif rcfg.reward_type == 3 then
+            tuid = 0
+            if not my_rel or (my_rel.inviter_uid or 0) <= 0 then
+                return ErrorCode.ParamInvalid, "绑定邀请码后方可领取", nil
+            end
+            if (my_level or 1) < (rcfg.target_value or 0) then
+                return ErrorCode.ParamInvalid, "账号等级未达标", nil
+            end
+        elseif rcfg.reward_type == 2 then
+            local rel = active_list[tuid] and load_rel(tuid) or nil
+            if not rel or rel.status ~= STATUS_ACTIVE or (rel.invitee_max_level or 1) < (rcfg.target_value or 0) then
+                return ErrorCode.ParamInvalid, "受邀好友等级未达标", nil
+            end
+            local weekly_limit = cfg.weekly_cycle_limit or 30
+            if weekly_limit > 0 and (st.weekly_cycle_used or 0) >= weekly_limit then
+                return ErrorCode.ParamInvalid, "已达本周循环领奖上限", nil
+            end
+            ops.add_weekly = 1
+            ops.add_score = rcfg.cycle_score or 0
+        else
+            return ErrorCode.ConfigError, "未知奖励类型", nil
+        end
+
+        if is_claimed(rid, tuid) then
+            return ErrorCode.None, "", { already_claimed = true, view = build_view(uid) }
+        end
+
+        table.insert(ops.keys, { reward_id = rid, target_uid = tuid })
+        merge_item_map(normal_rewards, rcfg.rewards)
+        merge_item_map(unique_rewards, rcfg.unique_rewards)
+    end
+
+    -- 原子落盘提交
+    for _, item in ipairs(ops.keys) do
+        st.claimed[tostring(item.reward_id) .. "_" .. tostring(item.target_uid or 0)] = 1
+    end
+    st.weekly_cycle_used = (st.weekly_cycle_used or 0) + ops.add_weekly
+    st.cycle_score = (st.cycle_score or 0) - ops.cost_score + ops.add_score
+    st.cycle_boxes_opened = (st.cycle_boxes_opened or 0) + ops.add_box_cnt
+    save_state(st)
+
+    return ErrorCode.None, "", {
+        already_claimed = false,
+        ops = ops,
+        normal_rewards = normal_rewards,
+        unique_rewards = unique_rewards,
+        view = build_view(uid),
+    }
+end
+
+-- 仓库满或发放失败时的原子回滚补偿(防止扣分/标记已领后玩家未拿到奖励)
+function Invitemgr.RollbackClaim(uid, ops)
+    local scope <close> = lock()
+    local st = load_state(uid)
+    if not st or type(ops) ~= "table" then
+        return st and build_view(uid) or nil
+    end
+    for _, item in ipairs(ops.keys or {}) do
+        local k = tostring(item.reward_id) .. "_" .. tostring(item.target_uid or 0)
+        st.claimed[k] = nil
+    end
+    st.weekly_cycle_used = math.max(0, (st.weekly_cycle_used or 0) - (ops.add_weekly or 0))
+    st.cycle_score = math.max(0, (st.cycle_score or 0) + (ops.cost_score or 0) - (ops.add_score or 0))
+    st.cycle_boxes_opened = math.max(0, (st.cycle_boxes_opened or 0) - (ops.add_box_cnt or 0))
+    save_state(st)
+    return build_view(uid)
+end
+
 -- 原子校验并扣减/记录领奖(由 user/InviteFriend.lua 调用)
 -- ops: { keys = { {reward_id, target_uid}, ... }, add_score = 0, cost_score = 0, add_weekly = 0, add_box_cnt = 0 }
 function Invitemgr.CommitClaim(uid, ops)
@@ -623,24 +815,6 @@ function Invitemgr.CommitClaim(uid, ops)
     save_state(st)
 
     return ErrorCode.None, "", build_view(uid)
-end
-
--- 发奖入包异常时的原子补偿回滚(防止扣分/标记已领后玩家未拿到奖励)
-function Invitemgr.RollbackClaim(uid, ops)
-    local scope <close> = lock()
-    local st = load_state(uid)
-    if not st or type(ops) ~= "table" then
-        return nil
-    end
-    for _, item in ipairs(ops.keys or {}) do
-        local k = tostring(item.reward_id) .. "_" .. tostring(item.target_uid or 0)
-        st.claimed[k] = nil
-    end
-    st.weekly_cycle_used = math.max(0, (st.weekly_cycle_used or 0) - (ops.add_weekly or 0))
-    st.cycle_score = math.max(0, (st.cycle_score or 0) + (ops.cost_score or 0) - (ops.add_score or 0))
-    st.cycle_boxes_opened = math.max(0, (st.cycle_boxes_opened or 0) - (ops.add_box_cnt or 0))
-    save_state(st)
-    return build_view(uid)
 end
 
 return Invitemgr
