@@ -5719,6 +5719,7 @@
 ---@field GuildProxy GuildProxy
 ---@field GuildWarProxy GuildWarProxy
 ---@field Hello Hello
+---@field InviteFriend InviteFriend
 ---@field Item Item
 ---@field ItemImage ItemImage
 ---@field Mail Mail
@@ -5732,6 +5733,7 @@
 ---@field Season Season
 ---@field SeasonPass SeasonPass
 ---@field Shop Shop
+---@field SkinTrade SkinTrade
 ---@field Team Team
 ---@field Trade Trade
 ---@field User User
@@ -5816,6 +5818,10 @@
 ---@field GuildWarMgr GuildWarMgr
 
 
+---@class invitemgr_scripts
+---@field Invitemgr Invitemgr
+
+
 ---@class mailmgr_scripts
 ---@field Mailmgr Mailmgr
 
@@ -5838,6 +5844,10 @@
 
 ---@class shopmgr_scripts
 ---@field Shopmgr Shopmgr
+
+
+---@class skintrademgr_scripts
+---@field SkinTrademgr SkinTrademgr
 
 
 ---@class teammgr_scripts
