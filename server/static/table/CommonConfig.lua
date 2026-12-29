@@ -133,7 +133,7 @@ return {
 [186] = { id=186,name="PVPVE_MinDurabilityPct",value=0,items={} },
 [187] = { id=187,name="PVPVE_ScoreMultPct_1",value=100,items={} },
 [188] = { id=188,name="PVPVE_ScoreMultPct_2",value=140,items={} },
-[189] = { id=189,name="PVPVE_HeavenSoftCap_1",value=20,items={} },
+[189] = { id=189,name="PVPVE_HeavenSoftCap_1",value=35,items={} },
 [190] = { id=190,name="PVPVE_BootyT1_1",value=3000000,items={} },
 [191] = { id=191,name="PVPVE_BootyT2_1",value=6000000,items={} },
 [192] = { id=192,name="PVPVE_BootyT1_2",value=15000000,items={} },

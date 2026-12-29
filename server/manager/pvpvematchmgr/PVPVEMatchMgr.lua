@@ -800,7 +800,9 @@ local function launch_match_countdown_3s(pool_id, squads, audit_hits)
             end
         end
 
-        if serverconf.TEST_MODE then
+        -- 仅当显式开启本地离线假 DS 开关 (MOCK_LOCAL_DS == true) 时下发 127.0.0.1；
+        -- TEST_MODE == true 仅用于跳过开放时段(19:00~22:50)校验，仍走真实 Agones DS 分配
+        if serverconf.MOCK_LOCAL_DS == true then
             local test_port = math.random(12000, 19999)
             match.ds_address = "127.0.0.1-" .. tostring(test_port)
             match.ds_ip = "127.0.0.1"

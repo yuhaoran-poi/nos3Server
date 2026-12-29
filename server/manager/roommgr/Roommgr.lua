@@ -1409,61 +1409,64 @@ function Roommgr.CreateRoom(req)
         return { code = ErrorCode.RoomAlreadyInRoom, error = "用户已经在房间中", roomid = context.uid_roomid[uid] or 0 }
     end
     creating_room_uids[uid] = true
-    local function finish_create(res_tbl)
-        creating_room_uids[uid] = nil
-        return res_tbl
-    end
-    local room = RoomDef.newRoomWholeInfo()
-    local roomid = generate_roomid()
-    -- local roomid = 10001
-    room.room_data.roomid = roomid
-    room.room_data.is_open = req.msg.is_open
-    room.room_data.needcheck = req.msg.needcheck
-    room.room_data.needpwd = req.msg.needpwd
-    room.room_data.pwd = req.msg.pwd
-    room.room_data.chapter = req.msg.chapter
-    room.room_data.difficulty = req.msg.difficulty
-    room.room_data.describe = req.msg.describe
-    room.room_data.guild_id = req.msg.guild_id or 0
-    if room.room_data.chapter == 4001 and (room.room_data.guild_id == 0) then
-        room.room_data.guild_id = (req.self_info and req.self_info.guild_id) or 0
-    end
-    room.room_data.master_id = uid
-    room.master_id = uid
-    room.master_name = req.self_info.nick_name
+    local ok, ret = xpcall(function()
+        local room = RoomDef.newRoomWholeInfo()
+        local roomid = generate_roomid()
+        -- local roomid = 10001
+        room.room_data.roomid = roomid
+        room.room_data.is_open = req.msg.is_open
+        room.room_data.needcheck = req.msg.needcheck
+        room.room_data.needpwd = req.msg.needpwd
+        room.room_data.pwd = req.msg.pwd
+        room.room_data.chapter = req.msg.chapter
+        room.room_data.difficulty = req.msg.difficulty
+        room.room_data.describe = req.msg.describe
+        room.room_data.guild_id = req.msg.guild_id or 0
+        if room.room_data.chapter == 4001 and (room.room_data.guild_id == 0) then
+            room.room_data.guild_id = (req.self_info and req.self_info.guild_id) or 0
+        end
+        room.room_data.master_id = uid
+        room.master_id = uid
+        room.master_name = req.self_info.nick_name
 
-    local uid_cityid, err = cluster.call(3999, "citymgr", "Citymgr.GetCityidFromUid", { uid })
-    if err then
-        moon.error(string.format("GetCityidFromUid uid:%d, error:%s", uid, err))
-    end
-    if context.uid_roomid[uid] then
-        return finish_create({ code = ErrorCode.RoomAlreadyInRoom, error = "用户已经在房间中", roomid = context.uid_roomid[uid] })
-    end
-    if uid_cityid and uid_cityid[uid] then
-        table.insert(room.players,
-            { is_ready = 1, mem_info = req.self_info, cityid = uid_cityid[uid], is_early_retreat = 0 })
-    else
-        table.insert(room.players, { is_ready = 1, mem_info = req.self_info, cityid = 0, is_early_retreat = 0 })
-    end
-    
-    -- 创建房间聊天频道
-    local res = ChatLogic.NewRoomChannel(roomid)
-    if res.code ~= ErrorCode.None then
-        moon.error(string.format("NewRoomChannel roomid:%d, code:%d, error:%s", roomid, res.code, res.error))
-        return finish_create({ code = ErrorCode.ChatChannelCreateFailed, error = "创建房间聊天频道失败", roomid = roomid })
-    end
-    if context.uid_roomid[uid] then
-        ChatLogic.RemoveRoomChannel(roomid)
-        return finish_create({ code = ErrorCode.RoomAlreadyInRoom, error = "用户已经在房间中", roomid = context.uid_roomid[uid] })
-    end
+        local uid_cityid, err = cluster.call(3999, "citymgr", "Citymgr.GetCityidFromUid", { uid })
+        if err then
+            moon.error(string.format("GetCityidFromUid uid:%d, error:%s", uid, err))
+        end
+        if context.uid_roomid[uid] then
+            return { code = ErrorCode.RoomAlreadyInRoom, error = "用户已经在房间中", roomid = context.uid_roomid[uid] }
+        end
+        if uid_cityid and uid_cityid[uid] then
+            table.insert(room.players,
+                { is_ready = 1, mem_info = req.self_info, cityid = uid_cityid[uid], is_early_retreat = 0 })
+        else
+            table.insert(room.players, { is_ready = 1, mem_info = req.self_info, cityid = 0, is_early_retreat = 0 })
+        end
 
-    context.rooms[roomid] = room
-    moon.debug(string.format("Roommgr.CreateRoom uid:%d, roomid:%d", uid, roomid))
-    context.uid_roomid[uid] = roomid
+        -- 创建房间聊天频道
+        local res = ChatLogic.NewRoomChannel(roomid)
+        if res.code ~= ErrorCode.None then
+            moon.error(string.format("NewRoomChannel roomid:%d, code:%d, error:%s", roomid, res.code, res.error))
+            return { code = ErrorCode.ChatChannelCreateFailed, error = "创建房间聊天频道失败", roomid = roomid }
+        end
+        if context.uid_roomid[uid] then
+            ChatLogic.RemoveRoomChannel(roomid)
+            return { code = ErrorCode.RoomAlreadyInRoom, error = "用户已经在房间中", roomid = context.uid_roomid[uid] }
+        end
+
+        context.rooms[roomid] = room
+        moon.debug(string.format("Roommgr.CreateRoom uid:%d, roomid:%d", uid, roomid))
+        context.uid_roomid[uid] = roomid
+        ensure_room_idle(roomid, room, moon.time())
+        sync_room_redis(room)
+        return { code = ErrorCode.None, error = "创建房间成功", roomid = roomid }
+    end, debug.traceback)
     creating_room_uids[uid] = nil
-    ensure_room_idle(roomid, room, moon.time())
-    sync_room_redis(room)
-    return { code = ErrorCode.None, error = "创建房间成功", roomid = roomid }
+    if not ok then
+        moon.error(string.format("Roommgr.CreateRoom exception uid:%d err:%s", uid, tostring(ret)))
+        return { code = ErrorCode.ServerInternalError, error = "创建房间异常，请重试", roomid = 0 }
+    end
+    return ret
 end
 
 function Roommgr.SearchRooms(req)

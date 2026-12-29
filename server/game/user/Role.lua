@@ -1950,6 +1950,9 @@ function Role.PBRoleWearEquipReqCmd(req)
         return context.S2C(context.net_id, CmdCode.PBRoleWearEquipRspCmd,
             { code = ErrorCode.LockItemRole, error = "变更操作被锁定", uid = context.uid }, req.msg_context.stub_id)
     end
+    if scripts.Room and scripts.Room.AutoCancelPvpveReadyOnGearChange then
+        scripts.Room.AutoCancelPvpveReadyOnGearChange()
+    end
 
     local role_info = roles.role_list[req.msg.roleid]
     if not role_info then
@@ -2173,6 +2176,9 @@ function Role.PBRoleTakeOffEquipReqCmd(req)
         return context.S2C(context.net_id, CmdCode.PBRoleTakeOffEquipRspCmd,
             { code = ErrorCode.LockItemRole, error = "变更操作被锁定", uid = context.uid }, req.msg_context.stub_id)
     end
+    if scripts.Room and scripts.Room.AutoCancelPvpveReadyOnGearChange then
+        scripts.Room.AutoCancelPvpveReadyOnGearChange()
+    end
 
     local role_info = roles.role_list[req.msg.roleid]
     if not role_info then
@@ -2385,6 +2391,9 @@ function Role.PBRoleSwitchEquipSchemeReqCmd(req)
         return context.S2C(context.net_id, CmdCode["PBRoleSwitchEquipSchemeRspCmd"],
             { code = ErrorCode.LockItemRole, error = "变更操作被锁定", uid = context.uid }, req.msg_context.stub_id)
     end
+    if scripts.Room and scripts.Room.AutoCancelPvpveReadyOnGearChange then
+        scripts.Room.AutoCancelPvpveReadyOnGearChange()
+    end
 
     local role_info = roles.role_list[req.msg.roleid]
     if not role_info then
@@ -2585,6 +2594,9 @@ function Role.PBChangeBattleRoleReqCmd(req)
     if context.lock_item_role == 1 then
         return context.S2C(context.net_id, CmdCode.PBChangeBattleRoleRspCmd,
             { code = ErrorCode.LockItemRole, error = "变更操作被锁定", uid = context.uid }, req.msg_context.stub_id)
+    end
+    if scripts.Room and scripts.Room.AutoCancelPvpveReadyOnGearChange then
+        scripts.Room.AutoCancelPvpveReadyOnGearChange()
     end
 
     local role_info = roles.role_list[req.msg.roleid]

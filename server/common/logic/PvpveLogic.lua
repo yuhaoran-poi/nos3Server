@@ -489,10 +489,12 @@ function PvpveLogic.TryFormOneMatch(tickets, used, anchor, now_ts, pool_mode)
         or (wait_sec < 35) and 900
         or (wait_sec < 60) and 1800
         or math.huge
-    -- 生产环境按标准 6 -> 5 -> 4 -> 3 队降档；仅当显式开启 allow_2p_test 时才放宽至 2 队（>=2 人）
+    -- 生产环境按标准 6 -> 5 -> 4 -> 3 队降档；测试服(TEST_MODE 或 PVPVE_ALLOW_2P_TEST)放宽至 2 队（>=2 人，最长 120s 兜底）
     local serverconf_ok, serverconf_tbl = pcall(require, "serverconf")
-    local allow_2p_test = serverconf_ok and type(serverconf_tbl) == "table" and serverconf_tbl.PVPVE_ALLOW_2P_TEST == true
-    local target_teams = (allow_2p_test and wait_sec >= 100) and 2
+    local allow_2p_test = serverconf_ok and type(serverconf_tbl) == "table"
+        and (serverconf_tbl.PVPVE_ALLOW_2P_TEST == true
+            or (serverconf_tbl.TEST_MODE == true and serverconf_tbl.PVPVE_ALLOW_2P_TEST ~= false))
+    local target_teams = (allow_2p_test and wait_sec >= 90) and 2
         or (wait_sec >= 80) and 3
         or (wait_sec >= 60) and 4
         or (wait_sec >= 30) and 5

@@ -95,6 +95,19 @@ local function on_entered_room_local(target_roomid)
     scripts.User.SetUserAttr(update_user_attr, true)
 end
 
+-- PVPVE 5001 房间准备态下若玩家变更穿戴装备/方案/出战角色，自动取消准备以防换装绕过准入校验
+function Room.AutoCancelPvpveReadyOnGearChange()
+    if context.pvpve_ready_room_id and context.roomid and context.roomid == context.pvpve_ready_room_id then
+        local rid = context.roomid
+        context.pvpve_ready_room_id = nil
+        clusterd.send(3999, "roommgr", "Roommgr.UpdateReadyStatus", {
+            uid = context.uid,
+            roomid = rid,
+            ready_op = 0,
+        })
+    end
+end
+
 function Room.ForceExitRoom()
     if not context.roomid or not context.uid then
         return
@@ -766,15 +779,19 @@ function Room.PBReadyRoomReqCmd(req)
     end
 
     -- PVPVE 房间点击准备(ready_op == 1)前校验穿戴装备品质与满耐久维修状态（非 5001 房间完全跳过）
-    if req.msg.ready_op == 1 and scripts.PvpveMatch and scripts.PvpveMatch.ValidateLocalLoadoutForRoom then
+    local is_pvpve_room = false
+    if scripts.PvpveMatch and scripts.PvpveMatch.ValidateLocalLoadoutForRoom then
         local brief = clusterd.call(3999, "roommgr", "Roommgr.GetRoomModeBrief", req.msg.roomid)
         if brief and brief.found and brief.chapter == 5001 then
-            local ok_ld, err_code_ld, err_msg_ld = scripts.PvpveMatch.ValidateLocalLoadoutForRoom(brief.chapter, brief.difficulty)
-            if not ok_ld then
-                return context.S2C(context.net_id, CmdCode.PBReadyRoomRspCmd, {
-                    code = err_code_ld,
-                    error = err_msg_ld,
-                }, req.msg_context.stub_id)
+            is_pvpve_room = true
+            if req.msg.ready_op == 1 then
+                local ok_ld, err_code_ld, err_msg_ld = scripts.PvpveMatch.ValidateLocalLoadoutForRoom(brief.chapter, brief.difficulty)
+                if not ok_ld then
+                    return context.S2C(context.net_id, CmdCode.PBReadyRoomRspCmd, {
+                        code = err_code_ld,
+                        error = err_msg_ld,
+                    }, req.msg_context.stub_id)
+                end
             end
         end
     end
@@ -785,6 +802,9 @@ function Room.PBReadyRoomReqCmd(req)
             code = ErrorCode.ServerInternalError,
             error = "system error",
         }, req.msg_context.stub_id)
+    end
+    if res and res.code == ErrorCode.None and is_pvpve_room then
+        context.pvpve_ready_room_id = (req.msg.ready_op == 1) and req.msg.roomid or nil
     end
 
     return context.S2C(context.net_id, CmdCode["PBReadyRoomRspCmd"], res, req.msg_context.stub_id)
@@ -1588,9 +1608,12 @@ function Room.GameSettle(settle_info)
                     item_type = item_cfg.type1 or 0
                 end
                 local after_check_itemdata = ItemDef.newItemDataFromData(itemdata, itype, item_type)
-                -- PVPVE B6: rival/carry-in unique items (uniqid > 0) become non-tradable on extract; newly dropped in-match items remain tradable.
+                -- PVPVE B6: 仅将敌方玩家局外带入的唯一物（extra_param > 0 且 != 自身 UID）转为绑定；局内新产出(0)与自身带入物保持原交易态
                 if is_pvpve_settle and after_check_itemdata and after_check_itemdata.common_info then
-                    after_check_itemdata.common_info.trade_cnt = 0
+                    local src_owner_uid = tonumber(itemdata.extra_param) or 0
+                    if src_owner_uid > 0 and src_owner_uid ~= context.uid then
+                        after_check_itemdata.common_info.trade_cnt = 0
+                    end
                 end
                 table.insert(unstack_items, after_check_itemdata)
             end
@@ -1605,7 +1628,10 @@ function Room.GameSettle(settle_info)
                 end
                 local after_check_itemdata = ItemDef.newItemDataFromData(itemdata, itype, item_type)
                 if is_pvpve_settle and after_check_itemdata and after_check_itemdata.common_info then
-                    after_check_itemdata.common_info.trade_cnt = 0
+                    local src_owner_uid = tonumber(itemdata.extra_param) or 0
+                    if src_owner_uid > 0 and src_owner_uid ~= context.uid then
+                        after_check_itemdata.common_info.trade_cnt = 0
+                    end
                 end
                 table.insert(unstack_items, after_check_itemdata)
             end
