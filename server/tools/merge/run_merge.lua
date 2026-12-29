@@ -184,26 +184,40 @@ local function get_table_columns(conn, db_name, tbl_name)
     return cols
 end
 
+local MAX_SQL_PACKET_BYTES = 2 * 1024 * 1024 -- 2MB 安全上限（远低于 MySQL 单包 16MB / 3字节长度上限）
+
 local function batch_insert_rows(tgt_conn, tbl_name, cols, rows, batch_size)
     if #rows == 0 then return 0 end
     local col_sql = {}
     for i, c in ipairs(cols) do col_sql[i] = "`" .. c .. "`" end
     local prefix = string.format("INSERT INTO `%s` (%s) VALUES ", tbl_name, table.concat(col_sql, ","))
     local inserted = 0
-    for i = 1, #rows, batch_size do
-        local last = math.min(i + batch_size - 1, #rows)
-        local tuples = {}
-        for j = i, last do
-            local r = rows[j]
-            local vals = {}
-            for k, c in ipairs(cols) do
-                vals[k] = sql_val(r[c])
-            end
-            tuples[#tuples + 1] = "(" .. table.concat(vals, ",") .. ")"
-        end
+    local tuples = {}
+    local cur_bytes = #prefix
+
+    local function flush()
+        if #tuples == 0 then return end
         must_query(tgt_conn, prefix .. table.concat(tuples, ",") .. ";", "batch_insert:" .. tbl_name)
-        inserted = inserted + (last - i + 1)
+        inserted = inserted + #tuples
+        tuples = {}
+        cur_bytes = #prefix
     end
+
+    for i = 1, #rows do
+        local r = rows[i]
+        local vals = {}
+        for k, c in ipairs(cols) do
+            vals[k] = sql_val(r[c])
+        end
+        local tup = "(" .. table.concat(vals, ",") .. ")"
+        -- 触发条件：达到行数上限 或 追加本行将超过 2MB（单行本身超 2MB 时单独发包）
+        if #tuples > 0 and (#tuples >= batch_size or (cur_bytes + #tup + 1) > MAX_SQL_PACKET_BYTES) then
+            flush()
+        end
+        tuples[#tuples + 1] = tup
+        cur_bytes = cur_bytes + #tup + 1
+    end
+    flush()
     return inserted
 end
 
@@ -826,27 +840,27 @@ local function main()
     ----------------------------------------------------------------------------
     log_info("==== [Phase 7] 批量拷贝纯按 UID 过滤的 A/B 类玩家表 ====")
     local direct_uid_tables = {
-        { tbl = "userbag", uid_col = "uid" },
-        { tbl = "coins", uid_col = "uid" },
-        { tbl = "roles", uid_col = "uid" },
-        { tbl = "ghosts", uid_col = "uid" },
-        { tbl = "itemimages_copy1", uid_col = "uid" },
-        { tbl = "weekrotations", uid_col = "uid" },
-        { tbl = "chosentreasurechests", uid_col = "uid" },
-        { tbl = "gods", uid_col = "uid" },
-        { tbl = "antiqueshowcase", uid_col = "uid" },
-        { tbl = "grades", uid_col = "uid" },
-        { tbl = "missions", uid_col = "uid" },
-        { tbl = "aweitems", uid_col = "uid" },
-        { tbl = "seasonpass", uid_col = "uid" },
-        { tbl = "seasons", uid_col = "uid" },
-        { tbl = "shops", uid_col = "uid" },
-        { tbl = "bills", uid_col = "uid" },
-        { tbl = "steamdlc", uid_col = "uid" },
-        { tbl = "battle_report", uid_col = "uid" },
-        { tbl = "battle_settle_info", uid_col = "uid" },
-        { tbl = "shop_buy_log", uid_col = "buyer_uid" },
-        { tbl = "user_achievements", uid_col = "uid" },
+        { tbl = "userbag", uid_col = "uid", chunk = 50 },
+        { tbl = "coins", uid_col = "uid", chunk = 200 },
+        { tbl = "roles", uid_col = "uid", chunk = 100 },
+        { tbl = "ghosts", uid_col = "uid", chunk = 100 },
+        { tbl = "itemimages_copy1", uid_col = "uid", chunk = 50 },
+        { tbl = "weekrotations", uid_col = "uid", chunk = 200 },
+        { tbl = "chosentreasurechests", uid_col = "uid", chunk = 200 },
+        { tbl = "gods", uid_col = "uid", chunk = 200 },
+        { tbl = "antiqueshowcase", uid_col = "uid", chunk = 200 },
+        { tbl = "grades", uid_col = "uid", chunk = 200 },
+        { tbl = "missions", uid_col = "uid", chunk = 20 },
+        { tbl = "aweitems", uid_col = "uid", chunk = 200 },
+        { tbl = "seasonpass", uid_col = "uid", chunk = 200 },
+        { tbl = "seasons", uid_col = "uid", chunk = 200 },
+        { tbl = "shops", uid_col = "uid", chunk = 100 },
+        { tbl = "bills", uid_col = "uid", chunk = 200 },
+        { tbl = "steamdlc", uid_col = "uid", chunk = 500 },
+        { tbl = "battle_report", uid_col = "uid", chunk = 100 },
+        { tbl = "battle_settle_info", uid_col = "uid", chunk = 100 },
+        { tbl = "shop_buy_log", uid_col = "buyer_uid", chunk = 200 },
+        { tbl = "user_achievements", uid_col = "uid", chunk = 200 },
     }
 
     -- 按源服分组 keep_uids 列表，便于用 IN (...) 分块批量读取
@@ -861,6 +875,7 @@ local function main()
     for _, spec in ipairs(direct_uid_tables) do
         local tname = spec.tbl
         local ucol = spec.uid_col
+        local read_chunk = math.min(spec.chunk or batch_size, batch_size)
         if table_exists(tgt_mysql, cfg.target.mysql.database, tname) then
             local cols = get_table_columns(tgt_mysql, cfg.target.mysql.database, tname)
             local col_select = {}
@@ -871,8 +886,8 @@ local function main()
             for idx, sc in ipairs(src_conns) do
                 if table_exists(sc.mysql, sc.cfg.mysql.database, tname) then
                     local uids = keep_uids_by_src[idx]
-                    for i = 1, #uids, batch_size do
-                        local last = math.min(i + batch_size - 1, #uids)
+                    for i = 1, #uids, read_chunk do
+                        local last = math.min(i + read_chunk - 1, #uids)
                         local id_strs = {}
                         for j = i, last do id_strs[#id_strs + 1] = tostring(uids[j]) end
                         local rows = must_query(sc.mysql, string.format(
@@ -882,7 +897,39 @@ local function main()
                     end
                 end
             end
+            collectgarbage("collect")
             log_info("  [拷贝] %-24s -> %d 行", tname, total_copied)
+        end
+    end
+
+    -- 自动巡检：检查 3 个源库中是否存在“未被合服脚本显式覆盖的非空表”（防线上新增表漏迁！）
+    local handled_tables = {
+        account = true, user_attr = true, friends = true, mails = true, system_mail = true,
+        c_guild = true, c_guild_bag = true, c_guild_record = true, c_guild_shop = true,
+        trades = true, trade_product = true, trade_log = true, trade_record = true,
+        auctions = true, auction_product = true, auction_log = true,
+        skintrades = true, skin_trade_product = true, skin_trade_log = true, skin_trade_record = true,
+        bill_order = true, season_server_data = true, achievements_def = true, shop_server_sale = true,
+        itemimages = true, userdata = true, -- 废弃旧表
+    }
+    for _, spec in ipairs(direct_uid_tables) do handled_tables[spec.tbl] = true end
+    local unhandled_nonempty = {}
+    for _, tr in ipairs(s1_tables) do
+        local tname = tr.table_name or tr.TABLE_NAME
+        if not handled_tables[tname] then
+            local sum_rows = 0
+            for _, sc in ipairs(src_conns) do
+                if table_exists(sc.mysql, sc.cfg.mysql.database, tname) then
+                    local cr = must_query(sc.mysql, string.format("SELECT COUNT(*) AS c FROM `%s`;", tname), "audit_extra:" .. tname)
+                    sum_rows = sum_rows + (tonumber(cr[1] and cr[1].c) or 0)
+                end
+            end
+            if sum_rows > 0 then
+                unhandled_nonempty[tname] = sum_rows
+                log_warn("发现未在脚本清单中的非空表: %s (三服合计 %d 行)，请确认是否需要加入迁移！", tname, sum_rows)
+            else
+                log_info("  [跳过空表] %s (0 行)", tname)
+            end
         end
     end
 
@@ -1650,6 +1697,7 @@ local function main()
             battle_report_simple = report_simple_migrated,
         },
         ranks = rank_summary,
+        unhandled_nonempty_tables = unhandled_nonempty,
         offsets = offsets,
     }
 
