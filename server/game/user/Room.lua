@@ -1315,14 +1315,41 @@ function Room.PBCheckReturnRoomReqCmd(req)
             error = "system error",
         }, req.msg_context.stub_id)
     end
+    -- 客户端已进入主城并主动发起 PBCheckReturnRoomReqCmd：先与 PVPVEMatchMgr 对齐队列/重连状态并按需触发重连
+    if scripts.PvpveMatch and scripts.PvpveMatch.OnClientMainCityReady then
+        scripts.PvpveMatch.OnClientMainCityReady()
+    end
+
     if res.code == ErrorCode.None then
+        if res.is_implicit then
+            -- 隐式单排房绝不暴露给客户端 BP_NetTeam，避免加入幽灵语音房或显示假锁定房间
+            if not context.match_id and not context.pvpve_in_queue and not context.pvpve_locked then
+                clusterd.send(3999, "roommgr", "Roommgr.PvpveReleaseRoom", {
+                    roomid = res.room_data.roomid,
+                    reason = "implicit_orphan_cleanup",
+                })
+                if context.roomid == res.room_data.roomid or context.roomid == prev_roomid then
+                    context.roomid = nil
+                    context.pvpve_implicit_room = nil
+                    clear_room_sync_markers()
+                    context.lock_item_role = 0
+                end
+            else
+                context.roomid = res.room_data.roomid
+                context.pvpve_implicit_room = true
+                context.room_meta_synced_id = context.roomid
+                context.room_channel_synced_id = context.roomid
+            end
+            return context.S2C(context.net_id, CmdCode["PBCheckReturnRoomRspCmd"], {
+                code = ErrorCode.RoomNotFound,
+                error = "implicit pvpve room",
+            }, req.msg_context.stub_id)
+        end
+
         clear_room_sync_markers()
         context.roomid = res.room_data.roomid
         context.room_meta_synced_id = context.roomid
         context.room_channel_synced_id = context.roomid
-        if res.is_implicit then
-            context.pvpve_implicit_room = true
-        end
         if res.room_data.state and (res.room_data.state == 1 or res.room_data.state == 2) then
             local is_pvpve_lobby = (RoomDef.GetModeIdFromChapterId(res.room_data.chapter or 0) == RoomDef.GameMode.PVPVE_MODE)
             if is_pvpve_lobby and (res.room_data.state == 1 or res.room_data.state == 2) and not context.match_id and not context.pvpve_in_queue and not context.pvpve_locked then

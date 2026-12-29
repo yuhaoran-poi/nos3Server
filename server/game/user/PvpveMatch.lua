@@ -612,16 +612,74 @@ function PvpveMatch.RestoreSessionState()
     context.pvpve_in_queue = (st == 1 or st == 2) or nil
     if (st == 3 or st == 4) and (res.match_id or 0) > 0 then
         context.match_id = res.match_id
+        if res.squad_id and res.squad_id > 0 then
+            context.pvpve_squad_id = res.squad_id
+        end
     end
-    if st == 4 and (res.match_id or 0) > 0 and res.ds_address and res.ds_address ~= "" then
-        PvpveMatch.OnPvpveEnterDs({
-            roomid = res.match_id,
-            ds_address = res.ds_address,
-            ds_ip = res.ds_ip or "",
-            chapter = PvpveLogic.CHAPTER_ID,
-            difficulty = res.difficulty or 1,
-        }, res.match_id, res.squad_id or 0)
+    -- 注意：此处在 Auth.BindUser 阶段执行，客户端尚在 Login 场景且未注册主城推送监听，
+    -- 严禁过早下发 PBEnterDsRoomSyncCmd；实际推送与重连延后到客户端进入 MainCity 请求 PBCheckReturnRoomReqCmd 时由 OnClientMainCityReady() 触发。
+end
+
+function PvpveMatch.OnClientMainCityReady()
+    local ok, res = pcall(clusterd.call, 3999, "pvpvematchmgr", "PVPVEMatchMgr.GetMatchInfo", { uid = context.uid })
+    if not ok or not res then
+        return false
     end
+    local st = res.cur_state or 0
+    if st == 1 or st == 2 or st == 3 or st == 4 then
+        context.lock_item_role = 1
+        context.pvpve_locked = true
+    end
+    context.pvpve_in_queue = (st == 1 or st == 2) or nil
+    if (st == 3 or st == 4) and (res.match_id or 0) > 0 then
+        context.match_id = res.match_id
+        if res.squad_id and res.squad_id > 0 then
+            context.pvpve_squad_id = res.squad_id
+        end
+    end
+    if st == 1 or st == 2 or st == 3 then
+        PvpveMatch.OnPvpveMatchStateSync({
+            state = st,
+            pool_id = res.pool_id or "",
+            wait_sec = 0,
+            countdown_sec = 0,
+            match_id = res.match_id or 0,
+            squad_id = res.squad_id or 0,
+            reason = "reconnect",
+            queue_hint = "",
+        })
+        return true
+    elseif st == 4 and (res.match_id or 0) > 0 and res.ds_address and res.ds_address ~= "" then
+        local recon_mid = res.match_id
+        local recon_sq = res.squad_id or 0
+        local recon_addr = res.ds_address
+        local recon_ip = res.ds_ip or ""
+        local recon_diff = res.difficulty or 1
+        PvpveMatch.OnPvpveMatchStateSync({
+            state = 4,
+            pool_id = res.pool_id or "",
+            wait_sec = 0,
+            countdown_sec = 0,
+            match_id = recon_mid,
+            squad_id = recon_sq,
+            reason = "reconnect",
+            queue_hint = "",
+        })
+        moon.async(function()
+            moon.sleep(200)
+            if context.match_id == recon_mid then
+                PvpveMatch.OnPvpveEnterDs({
+                    roomid = recon_mid,
+                    ds_address = recon_addr,
+                    ds_ip = recon_ip,
+                    chapter = PvpveLogic.CHAPTER_ID,
+                    difficulty = recon_diff,
+                }, recon_mid, recon_sq)
+            end
+        end)
+        return true
+    end
+    return false
 end
 
 function PvpveMatch.ClaimPendingRefunds()
@@ -728,8 +786,8 @@ function PvpveMatch.OnPvpveMatchStateSync(sync_msg)
             context.pvpve_in_queue = true
             context.lock_item_role = 1
             context.pvpve_locked = true
-        elseif sync_msg.state == 3 and sync_mid > 0 then
-            -- Bind context.match_id early during DS allocation so AGONES_ALLOC_FAIL / DS_CONNECT_TIMEOUT cleanly unlock!
+        elseif (sync_msg.state == 3 or sync_msg.state == 4) and sync_mid > 0 then
+            -- Bind context.match_id early during DS allocation/entering so AGONES_ALLOC_FAIL / DS_CONNECT_TIMEOUT cleanly unlock!
             context.match_id = sync_mid
             context.pvpve_in_queue = nil
             context.lock_item_role = 1
