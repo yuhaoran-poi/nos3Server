@@ -1305,7 +1305,7 @@ function Room.PBCheckReturnRoomReqCmd(req)
         end
         if res.room_data.state and (res.room_data.state == 1 or res.room_data.state == 2) then
             local is_pvpve_lobby = (RoomDef.GetModeIdFromChapterId(res.room_data.chapter or 0) == RoomDef.GameMode.PVPVE_MODE)
-            if is_pvpve_lobby and (res.room_data.state == 1 or res.room_data.state == 2) and not context.match_id and not context.pvpve_in_queue then
+            if is_pvpve_lobby and (res.room_data.state == 1 or res.room_data.state == 2) and not context.match_id and not context.pvpve_in_queue and not context.pvpve_locked then
                 context.lock_item_role = 0
             else
                 context.lock_item_role = 1
@@ -1335,11 +1335,13 @@ function Room.PBCheckReturnRoomReqCmd(req)
             end
         end
 
-        -- 加入队伍频道
-        local chat_ret = ChatLogic.JoinRoomChannel(context.roomid, context.uid)
-        if chat_ret.code ~= ErrorCode.None then
-            moon.error(string.format("JoinRoomChannel uid:%d, roomid:%d, code:%d, error:%s", context.uid,
-                context.roomid, chat_ret.code, chat_ret.error))
+        -- 加入队伍频道（隐式单排房无聊天频道，跳过加入）
+        if not res.is_implicit then
+            local chat_ret = ChatLogic.JoinRoomChannel(context.roomid, context.uid)
+            if chat_ret.code ~= ErrorCode.None then
+                moon.error(string.format("JoinRoomChannel uid:%d, roomid:%d, code:%d, error:%s", context.uid,
+                    context.roomid, chat_ret.code, chat_ret.error))
+            end
         end
     elseif res.code == ErrorCode.RoomNotFound or res.code == ErrorCode.RoomMemberNotFound then
         -- 房间已解散或玩家已被移出时兜底清理残留 roomid 与锁定态（若异步让出期间已加入新房则不覆盖）

@@ -728,6 +728,10 @@ function User.OutPlay(out_data)
             return
         end
         User.ExitPlayDs()
+        -- 临时断线离场（need_settle == 0 -> is_early_retreat == false）：保留 match_id 与装备锁以便重连 DS
+        if out_data.is_early_retreat == false then
+            return
+        end
         context.match_id = nil
         context.pvpve_squad_id = nil
         context.pvpve_locked = nil

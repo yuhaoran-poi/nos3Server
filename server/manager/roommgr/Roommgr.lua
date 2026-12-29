@@ -2086,7 +2086,7 @@ function Roommgr.ReturnRoom(req)
         error = "房间信息查询成功",
         room_data = room.room_data,
         member_datas = {},
-        is_implicit = (context.pvpve_implicit_rooms and context.pvpve_implicit_rooms[req.roomid] == true) or false,
+        is_implicit = (context.pvpve_implicit_rooms and context.pvpve_implicit_rooms[roomid] == true) or false,
     }
 
     -- 填充成员数据

@@ -730,7 +730,7 @@ function DsNode.PBDsNotifyPlayerExitReqCmd(req)
         end
     end
 
-    if PvpveLogic.IsPvpveDsId(req.msg.roomid) then
+    if PvpveLogic.IsPvpveDsId(req.msg.roomid) and req.msg.need_settle == 1 then
         local uniqids = {}
         if req.msg.player_settle and req.msg.player_settle.out_uniq_items then
             for _, it in pairs(req.msg.player_settle.out_uniq_items) do
@@ -739,7 +739,7 @@ function DsNode.PBDsNotifyPlayerExitReqCmd(req)
                 end
             end
         end
-        local is_evacuated = did_settle and req.msg.player_settle ~= nil and (tonumber(req.msg.player_settle.is_complete) or 0) > 0
+        local is_evacuated = did_settle and req.msg.player_settle ~= nil and ((tonumber(req.msg.player_settle.is_complete) or 0) > 0 or (tonumber(req.msg.player_settle.is_retreat) or 0) > 0)
         clusterd.send(3999, "pvpvematchmgr", "PVPVEMatchMgr.OnPlayerExitMatch", {
             match_id = req.msg.roomid,
             uid = req.msg.uid,
@@ -870,7 +870,7 @@ function DsNode.PBDsNotifyPlayEndReqCmd(req)
         if req.msg.players_settle then
             for puid, psettle in pairs(req.msg.players_settle) do
                 if psettle then
-                    if (tonumber(psettle.is_complete) or 0) > 0 then
+                    if (tonumber(psettle.is_complete) or 0) > 0 or (tonumber(psettle.is_retreat) or 0) > 0 then
                         end_evacuated[tonumber(puid) or puid] = true
                     end
                     if psettle.out_uniq_items then

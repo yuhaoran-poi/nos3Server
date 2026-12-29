@@ -1161,15 +1161,21 @@ function PVPVEMatchMgr.OnPlayerExitMatch(msg)
         end
     end
 
-    -- 若所属大厅小队全员已离场 -> 立即释放该小队重排，不等其他 3 队结束
+    -- 若所属大厅小队全员已离场 -> 立即释放该小队重排，不等其他队结束；否则标记当前离线/提前离场队员 EarlyRetreat
     for rid, mem_uids in pairs(m.lobby_rooms or {}) do
         if not m.released_rooms[rid] then
+            local contains_uid = false
             local all_out = true
             for _, mu in ipairs(mem_uids) do
+                if mu == uid then
+                    contains_uid = true
+                end
                 if not m.exited_uids[mu] then
                     all_out = false
-                    break
                 end
+            end
+            if contains_uid and not all_out then
+                cluster.send(3999, "roommgr", "Roommgr.EarlyRetreat", { roomid = rid, uid = uid })
             end
             if all_out then
                 m.released_rooms[rid] = true

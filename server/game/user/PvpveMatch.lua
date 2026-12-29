@@ -12,6 +12,8 @@ local ErrorCode = common.ErrorCode
 local GameCfg = common.GameCfg
 local BagDef = require("common.def.BagDef")
 local ItemDef = require("common.def.ItemDef")
+local UserAttrDef = require("common.def.UserAttrDef")
+local ProtoEnum = require("tools.ProtoEnum")
 local PvpveLogic = require("common.logic.PvpveLogic")
 
 ---@type user_context
@@ -327,6 +329,7 @@ function PvpveMatch.PrepareSquadMember(req)
         end
         context.lock_item_role = 1
         context.pvpve_locked = true
+        context.pvpve_in_queue = true
         return {
             code = ErrorCode.None,
             error = "",
@@ -343,6 +346,7 @@ function PvpveMatch.UnlockSquadMember()
     if not context.match_id then
         context.lock_item_role = 0
         context.pvpve_locked = nil
+        context.pvpve_in_queue = nil
     end
     return { code = ErrorCode.None }
 end
@@ -424,6 +428,7 @@ function PvpveMatch.PBPvpveStartMatchReqCmd(req)
         end
         context.lock_item_role = 1
         context.pvpve_locked = true
+        context.pvpve_in_queue = true
         return { ok = true, equip_val = vequip_val, user_attr = vuser_attr }
     end)
     if not lock_ok or not val_res or not val_res.ok then
@@ -716,7 +721,11 @@ end
 function PvpveMatch.OnPvpveMatchStateSync(sync_msg)
     if sync_msg then
         local sync_mid = sync_msg.match_id or 0
-        if sync_msg.state == 3 and sync_mid > 0 then
+        if sync_msg.state == 1 or sync_msg.state == 2 then
+            context.pvpve_in_queue = true
+            context.lock_item_role = 1
+            context.pvpve_locked = true
+        elseif sync_msg.state == 3 and sync_mid > 0 then
             -- Bind context.match_id early during DS allocation so AGONES_ALLOC_FAIL / DS_CONNECT_TIMEOUT cleanly unlock!
             context.match_id = sync_mid
             context.pvpve_in_queue = nil
@@ -731,6 +740,7 @@ function PvpveMatch.OnPvpveMatchStateSync(sync_msg)
                 or (sync_mid == 0 and not context.match_id)
                 or (sync_mid > 0 and context.match_id == nil and (context.pvpve_in_queue or context.pvpve_locked))
             if is_matching_end then
+                local was_in_match = (context.match_id ~= nil)
                 context.match_id = nil
                 context.pvpve_in_queue = nil
                 context.pvpve_locked = nil
@@ -739,6 +749,13 @@ function PvpveMatch.OnPvpveMatchStateSync(sync_msg)
                 if context.pvpve_implicit_room then
                     context.pvpve_implicit_room = nil
                     context.roomid = nil
+                end
+                if was_in_match then
+                    scripts.User.ExitPlayDs()
+                    local update_user_attr = {}
+                    update_user_attr[ProtoEnum.UserAttrType.is_online] = context.roomid and UserAttrDef.ONLINE_STATE.IN_ROOM or UserAttrDef.ONLINE_STATE.ONLINE
+                    scripts.User.SetUserAttr(update_user_attr, true)
+                    scripts.Friend.Online()
                 end
             end
         end
