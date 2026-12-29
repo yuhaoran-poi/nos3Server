@@ -110,7 +110,7 @@ local function main()
 
     -- 1. 账号唯一性与数量一致性
     local meta_keep = must_query(tgt_mysql, string.format(
-        "SELECT uid, authkey, final_nick_name FROM `%s`.uid_decision WHERE keep_flag = 1;", meta_db), "meta_keep")
+        "SELECT uid, authkey, final_nick_name, need_rename FROM `%s`.uid_decision WHERE keep_flag = 1;", meta_db), "meta_keep")
     local keep_set = {}
     for _, r in ipairs(meta_keep) do
         keep_set[tonumber(r.uid)] = r
@@ -134,7 +134,7 @@ local function main()
     -- 3. user_attr 昵称唯一性、长度<=10、Redis nickname:uid* 与 user_simple_attr 核对
     local attr_rows = must_query(tgt_mysql, "SELECT uid, value FROM user_attr;", "scan_attr")
     local seen_nicks = {}
-    local dup_nicks, overlen_nicks, bad_pb_attr, missing_redis_nick = 0, 0, 0, 0
+    local dup_nicks, renamed_overlen, legacy_overlen, bad_pb_attr, missing_redis_nick = 0, 0, 0, 0, 0
     local non_empty_nick_cnt = 0
     for _, r in ipairs(attr_rows) do
         local uid = tonumber(r.uid)
@@ -150,7 +150,13 @@ local function main()
                 end
                 seen_nicks[nick] = uid
                 if merge_core.utf8_len_safe(nick) > merge_core.MAX_NICK_LEN then
-                    overlen_nicks = overlen_nicks + 1
+                    local dec_row = keep_set[uid]
+                    if dec_row and tonumber(dec_row.need_rename) == 1 then
+                        renamed_overlen = renamed_overlen + 1
+                    else
+                        -- 源库原本已存在的超长昵称（如服务端强制整改生成的 "违规昵称"+uid）
+                        legacy_overlen = legacy_overlen + 1
+                    end
                 end
                 local ruid = redis_exec(tgt_redis, "get", "nickname:uid" .. nick)
                 if tonumber(ruid) ~= uid then
@@ -161,7 +167,8 @@ local function main()
     end
     check(bad_pb_attr == 0, "user_attr Protobuf 全量解码成功", "bad=" .. bad_pb_attr)
     check(dup_nicks == 0, "user_attr 昵称全服 0 重复", "dup=" .. dup_nicks)
-    check(overlen_nicks == 0, "user_attr 昵称长度全部 <= 10 (防触发强制改名违规昵称)", "overlen=" .. overlen_nicks)
+    check(renamed_overlen == 0, "合服改名昵称长度全部 <= 10 (防触发强制改名违规昵称)",
+        string.format("renamed_overlen=%d legacy_preexisting_overlen=%d", renamed_overlen, legacy_overlen))
     check(missing_redis_nick == 0, "Redis nickname:uid<nick> 与 user_attr 100% 匹配",
         string.format("checked=%d mismatch=%d", non_empty_nick_cnt, missing_redis_nick))
 
