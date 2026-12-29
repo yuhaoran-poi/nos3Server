@@ -1546,13 +1546,30 @@ local function main()
     log_info("战报/结算 Redis 迁移完成: battle_settle=%d, battle_return=%d, battle_report_simple=%d",
         settle_migrated, return_migrated, report_simple_migrated)
 
-    -- 14.3 排行榜合并重排（周榜 + 总榜 + 上期未领奖快照 rank_reward + rank:refresh_mark）
-    local active_boards = load_active_rank_types()
-    log_info("加载 static/table/RankBoard.lua 活跃榜数量: %d", #active_boards)
+    -- 14.3 排行榜合并重排（自动合并 static/table/RankBoard.lua 与 3 源服 Redis 中实际存在的所有 rank:<id> / rank_reward:<id>，完全兼容海外线上任意榜单版本）
+    local rank_type_set = {}
+    for _, b in ipairs(load_active_rank_types()) do
+        rank_type_set[b.rank_type] = true
+    end
+    for _, sc in ipairs(src_conns) do
+        for _, pat in ipairs({ "rank:*", "rank_reward:*" }) do
+            local keys = redis_exec(sc.redis, "keys", pat)
+            if type(keys) == "table" then
+                for _, k in ipairs(keys) do
+                    local num_str = tostring(k):match("^rank:(%d+)$") or tostring(k):match("^rank_reward:(%d+)$")
+                    local rt = num_str and tonumber(num_str) or nil
+                    if rt then rank_type_set[rt] = true end
+                end
+            end
+        end
+    end
+    local active_rank_ids = {}
+    for rt, _ in pairs(rank_type_set) do active_rank_ids[#active_rank_ids + 1] = rt end
+    table.sort(active_rank_ids)
+    log_info("发现待合并排行榜总数 (配置+源Redis并集): %d", #active_rank_ids)
     local rank_summary = {}
 
-    for _, b in ipairs(active_boards) do
-        local rt = b.rank_type
+    for _, rt in ipairs(active_rank_ids) do
         local src_boards = {}
         local src_rewards = {}
         for idx, sc in ipairs(src_conns) do
@@ -1572,14 +1589,18 @@ local function main()
             end
         end
 
-        local merged_vols, player_cnt = merge_core.merge_rank_boards(rt, src_boards, keep_map, renamed_map, kept_guild_info, now_ts)
-        redis_exec(tgt_redis, "set", "rank:" .. tostring(rt), json.encode(merged_vols))
+        if #src_boards > 0 then
+            local merged_vols, player_cnt = merge_core.merge_rank_boards(rt, src_boards, keep_map, renamed_map, kept_guild_info, now_ts)
+            redis_exec(tgt_redis, "set", "rank:" .. tostring(rt), json.encode(merged_vols))
+            rank_summary[tostring(rt)] = { players = player_cnt, volumes = #merged_vols, unclaimed_rewards = 0 }
+        end
 
         local merged_rw, rw_cnt = merge_core.merge_rank_rewards(rt, src_rewards, keep_map)
         if next(merged_rw) ~= nil then
             redis_exec(tgt_redis, "set", "rank_reward:" .. tostring(rt), json.encode(merged_rw))
+            rank_summary[tostring(rt)] = rank_summary[tostring(rt)] or { players = 0, volumes = 0, unclaimed_rewards = 0 }
+            rank_summary[tostring(rt)].unclaimed_rewards = rw_cnt
         end
-        rank_summary[tostring(rt)] = { players = player_cnt, volumes = #merged_vols, unclaimed_rewards = rw_cnt }
     end
 
     -- rank:refresh_mark 取三服最新 week

@@ -385,12 +385,23 @@ function M.materialize_system_mails(mailbox_pb, unreceived_sys_mails, n_base)
     return mailbox_pb, added
 end
 
---- 5. 公会成员清洗（对齐真实 PBGuildInfoDB：president_uid / build_ts / join_ts / apply_list[] / week_active_uids / upgrade_assist_uids / pending_transfer）
+--- 5. 公会成员清洗（自动兼容新旧两版 PBGuildInfoDB：新版 president_uid/build_ts/apply_list[] 与旧版 president_id/president_name/member_count/master_ids/spoilsmgr_ids/apply_list map）
 --- 返回: cleaned_guild_pb (若解散返回 nil), dissolved(boolean), removed_count(int), new_president_uid(int|nil)
 function M.clean_guild(guild_pb, keep_map, renamed_map)
     if not guild_pb then
         return nil, true, 0, nil
     end
+
+    -- 通过已加载的 proto.pb 自动探测当前服 PBGuildInfoDB 版本
+    local ok_pb, pb = pcall(require, "pb")
+    local has_pres_uid, has_pres_id, apply_is_map = false, false, false
+    if ok_pb and pb and pb.field then
+        has_pres_uid = (pb.field("PBGuildInfoDB", "president_uid") ~= nil)
+        has_pres_id = (pb.field("PBGuildInfoDB", "president_id") ~= nil)
+        local _, _, apply_type = pb.field("PBGuildInfoDB", "apply_list")
+        apply_is_map = (type(apply_type) == "string" and apply_type:sub(-5) == "Entry")
+    end
+
     local removed_count = 0
     local remaining = {}
     local cur_pres = tonumber(guild_pb.president_uid) or tonumber(guild_pb.president_id) or 0
@@ -440,7 +451,7 @@ function M.clean_guild(guild_pb, keep_map, renamed_map)
         return out
     end
 
-    -- 清洗 map<uid, bool>
+    -- 清洗 map<uid, any>
     local function filter_uid_map(mp)
         if type(mp) ~= "table" then return mp end
         local to_del = {}
@@ -453,33 +464,51 @@ function M.clean_guild(guild_pb, keep_map, renamed_map)
         return mp
     end
 
-    guild_pb.upgrade_assist_uids = filter_uid_array(guild_pb.upgrade_assist_uids)
-    guild_pb.week_active_uids = filter_uid_map(guild_pb.week_active_uids)
+    -- 新旧版数组/Map字段统一清洗
+    if guild_pb.master_ids then guild_pb.master_ids = filter_uid_array(guild_pb.master_ids) end
+    if guild_pb.spoilsmgr_ids then guild_pb.spoilsmgr_ids = filter_uid_array(guild_pb.spoilsmgr_ids) end
+    if guild_pb.upgrade_assist_uids then guild_pb.upgrade_assist_uids = filter_uid_array(guild_pb.upgrade_assist_uids) end
+    if guild_pb.week_active_uids then guild_pb.week_active_uids = filter_uid_map(guild_pb.week_active_uids) end
     if type(guild_pb.boss_week) == "table" and type(guild_pb.boss_week.week_join_uids) == "table" then
         guild_pb.boss_week.week_join_uids = filter_uid_map(guild_pb.boss_week.week_join_uids)
     end
 
-    -- 清洗 apply_list（真实 PB 为 PBGuildApplyInfo[] 数组，兼容老 map）
+    -- 清洗 apply_list（自动按 proto 字段类型区分 map vs repeated array）
     if type(guild_pb.apply_list) == "table" then
-        local new_apply = {}
-        for _, info in pairs(guild_pb.apply_list) do
-            if type(info) == "table" then
-                local auid = tonumber(info.uid)
-                if auid and keep_map[auid] then
-                    if renamed_map and renamed_map[auid] then
-                        info.nickname = renamed_map[auid].new_nick
-                    end
-                    new_apply[#new_apply + 1] = info
+        if apply_is_map then
+            guild_pb.apply_list = filter_uid_map(guild_pb.apply_list)
+            local acnt = 0
+            for _, info in pairs(guild_pb.apply_list) do
+                acnt = acnt + 1
+                if type(info) == "table" and renamed_map and info.uid and renamed_map[tonumber(info.uid)] then
+                    info.nickname = renamed_map[tonumber(info.uid)].new_nick
                 end
             end
+            if guild_pb.apply_count ~= nil then guild_pb.apply_count = acnt end
+        else
+            local new_apply = {}
+            for _, info in pairs(guild_pb.apply_list) do
+                if type(info) == "table" then
+                    local auid = tonumber(info.uid)
+                    if auid and keep_map[auid] then
+                        if renamed_map and renamed_map[auid] then
+                            info.nickname = renamed_map[auid].new_nick
+                        end
+                        new_apply[#new_apply + 1] = info
+                    end
+                end
+            end
+            guild_pb.apply_list = new_apply
         end
-        guild_pb.apply_list = new_apply
     end
 
-    -- 检查会长是否被淘汰
+    if guild_pb.member_count ~= nil then
+        guild_pb.member_count = #remaining
+    end
+
+    -- 检查会长是否被淘汰或改名
     local new_president_uid = nil
     if not keep_map[cur_pres] then
-        -- 顺位：职务优先级（duty_id 越小越高）-> 本周贡献更高 -> 入宗最早 -> uid 最小
         table.sort(remaining, function(a, b)
             if a.duty_id ~= b.duty_id then return a.duty_id < b.duty_id end
             if a.week_contribute ~= b.week_contribute then return a.week_contribute > b.week_contribute end
@@ -487,16 +516,29 @@ function M.clean_guild(guild_pb, keep_map, renamed_map)
             return a.uid < b.uid
         end)
         local successor = remaining[1]
-        guild_pb.president_uid = successor.uid
+        if has_pres_uid or guild_pb.president_uid ~= nil then
+            guild_pb.president_uid = successor.uid
+        end
+        if has_pres_id or guild_pb.president_id ~= nil then
+            guild_pb.president_id = successor.uid
+            guild_pb.president_name = successor.nickname
+        end
         if guild_pb.members[successor.uid] then
             guild_pb.members[successor.uid].duty_id = orig_pres_duty
         end
-        guild_pb.pending_transfer = nil
-        new_president_uid = successor.uid
-    elseif type(guild_pb.pending_transfer) == "table" then
-        local tuid = tonumber(guild_pb.pending_transfer.target_uid) or 0
-        if tuid > 0 and not keep_map[tuid] then
+        if guild_pb.pending_transfer ~= nil then
             guild_pb.pending_transfer = nil
+        end
+        new_president_uid = successor.uid
+    else
+        if (has_pres_id or guild_pb.president_name ~= nil) and renamed_map and renamed_map[cur_pres] then
+            guild_pb.president_name = renamed_map[cur_pres].new_nick
+        end
+        if type(guild_pb.pending_transfer) == "table" then
+            local tuid = tonumber(guild_pb.pending_transfer.target_uid) or 0
+            if tuid > 0 and not keep_map[tuid] then
+                guild_pb.pending_transfer = nil
+            end
         end
     end
 

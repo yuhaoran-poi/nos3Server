@@ -291,22 +291,24 @@ local function main()
             string.format("AUTO_INCREMENT=%d checked_mailboxes=%d mismatch=%d", sm_ai, #mrows, bad_cursor))
     end
 
-    -- 9. 排行榜 Redis 完整性（无淘汰 UID）
-    local ok_rb, boards = pcall(dofile, resolve_path("static/table/RankBoard.lua"))
-    if ok_rb and type(boards) == "table" then
+    -- 9. 排行榜 Redis 完整性（直接扫描目标 Redis 中全部 rank:<id>，无版本耦合）
+    do
         local bad_rank_uid, checked_boards = 0, 0
-        for rt, _ in pairs(boards) do
-            if type(rt) == "number" then
-                checked_boards = checked_boards + 1
-                local raw = redis_exec(tgt_redis, "get", "rank:" .. tostring(rt))
-                if type(raw) == "string" and #raw > 0 then
-                    local vols = json.decode(raw)
-                    if type(vols) == "table" then
-                        for _, v in ipairs(vols) do
-                            if type(v.ps) == "table" then
-                                for k, _ in pairs(v.ps) do
-                                    if not keep_set[tonumber(k)] then
-                                        bad_rank_uid = bad_rank_uid + 1
+        local rkeys = redis_exec(tgt_redis, "keys", "rank:*")
+        if type(rkeys) == "table" then
+            for _, rk in ipairs(rkeys) do
+                if tostring(rk):match("^rank:%d+$") then
+                    checked_boards = checked_boards + 1
+                    local raw = redis_exec(tgt_redis, "get", rk)
+                    if type(raw) == "string" and #raw > 0 then
+                        local vols = json.decode(raw)
+                        if type(vols) == "table" then
+                            for _, v in ipairs(vols) do
+                                if type(v.ps) == "table" then
+                                    for k, _ in pairs(v.ps) do
+                                        if not keep_set[tonumber(k)] then
+                                            bad_rank_uid = bad_rank_uid + 1
+                                        end
                                     end
                                 end
                             end
