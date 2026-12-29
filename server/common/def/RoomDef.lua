@@ -48,6 +48,7 @@ local defaultPBRoomSearchInfo = {
     needcheck = 0,
     needpwd = 0,
     describe = "",
+    guild_id = 0,
 }
 
 local defaultPBRoomInfo = {
@@ -63,14 +64,17 @@ local defaultPBRoomInfo = {
     map_id = 0,
     boss_id = 0,
     master_id = 0,
+    master_name = "",
     ds_address = "",
     ds_ip = "",
     last_start_is_open = 0,
     use_tags = 1,
-    -- 卡死房间自愈巡检时间戳(PBRoomInfo经LuaExt.const只读保护, 新增key会触发
+    guild_id = 0,
+    -- 卡死房间自愈巡检时间戳与开局防重入标记(PBRoomInfo经LuaExt.const只读保护, 新增key会触发
     -- __newindex报错, 必须在模板中预置; 0=未打点)
     start_ts = 0,     -- 本局开局时刻
     ds_notify_ts = 0, -- DS地址下发给玩家的时刻
+    pre_start = 0,    -- 预开局防重入时间戳
 }
 
 local defaultPBRoomWholeInfo = {
