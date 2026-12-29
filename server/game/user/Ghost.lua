@@ -221,7 +221,7 @@ function Ghost.SetGhostBattle(ghost_uniqid, sync_client)
 
         local show_ghost = GhostDef.newSimpleGhostData()
         show_ghost.config_id = ghost_info.config_id
-        show_ghost.skin_id = ghost_image.cur_skin_id
+        show_ghost.skin_id = (ghost_info.skin_id and ghost_info.skin_id > 0) and ghost_info.skin_id or (ghost_image and ghost_image.cur_skin_id or 0)
 
         local update_user_attr = {}
         update_user_attr[ProtoEnum.UserAttrType.cur_show_ghost] = show_ghost
@@ -1602,9 +1602,30 @@ function Ghost.RollNewGhost(ghost_config_id, opts)
         is_variant = (math.random(1, 10000) <= rate)
     end
 
-    -- 性格随机
+    -- 性格随机（账号首次召唤正向性格 #1/#4/#9 保底）
     local nature = 0
-    if gcfg.personality_ids and #gcfg.personality_ids > 0 then
+    local ghosts_model = scripts.UserModel.GetGhosts()
+    local is_first_summon = (opts.first_summon == true)
+        or (ghosts_model and next(ghosts_model.ghost_list or {}) == nil and next(ghosts_model.ghost_image_list or {}) == nil)
+    if is_first_summon then
+        local pos_pool = { 1, 4, 9 }
+        local candidates = {}
+        if gcfg.personality_ids and #gcfg.personality_ids > 0 then
+            local allowed = {}
+            for _, pid in ipairs(gcfg.personality_ids) do
+                allowed[pid] = true
+            end
+            for _, pid in ipairs(pos_pool) do
+                if allowed[pid] then
+                    table.insert(candidates, pid)
+                end
+            end
+        end
+        if #candidates == 0 then
+            candidates = pos_pool
+        end
+        nature = candidates[math.random(1, #candidates)]
+    elseif gcfg.personality_ids and #gcfg.personality_ids > 0 then
         local p_weights = {}
         for _, pid in ipairs(gcfg.personality_ids) do
             local pcfg = GameCfg.GhostPersonality and GameCfg.GhostPersonality[pid]
@@ -1623,11 +1644,12 @@ function Ghost.RollNewGhost(ghost_config_id, opts)
     g.max_life = rule.max_life or get_common_val(101, 1000)
     g.life = rule.base_life or g.max_life
     g.trade_cnt = (opts.trade_cnt ~= nil) and opts.trade_cnt or (rule.init_trade_cnt or 1)
-    g.is_locked = false
     g.nick_name = ""
     g.skin_id = 0
     g.nature = nature
     g.is_variant = is_variant and true or false
+    -- 变异灵宠出生自动加锁防误吞噬/误分解
+    g.is_locked = g.is_variant and true or false
     -- 变异灵宠仅+2被动槽, 不加四项资质继承率
     g.unlocked_passive_slots = get_max_slots(tier, quality, g.is_variant)
     g.inherit_rates = {
@@ -1746,6 +1768,7 @@ function Ghost.GetBattleGhostInfo(is_pvpve)
     end
 
     local relic_tags = {}
+    local relic_tabooword_id = 0
     local user_attr = scripts.UserModel.GetUserAttr()
     local battle_role_id = user_attr and user_attr.cur_show_role and user_attr.cur_show_role.config_id
     if battle_role_id and scripts.Role and scripts.Role.GetRoleInfo then
@@ -1754,8 +1777,9 @@ function Ghost.GetBattleGhostInfo(is_pvpve)
             local scheme = role_data.equip_schemes[role_data.cur_scheme_idx]
             local relic = scheme and scheme.equips and scheme.equips[11]
             local gr_info = relic and relic.special_info and relic.special_info.ghost_relic or nil
-            -- 耐久度耗尽(cur_durability <= 0)时诡器失效，不生效任何开光词条与图鉴属性
+            -- 耐久度耗尽(cur_durability <= 0)时诡器失效，不生效任何开光词条、讳字与图鉴属性
             if gr_info and (gr_info.cur_durability or 0) > 0 then
+                relic_tabooword_id = gr_info.tabooword_id or 0
                 if gr_info.tags then
                     relic_tags = table.copy(gr_info.tags)
                     -- 兼容旧版未按万分比放大的固定值词条(200002/200004/200011..200017)
@@ -1822,6 +1846,7 @@ function Ghost.GetBattleGhostInfo(is_pvpve)
         code = ErrorCode.None,
         battle_ghost = battle_ghost,
         relic_tags = relic_tags,
+        relic_tabooword_id = relic_tabooword_id,
     }
 end
 
@@ -1994,7 +2019,7 @@ function Ghost.PBGhostFeedQualityReqCmd(req)
             }, stub_id)
         end
         local f_uplv = get_uplv_cfg(f_cfg.tier or 1, fg.quality or 1)
-        total_exp = total_exp + ((f_uplv and f_uplv.feed_material_exp) or 10)
+        total_exp = total_exp + ((f_uplv and f_uplv.feed_material_exp) or 10) + math.floor((fg.exp or 0) * 0.8)
         if f_uplv and f_uplv.feed_cost_coin then
             ItemDefine.GetItemsFromCfg(f_uplv.feed_cost_coin, 1, true, {}, total_cost_coins)
         end
@@ -2028,7 +2053,7 @@ function Ghost.PBGhostFeedQualityReqCmd(req)
             }, stub_id)
         end
         local s_uplv = get_uplv_cfg(s_cfg.tier or 1, snap.quality or 1)
-        total_exp = total_exp + ((s_uplv and s_uplv.feed_material_exp) or 10)
+        total_exp = total_exp + ((s_uplv and s_uplv.feed_material_exp) or 10) + math.floor((snap.exp or 0) * 0.8)
         if s_uplv and s_uplv.feed_cost_coin then
             ItemDefine.GetItemsFromCfg(s_uplv.feed_cost_coin, 1, true, {}, total_cost_coins)
         end
@@ -2647,6 +2672,9 @@ function Ghost.PBGhostLockOrRenameReqCmd(req)
         return context.S2C(context.net_id, CmdCode.PBGhostLockOrRenameRspCmd, {
             code = ErrorCode.ParamInvalid, error = "未知操作",
         }, stub_id)
+    end
+    if req.msg.op == 3 and ghosts.battle_ghost_uniqid == g.uniqid then
+        Ghost.SetGhostBattle(g.uniqid, true)
     end
     Ghost.SyncAndSave({ g.uniqid }, {}, false)
     return context.S2C(context.net_id, CmdCode.PBGhostLockOrRenameRspCmd, {
