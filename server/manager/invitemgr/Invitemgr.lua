@@ -605,11 +605,13 @@ function Invitemgr.OnPlayerNameChanged(uid, new_name)
 
     -- 2. 若本人是邀请人, 更新旗下所有活跃受邀人的 inviter_name
     local active_list = load_active_list(uid)
-    for invitee_uid, _ in pairs(active_list) do
-        local rel = load_rel(invitee_uid)
-        if rel and rel.inviter_uid == uid and rel.inviter_name ~= new_name then
-            rel.inviter_name = new_name
-            save_rel(rel)
+    if active_list then
+        for invitee_uid, _ in pairs(active_list) do
+            local rel = load_rel(invitee_uid)
+            if rel and rel.inviter_uid == uid and rel.inviter_name ~= new_name then
+                rel.inviter_name = new_name
+                save_rel(rel)
+            end
         end
     end
     return true
@@ -631,9 +633,18 @@ end
 function Invitemgr.TryClaimReward(uid, my_level, msg)
     local scope <close> = lock()
     local cfg = get_cfg()
-    local st = load_state(uid)
-    local my_rel = load_rel(uid)
-    local active_list = load_active_list(uid)
+    local st, st_err = load_state(uid)
+    if not st then
+        return ErrorCode.ServerInternalError, "存储服务繁忙，请稍后重试", nil
+    end
+    local my_rel, rel_err = load_rel(uid)
+    if rel_err then
+        return ErrorCode.ServerInternalError, "存储服务繁忙，请稍后重试", nil
+    end
+    local active_list, list_err = load_active_list(uid)
+    if not active_list then
+        return ErrorCode.ServerInternalError, "存储服务繁忙，请稍后重试", nil
+    end
 
     local normal_rewards = {}
     local unique_rewards = {}
@@ -650,38 +661,62 @@ function Invitemgr.TryClaimReward(uid, my_level, msg)
         if (st.cycle_score or 0) < cost then
             return ErrorCode.ParamInvalid, "循环积分不足", nil
         end
+        merge_item_map(normal_rewards, cfg.cycle_box_rewards)
+        if next(normal_rewards) == nil then
+            return ErrorCode.ConfigError, "循环礼盒奖励配置缺失", nil
+        end
         ops.cost_score = cost
         ops.add_box_cnt = 1
-        merge_item_map(normal_rewards, cfg.cycle_box_rewards)
 
-    -- 2. 一键领取(同时涵盖满档大奖 type=4 与好友等级达标 type=2)
+    -- 2. 一键领取(按配置顺序与受邀人UID确定性排序，同时涵盖满档大奖 type=4 与好友等级达标 type=2)
     elseif msg.claim_all_tiers == 1 then
-        -- 2a. 满档大奖(type=4)
+        local grand_cfgs, tier_cfgs = {}, {}
         for rid, rcfg in pairs(GameCfg.InviteRewardConfig or {}) do
             if rcfg.reward_type == 4 then
-                if (st.full_achieved_history or 0) >= (rcfg.target_value or 0) and not is_claimed(rid, 0) then
-                    table.insert(ops.keys, { reward_id = rid, target_uid = 0 })
-                    merge_item_map(normal_rewards, rcfg.rewards)
-                    merge_item_map(unique_rewards, rcfg.unique_rewards)
-                end
+                table.insert(grand_cfgs, { id = rid, cfg = rcfg })
+            elseif rcfg.reward_type == 2 then
+                table.insert(tier_cfgs, { id = rid, cfg = rcfg })
+            end
+        end
+        local function sort_by_order(a, b)
+            local sa = a.cfg.sort_order or a.id
+            local sb = b.cfg.sort_order or b.id
+            if sa ~= sb then return sa < sb end
+            return a.id < b.id
+        end
+        table.sort(grand_cfgs, sort_by_order)
+        table.sort(tier_cfgs, sort_by_order)
+
+        -- 2a. 满档大奖(type=4)
+        for _, entry in ipairs(grand_cfgs) do
+            local rid, rcfg = entry.id, entry.cfg
+            if (st.full_achieved_history or 0) >= (rcfg.target_value or 0) and not is_claimed(rid, 0) then
+                table.insert(ops.keys, { reward_id = rid, target_uid = 0 })
+                merge_item_map(normal_rewards, rcfg.rewards)
+                merge_item_map(unique_rewards, rcfg.unique_rewards)
             end
         end
         -- 2b. 好友等级达标(type=2)
+        local sorted_invitees = {}
+        for invitee_uid, _ in pairs(active_list) do
+            table.insert(sorted_invitees, invitee_uid)
+        end
+        table.sort(sorted_invitees)
+
         local weekly_limit = cfg.weekly_cycle_limit or 30
         local rem = (weekly_limit > 0) and math.max(0, weekly_limit - (st.weekly_cycle_used or 0)) or 999
-        for invitee_uid, _ in pairs(active_list) do
+        for _, invitee_uid in ipairs(sorted_invitees) do
             local rel = load_rel(invitee_uid)
             if rel and rel.status == STATUS_ACTIVE then
-                for rid, rcfg in pairs(GameCfg.InviteRewardConfig or {}) do
-                    if rcfg.reward_type == 2 and rem > 0 then
-                        if (rel.invitee_max_level or 1) >= (rcfg.target_value or 0) and not is_claimed(rid, invitee_uid) then
-                            table.insert(ops.keys, { reward_id = rid, target_uid = invitee_uid })
-                            ops.add_weekly = ops.add_weekly + 1
-                            ops.add_score = ops.add_score + (rcfg.cycle_score or 0)
-                            merge_item_map(normal_rewards, rcfg.rewards)
-                            merge_item_map(unique_rewards, rcfg.unique_rewards)
-                            rem = rem - 1
-                        end
+                for _, entry in ipairs(tier_cfgs) do
+                    local rid, rcfg = entry.id, entry.cfg
+                    if rem > 0 and (rel.invitee_max_level or 1) >= (rcfg.target_value or 0) and not is_claimed(rid, invitee_uid) then
+                        table.insert(ops.keys, { reward_id = rid, target_uid = invitee_uid })
+                        ops.add_weekly = ops.add_weekly + 1
+                        ops.add_score = ops.add_score + (rcfg.cycle_score or 0)
+                        merge_item_map(normal_rewards, rcfg.rewards)
+                        merge_item_map(unique_rewards, rcfg.unique_rewards)
+                        rem = rem - 1
                     end
                 end
             end
