@@ -918,17 +918,31 @@ function Role.CalibrateEquipSchemes()
 
         -- 一致性修复: 激活方案 equips 应为空(历史版本可能残留), 身上装备优先
         local cur_scheme = role_info.equip_schemes[role_info.cur_scheme_idx]
-        if cur_scheme and cur_scheme.equips and next(cur_scheme.equips) ~= nil then
+        -- 注意: 槽位11诡器按设计常驻 cur_scheme.equips[11], 不属于"残留", 必须保留(否则每次登录被清空)
+        local has_residual = false
+        if cur_scheme and cur_scheme.equips then
+            for slot_key, _ in pairs(cur_scheme.equips) do
+                if slot_key ~= RoleDef.EquipSlotType.GhostRelic then
+                    has_residual = true
+                    break
+                end
+            end
+        end
+        if has_residual then
             -- 激活方案残留装备(异常/旧版数据): 合并进身上(同槽位身上优先, 方案装备兜底空槽)
+            local relic = cur_scheme.equips[RoleDef.EquipSlotType.GhostRelic]
             local body_equips = {}
             MoveBodyToScheme(role_info, { equips = body_equips })
             for slot_key, item_data in pairs(cur_scheme.equips) do
-                if not body_equips[slot_key] then
+                if slot_key ~= RoleDef.EquipSlotType.GhostRelic and not body_equips[slot_key] then
                     body_equips[slot_key] = item_data
                 end
             end
             cur_scheme.equips = {}
             MoveSchemeToBody(role_info, { equips = body_equips })
+            if relic and relic.common_info then
+                cur_scheme.equips[RoleDef.EquipSlotType.GhostRelic] = relic
+            end
             changed = true
         end
     end
