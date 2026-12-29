@@ -68,6 +68,8 @@ return {
     ["IllustratedGuide"] = "IllustratedGuide.lua",
     ["ImmediatelyEmailTemplateConfig"] = "ImmediatelyEmailTemplateConfig.lua",
     ["Init"] = "Init.lua",
+    ["InviteConfig"] = "InviteConfig.lua",
+    ["InviteRewardConfig"] = "InviteRewardConfig.lua",
     ["Item"] = "Item.lua",
     ["ItemSkin"] = "ItemSkin.lua",
     ["LightConvert"] = "LightConvert.lua",
