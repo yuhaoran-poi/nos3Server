@@ -242,25 +242,34 @@ local function main()
     end
 
     -- 6. 市场在售商品与 Redis 缓存 100% 对齐 + 0 被淘汰卖家/买家在拍残留
-    local function verify_market_redis(tbl, id_col, redis_hash)
+    local MARKET_GM_UIDS = { [100] = true }
+    local gm_market_mode = cfg.gm_market_mode or "s1_only"
+    local function verify_market_redis(tbl, id_col, redis_hash, allow_gm)
         if not table_exists(tgt_mysql, tgt_db, tbl) then return end
         local onsale = must_query(tgt_mysql, string.format("SELECT `%s` AS pid, seller_uid FROM `%s` WHERE state = 1;", id_col, tbl), "verify:" .. tbl)
-        local bad_seller, missing_cache = 0, 0
+        local bad_seller, gm_onsale, missing_cache = 0, 0, 0
         for _, r in ipairs(onsale) do
-            if not keep_set[tonumber(r.seller_uid)] then bad_seller = bad_seller + 1 end
+            local suid = tonumber(r.seller_uid)
+            if not keep_set[suid] then
+                if allow_gm and gm_market_mode ~= "drop" and MARKET_GM_UIDS[suid] then
+                    gm_onsale = gm_onsale + 1
+                else
+                    bad_seller = bad_seller + 1
+                end
+            end
             local exists = tonumber(redis_exec(tgt_redis, "hexists", redis_hash, tostring(r.pid))) or 0
             if exists == 0 then missing_cache = missing_cache + 1 end
         end
         local hlen = tonumber(redis_exec(tgt_redis, "hlen", redis_hash)) or 0
-        check(bad_seller == 0, tbl .. " 在售商品 0 被淘汰卖家", "bad_seller=" .. bad_seller)
+        check(bad_seller == 0, tbl .. " 在售商品 0 被淘汰卖家", string.format("bad_seller=%d gm_onsale=%d", bad_seller, gm_onsale))
         check(missing_cache == 0 and hlen == #onsale,
             tbl .. " 在售商品与 Redis " .. redis_hash .. " 100% 一致",
             string.format("mysql_onsale=%d redis_hlen=%d missing=%d", #onsale, hlen, missing_cache))
     end
 
-    verify_market_redis("trade_product", "trade_id", "trade_product_data")
-    verify_market_redis("skin_trade_product", "skin_trade_id", "skin_trade_product_data")
-    verify_market_redis("auction_product", "auction_id", "auction_product_data")
+    verify_market_redis("trade_product", "trade_id", "trade_product_data", true)
+    verify_market_redis("skin_trade_product", "skin_trade_id", "skin_trade_product_data", true)
+    verify_market_redis("auction_product", "auction_id", "auction_product_data", false)
 
     if table_exists(tgt_mysql, tgt_db, "auction_product") then
         local bad_bidder = 0

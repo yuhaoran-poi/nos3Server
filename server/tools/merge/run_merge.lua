@@ -1090,12 +1090,21 @@ local function main()
         mail_total, materialized_total, sysmail_n_base + 1)
 
     ----------------------------------------------------------------------------
-    -- 11. 交易行合并（保留卖家原样继续在售 + ID 偏移 + 重建 trades PB & Redis trade_product_data）
+    -- 11. 交易行合并（保留卖家原样继续在售 + 官方 GM_UID=100 按策略保留 + ID 偏移 + 重建 trades PB & Redis trade_product_data）
     ----------------------------------------------------------------------------
     log_info("==== [Phase 10] 合并交易行 (trade_product / trade_log / trade_record / trades + Redis) ====")
+    local MARKET_GM_UIDS = { [100] = true }
+    local gm_market_mode = cfg.gm_market_mode or "s1_only" -- "s1_only"(默认仅保留主服S1官方挂单) | "all" | "drop"
+    local function allow_gm_market_seller(suid, src_idx)
+        if not MARKET_GM_UIDS[suid] then return false end
+        if gm_market_mode == "all" then return true end
+        if gm_market_mode == "s1_only" and src_idx == 1 then return true end
+        return false
+    end
+
     local seller_onsale_trade_ids = {} -- [uid] = { new_trade_id, ... }
     local redis_trade_ops = {}
-    local trade_onsale_cnt, trade_takedown_cnt, trade_log_cnt = 0, 0, 0
+    local trade_onsale_cnt, trade_gm_onsale_cnt, trade_takedown_cnt, trade_log_cnt = 0, 0, 0, 0
     local all_trade_records = {}
 
     for idx, sc in ipairs(src_conns) do
@@ -1115,15 +1124,22 @@ local function main()
                 for _, r in ipairs(rows) do
                     last_id = tonumber(r.trade_id)
                     local suid = tonumber(r.seller_uid)
-                    if keep_map[suid] then
+                    local is_player = keep_map[suid] ~= nil
+                    local is_gm = (not is_player) and allow_gm_market_seller(suid, idx)
+                        and (tonumber(r.state) == merge_core.TRADE_STATE.ON_SALE)
+                    if is_player or is_gm then
                         local new_tid = last_id + t_off
                         r.trade_id = new_tid
                         ins[#ins + 1] = r
                         if tonumber(r.state) == merge_core.TRADE_STATE.ON_SALE then
                             trade_onsale_cnt = trade_onsale_cnt + 1
-                            local list = seller_onsale_trade_ids[suid]
-                            if not list then list = {}; seller_onsale_trade_ids[suid] = list end
-                            list[#list + 1] = new_tid
+                            if is_gm then
+                                trade_gm_onsale_cnt = trade_gm_onsale_cnt + 1
+                            else
+                                local list = seller_onsale_trade_ids[suid]
+                                if not list then list = {}; seller_onsale_trade_ids[suid] = list end
+                                list[#list + 1] = new_tid
+                            end
 
                             -- 重建 Redis trade_product_data（对齐 Database.gettradeproductwithnum 结构）
                             local pdata = {
@@ -1219,16 +1235,16 @@ local function main()
         local tr_cols = get_table_columns(tgt_mysql, cfg.target.mysql.database, "trade_record")
         batch_insert_rows(tgt_mysql, "trade_record", tr_cols, merged_tr, batch_size)
     end
-    log_info("交易行合并完成: 继续在售=%d, 待退货=%d, 交易日志=%d, Redis trade_product_data 已重建",
-        trade_onsale_cnt, trade_takedown_cnt, trade_log_cnt)
+    log_info("交易行合并完成: 继续在售=%d(其中GM官方=%d, 策略=%s), 待退货=%d, 交易日志=%d, Redis trade_product_data 已重建",
+        trade_onsale_cnt, trade_gm_onsale_cnt, gm_market_mode, trade_takedown_cnt, trade_log_cnt)
 
     ----------------------------------------------------------------------------
-    -- 12. 皮肤交易行合并（保留卖家原样继续在售 + ID 偏移 + 重建 skintrades & Redis skin_trade_product_data）
+    -- 12. 皮肤交易行合并（保留卖家原样继续在售 + 官方 GM_UID=100 按策略保留 + ID 偏移 + 重建 skintrades & Redis skin_trade_product_data）
     ----------------------------------------------------------------------------
     log_info("==== [Phase 11] 合并皮肤交易行 (skin_trade_* / skintrades + Redis) ====")
     local seller_onsale_skin_ids = {}
     local redis_skin_ops = {}
-    local skin_onsale_cnt, skin_takedown_cnt, skin_log_cnt = 0, 0, 0
+    local skin_onsale_cnt, skin_gm_onsale_cnt, skin_takedown_cnt, skin_log_cnt = 0, 0, 0, 0
     local all_skin_records = {}
 
     for idx, sc in ipairs(src_conns) do
@@ -1247,15 +1263,22 @@ local function main()
                 for _, r in ipairs(rows) do
                     last_id = tonumber(r.skin_trade_id)
                     local suid = tonumber(r.seller_uid)
-                    if keep_map[suid] then
+                    local is_player = keep_map[suid] ~= nil
+                    local is_gm = (not is_player) and allow_gm_market_seller(suid, idx)
+                        and (tonumber(r.state) == merge_core.TRADE_STATE.ON_SALE)
+                    if is_player or is_gm then
                         local new_sid = last_id + s_off
                         r.skin_trade_id = new_sid
                         ins[#ins + 1] = r
                         if tonumber(r.state) == merge_core.TRADE_STATE.ON_SALE then
                             skin_onsale_cnt = skin_onsale_cnt + 1
-                            local list = seller_onsale_skin_ids[suid]
-                            if not list then list = {}; seller_onsale_skin_ids[suid] = list end
-                            list[#list + 1] = new_sid
+                            if is_gm then
+                                skin_gm_onsale_cnt = skin_gm_onsale_cnt + 1
+                            else
+                                local list = seller_onsale_skin_ids[suid]
+                                if not list then list = {}; seller_onsale_skin_ids[suid] = list end
+                                list[#list + 1] = new_sid
+                            end
 
                             local pdata = {
                                 skin_trade_id = new_sid,
@@ -1687,8 +1710,8 @@ local function main()
         account_auto_increment = new_uid_autoinc,
         system_mail_n_base = sysmail_n_base,
         materialized_sysmails = materialized_total,
-        trade = { onsale = trade_onsale_cnt, takedown = trade_takedown_cnt, logs = trade_log_cnt },
-        skin_trade = { onsale = skin_onsale_cnt, takedown = skin_takedown_cnt, logs = skin_log_cnt },
+        trade = { onsale = trade_onsale_cnt, gm_onsale = trade_gm_onsale_cnt, gm_market_mode = gm_market_mode, takedown = trade_takedown_cnt, logs = trade_log_cnt },
+        skin_trade = { onsale = skin_onsale_cnt, gm_onsale = skin_gm_onsale_cnt, gm_market_mode = gm_market_mode, takedown = skin_takedown_cnt, logs = skin_log_cnt },
         auction = {
             onsale = auc_keep_cnt,
             return_to_seller = auc_return_seller_cnt,

@@ -21,6 +21,9 @@ return {
     -- 合服后 account 表 AUTO_INCREMENT 相对 MAX(user_id) 的安全余量
     uid_auto_inc_gap = 10000,
 
+    -- 交易行/皮肤交易行官方 GM_UID=100 挂单保留策略："s1_only"(默认仅保留主服S1) | "all"(全保留) | "drop"(不保留)
+    gm_market_mode = "s1_only",
+
     -- 批量写入行数
     batch_size = 500,
 
