@@ -288,6 +288,15 @@ function ChatMgr.RemoveGuildChannelPlayer(guild_id, uid)
     moon.send("lua", channel.addr_channel, "ChatChannel.RemovePlayer", uid)
     return { code = ErrorCode.None }
 end
+-- 发送公会频道消息（支持宗门鉴宝斋成品卡片与签运播报）
+function ChatMgr.SendGuildChannelMsg(to_msg, guild_id)
+    local channel = context.Channels[ChatEnum.EChannelType.CHANNEL_TYPE_GUILD][guild_id]
+    if not channel then
+        return { code = ErrorCode.ChannelNotExists, error = "guild chat channel not found" }
+    end
+    moon.send("lua", channel.addr_channel, "ChatChannel.AddMsg", to_msg)
+    return { code = ErrorCode.None }
+end
 
 -- 新增队伍频道
 function ChatMgr.CreateTeamChannel(team_id)

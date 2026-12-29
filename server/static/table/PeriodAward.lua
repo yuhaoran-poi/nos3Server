@@ -15,6 +15,6 @@ return {
 [8] = { id=8,type=2,award_target=300,award={[1]=120000,[39]=500},treasure_chest={[1120193]=1} },
 [9] = { id=9,type=3,award_target=60,award={[26]=60,[1]=10000},treasure_chest={} },
 [10] = { id=10,type=3,award_target=120,award={[26]=100,[1]=20000},treasure_chest={} },
-[11] = { id=11,type=3,award_target=200,award={[26]=150,[36]=5},treasure_chest={} },
-[12] = { id=12,type=3,award_target=300,award={[26]=240,[354023]=1},treasure_chest={} }
+[11] = { id=11,type=3,award_target=200,award={[26]=150,[36]=1000},treasure_chest={} },
+[12] = { id=12,type=3,award_target=300,award={[26]=240,[354019]=1},treasure_chest={} }
 }

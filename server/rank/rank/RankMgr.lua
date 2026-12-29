@@ -110,33 +110,51 @@ local function saveGuildBossRefreshMark(week_id)
     end
 end
 
-local function getGuildBossRewardTier(rank, total_count)
+local GUILD_BOSS_VALID_DENOM_MIN_SCORE = 100000
+
+local function getGuildBossRewardTier(rank, valid_total_count, total_score)
     local pool = GameCfg.RankingListRewardPool
-    if not pool then
-        return nil
+    local score = tonumber(total_score) or 0
+    -- GDD §4.2: 周总伤害 < 10万伤的僵尸宗门不计入百分比分母，仅按 >60% 参与保底档结算
+    if score < GUILD_BOSS_VALID_DENOM_MIN_SCORE then
+        local row15 = pool and pool[15]
+        local base_c = (row15 and row15.reward and row15.reward[26]) and math.max(50, math.floor(row15.reward[26] * 0.5)) or 80
+        return {
+            reward_contribute = base_c,
+            reward_lingbi = 0,
+            box_cnt = 0,
+            grant_frame_id = 0,
+            pool_id = 15,
+        }
     end
-    local total = math.max(1, tonumber(total_count) or 100)
+    local total = math.max(1, tonumber(valid_total_count) or 1)
     local pct = (rank / total) * 100.0
-    local idx
-    -- V11.2: 宗门讨伐周榜(RankBoard 1701)按全服百分比档位结算 (前1% / 前5% / 前15% / 前30% / 参与)
+    local idx, box_cnt, grant_frame_id, fallback_c
+    -- V11.2 / GDD §4.2: 宗门讨伐周榜(RankBoard 1701)按有效活跃宗门百分比档位结算
+    -- 前1%: 354054×6 + 7天限时框101 | 前5%: ×4 + 限时框102 | 前15%: ×3 | 前30%: ×2 | 前60%: ×1 | >60%: ×0 + 贡献
     if rank == 1 or pct <= 1.0 then
-        idx = 11
+        idx, box_cnt, grant_frame_id, fallback_c = 11, 6, 101, 600
     elseif pct <= 5.0 then
-        idx = 12
+        idx, box_cnt, grant_frame_id, fallback_c = 12, 4, 102, 450
     elseif pct <= 15.0 then
-        idx = 13
+        idx, box_cnt, grant_frame_id, fallback_c = 13, 3, 0, 320
     elseif pct <= 30.0 then
-        idx = 14
+        idx, box_cnt, grant_frame_id, fallback_c = 14, 2, 0, 220
+    elseif pct <= 60.0 then
+        idx, box_cnt, grant_frame_id, fallback_c = 15, 1, 0, 140
     else
-        idx = 15
+        idx, box_cnt, grant_frame_id, fallback_c = 15, 0, 0, 80
     end
-    local row = pool[idx]
-    if not row or not row.reward then
-        return nil
+    local row = pool and pool[idx]
+    local rew_c = (row and row.reward and row.reward[26]) or fallback_c
+    if pct > 60.0 then
+        rew_c = math.min(rew_c, 80)
     end
     return {
-        reward_contribute = row.reward[26] or 0,
-        reward_lingbi = row.reward[1] or 0,
+        reward_contribute = rew_c,
+        reward_lingbi = (row and row.reward and row.reward[1]) or 0,
+        box_cnt = box_cnt,
+        grant_frame_id = grant_frame_id,
         pool_id = idx,
     }
 end
@@ -153,8 +171,14 @@ function RankMgr.SettleGuildBossWeekRank()
     end
 
     local sorted = sortGuildBossBoard()
-    moon.info(string.format("[RankMgr] SettleGuildBossWeekRank old_week=%d new_week=%d count=%d",
-        lastGuildBossWeekId, cur_week, #sorted))
+    local valid_denom = 0
+    for _, entry in ipairs(sorted) do
+        if (tonumber(entry.total_score) or 0) >= GUILD_BOSS_VALID_DENOM_MIN_SCORE then
+            valid_denom = valid_denom + 1
+        end
+    end
+    moon.info(string.format("[RankMgr] SettleGuildBossWeekRank old_week=%d new_week=%d count=%d valid_denom=%d",
+        lastGuildBossWeekId, cur_week, #sorted, valid_denom))
 
     -- 先更新周哨兵再异步分批发奖与清榜，防重启重复发奖
     lastGuildBossWeekId = cur_week
@@ -173,13 +197,15 @@ function RankMgr.SettleGuildBossWeekRank()
             for i = 1, #sorted, batch_size do
                 for j = i, math.min(#sorted, i + batch_size - 1) do
                     local entry = sorted[j]
-                    local tier = getGuildBossRewardTier(entry.rank or j, #sorted)
+                    local tier = getGuildBossRewardTier(entry.rank or j, valid_denom, entry.total_score or 0)
                     if tier and entry.guild_id and entry.guild_id > 0 then
                         pcall(cluster.send, CmdEnum.FixedNodeId.MANAGER, "guildmgr", "GuildMgr.OnBossWeekRankSettled", {
                             guild_id = entry.guild_id,
                             rank = entry.rank or j,
                             reward_contribute = tier.reward_contribute or 0,
                             reward_lingbi = tier.reward_lingbi or 0,
+                            box_cnt = tier.box_cnt or 0,
+                            grant_frame_id = tier.grant_frame_id or 0,
                             template_id = 2000030,
                         })
                     end
@@ -206,6 +232,8 @@ function RankMgr.UpdateGuildBossRank(msg)
         show_uid = msg.show_uid or (old and old.show_uid) or 0,
         name = msg.name or (old and old.name) or "",
         badge_char = msg.badge_char or (old and old.badge_char) or "",
+        badge_frame_id = msg.badge_frame_id or (old and old.badge_frame_id) or 1,
+        leader_name = msg.leader_name or (old and old.leader_name) or "",
         total_score = math.max((old and old.total_score) or 0, new_score),
         join_num = math.max((old and old.join_num) or 0, msg.join_num or 0),
         reach_ts = (not old or new_score > (old.total_score or 0)) and (msg.reach_ts or moon.time()) or (old.reach_ts or moon.time()),
@@ -410,6 +438,65 @@ function RankMgr.GetRankInfo(msg)
     local uid = msg.uid
     local rank_start = msg.start_rank or 0
     local rank_end = msg.end_rank or 0
+    if rank_type == 801 or rank_type == 1701 then
+        RankMgr.SettleGuildBossWeekRank()
+        if rank_start < 1 or rank_end < rank_start then
+            rank_start = 1
+            rank_end = 100
+        end
+        local sorted = sortGuildBossBoard()
+        local query_gid = tonumber(msg.guild_id) or 0
+        local items = {}
+        local self_added = false
+        local self_entry, self_rank = nil, 0
+        local function to_rank_item(e, rk)
+            local gid = tonumber(e.guild_id) or 0
+            local gid32 = (gid >= -2147483648 and gid <= 2147483647) and gid or 0
+            return {
+                id = gid,
+                name = e.name or "",
+                guild_id = gid32,
+                guild_id64 = gid,
+                guild_name = e.name or "",
+                guild_leader = e.leader_name or "",
+                guild_badge_char = e.badge_char or "",
+                guild_badge_frame_id = tonumber(e.badge_frame_id) or 1,
+                value = tonumber(e.total_score) or 0,
+                rank = rk,
+                update_time = tonumber(e.reach_ts) or 0,
+                extra_data = {
+                    show_uid = tostring(e.show_uid or 0),
+                    join_num = tostring(e.join_num or 0),
+                },
+            }
+        end
+        for i = 1, #sorted do
+            local e = sorted[i]
+            if query_gid > 0 and e.guild_id == query_gid then
+                self_entry, self_rank = e, i
+            end
+            if i >= rank_start and i <= rank_end then
+                items[#items + 1] = to_rank_item(e, i)
+                if query_gid > 0 and e.guild_id == query_gid then
+                    self_added = true
+                end
+            end
+        end
+        if self_entry and not self_added then
+            items[#items + 1] = to_rank_item(self_entry, self_rank)
+        end
+        local now_ts = moon.time()
+        return ErrorCode.None, {
+            {
+                rank_id = 1,
+                rank_type = rank_type,
+                is_flow = false,
+                rank_items = items,
+                create_time = now_ts,
+                last_refresh_time = now_ts,
+            }
+        }
+    end
     return RankLogic.GetRankInfo(rank_type, rank_id, uid, rank_start, rank_end)
 end
 

@@ -2270,11 +2270,12 @@ function Mission.TriggerCondition(condition_id, params, change_cnt)
 end
 
 function Mission.TriggerConditionList(condition_list, change_log, need_sync)
-    -- 同步推进宗门每日差事进度 (容错隔离)
+    -- 同步推进宗门每日差事进度 (容错隔离；兼容 cond.cond_id 与 cond.condition_id)
     if condition_list and scripts.GuildProxy and scripts.GuildProxy.OnGuildMissionProgress then
         for _, cond in ipairs(condition_list) do
-            if cond and cond.condition_id then
-                pcall(scripts.GuildProxy.OnGuildMissionProgress, cond.condition_id, cond.change_cnt or 1, cond.params)
+            local cid = cond and (cond.cond_id or cond.condition_id)
+            if cid then
+                pcall(scripts.GuildProxy.OnGuildMissionProgress, cid, cond.change_cnt or cond.num or 1, cond.params)
             end
         end
     end

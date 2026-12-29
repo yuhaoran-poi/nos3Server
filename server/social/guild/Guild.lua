@@ -224,6 +224,8 @@ local function report_boss_rank(guild_info)
     for _ in pairs(bw.week_join_uids or {}) do
         join_num = join_num + 1
     end
+    local president = guild_info.members and guild_info.members[guild_info.president_uid]
+    local leader_name = (president and president.nickname) or ""
     moon.async(function()
         pcall(cluster.send, 3004, "rank", "RankMgr.UpdateGuildBossRank", {
             rank_type = 801,
@@ -231,6 +233,8 @@ local function report_boss_rank(guild_info)
             show_uid = guild_info.show_uid,
             name = guild_info.name,
             badge_char = guild_info.badge_char,
+            badge_frame_id = guild_info.badge_frame_id or 1,
+            leader_name = leader_name,
             total_score = bw.guild_week_score or 0,
             join_num = join_num,
             reach_ts = os.time(),
@@ -338,6 +342,17 @@ end
 
 sync_summary_to_mgr = sync_summary_to_mgr_impl
 
+local ensure_appraise_state
+local ensure_divination_day
+local ensure_daily_stipend_settlement
+
+local DUTY_SORT_RANK = {
+    [EGuildDuty.eGD_President] = 1,
+    [EGuildDuty.eGD_VicePresident] = 2,
+    [EGuildDuty.eGD_Elder] = 3,
+    [EGuildDuty.eGD_Disciple] = 4,
+}
+
 local function check_roll_week(info, now_ts)
     local cur_week_id, elem_id, combo_id = GuildDef.GetBossWeekAffixes(now_ts)
     local changed = false
@@ -347,6 +362,7 @@ local function check_roll_week(info, now_ts)
         info.week_active_uids = {}
         for _, m in pairs(info.members or {}) do
             m.week_contribute = 0
+            m.boss_tier1_this_week = false
         end
         changed = true
     end
@@ -359,6 +375,9 @@ local function check_roll_week(info, now_ts)
             guild_week_score = 0,
             week_join_uids = {},
         }
+        for _, m in pairs(info.members or {}) do
+            m.boss_tier1_this_week = false
+        end
         changed = true
     end
     return changed
@@ -392,11 +411,36 @@ local function prune_lists(info, now_ts)
         info.pending_transfer = {}
         changed = true
     end
+    -- V12.0: 鉴宝斋 7 天超时未领/未鉴自动退还（待掌眼退还预付鉴定费邮件，并自动解锁仓库古董托管锁）
+    if info.appraise_shelf then
+        local expire_sec = 7 * 86400
+        for sid, row in pairs(info.appraise_shelf) do
+            if row and (row.put_ts or 0) > 0 and (now_ts - (row.put_ts or 0)) >= expire_sec then
+                info.appraise_shelf[sid] = nil
+                changed = true
+                local owner_uid = row.owner_uid or 0
+                if owner_uid > 0 then
+                    local attach = nil
+                    if (row.status or 0) == 0 and (row.prepaid_fee or 0) > 0 then
+                        attach = { { config_id = 1, item_count = row.prepaid_fee } }
+                    end
+                    send_mail_template({ owner_uid }, 2000033, info.name or "", attach)
+                    if (row.item_uniq_id or 0) > 0 then
+                        notify_user_event(owner_uid, "GuildProxy.OnAppraiseShelfExpired", row.item_uniq_id)
+                    end
+                end
+            end
+        end
+    end
+    if GuildDef.SyncUnlockedBadgeFrames(info, now_ts) then
+        changed = true
+    end
     return changed
 end
 
 local function add_member_internal(info, uid, nickname, account_lv, duty_id, duty_rights)
     local now = os.time()
+    local cur_day = GuildDef.GetDayId(now)
     info.members[uid] = {
         uid = uid,
         nickname = nickname or get_user_nickname(uid),
@@ -409,7 +453,19 @@ local function add_member_internal(info, uid, nickname, account_lv, duty_id, dut
         online = true,
         week_contribute = 0,
         daily_expel_used = 0,
-        daily_expel_reset = GuildDef.GetDayId(now),
+        daily_expel_reset = cur_day,
+        total_contribute = 0,
+        head_icon = 0,
+        head_frame = 0,
+        boss_day_id = cur_day,
+        boss_best_score_today = 0,
+        boss_attempts_today = 0,
+        boss_tier1_this_week = false,
+        supply_score_today = 0,
+        supply_score_day_id = cur_day,
+        yesterday_supply_score = 0,
+        yesterday_supply_grade = 0,
+        pending_supply_days = {},
     }
     pcall(ChatLogic.JoinGuildChannel, context.guild_id, uid)
 end
@@ -462,6 +518,9 @@ function Guild.Create(guild_id, show_uid, guild_name, badge_char, creator_uid)
     info.buildings = { [1] = 1, [2] = 1, [3] = 1, [4] = 1, [5] = 1 }
     info.priority_building_id = 1
     info.member_max_num = GuildDef.GetMainHallMaxMembers(1)
+    info.badge_frame_id = 1
+    info.unlocked_badge_frames = { 1, 2, 3 }
+    info.stipend_settle_day_id = GuildDef.GetDayId(now)
     info.boss_week = {
         week_id = cur_week_id,
         elem_affix_id = elem_id,
@@ -613,13 +672,13 @@ function Guild.GetDetail(uid)
     if not info or info.status ~= EGuildStatus.eGS_Normal then
         return { code = ErrorCode.GuildNotExist }
     end
-    if check_roll_week(info, os.time()) or prune_lists(info, os.time()) then
-        scripts.GuildModel.MutGetGuildInfoDB()
-    end
     local now_ts = os.time()
     local b_changed = check_finish_building_upgrade(info, now_ts)
     local daily_cat, cat_changed = scripts.GuildTreasury.EnsureDailyDonateCategory(info, now_ts)
-    if b_changed or cat_changed then
+    local s_changed = ensure_daily_stipend_settlement(info, now_ts)
+    local _, a_changed = ensure_appraise_state(info, now_ts)
+    local board_map, d_changed = ensure_divination_day(info, now_ts)
+    if check_roll_week(info, now_ts) or prune_lists(info, now_ts) or b_changed or cat_changed or s_changed or a_changed or d_changed then
         scripts.GuildModel.MutGetGuildInfoDB()
     end
     local member = info.members[uid]
@@ -635,9 +694,8 @@ function Guild.GetDetail(uid)
     end
     -- V11.2: 同步当前宗门鉴宝架在架列表（按 shelf_id 倒序，最多 50 条）
     local shelves_out = {}
-    local shelf_map = ensure_appraise_state(info)
-    if shelf_map then
-        for _, srow in pairs(shelf_map) do
+    if info.appraise_shelf then
+        for _, srow in pairs(info.appraise_shelf) do
             shelves_out[#shelves_out + 1] = srow
         end
         table.sort(shelves_out, function(a, b) return (a.shelf_id or 0) > (b.shelf_id or 0) end)
@@ -646,24 +704,35 @@ function Guild.GetDetail(uid)
         end
     end
 
-    -- V11.2: 同步今日同门卦榜（按热度倒序，最多 30 条）
+    -- V11.2: 同步今日同门卦榜（本人置顶或按热度倒序，最多 30 条，标注已互动 acted 与结缘合卦 linked）
     local board_out = {}
-    local cur_day = GuildDef.GetDayId(now_ts)
-    if (info.divination_day_id or 0) == cur_day and context.divination_board then
-        local my_interacts = context.divination_interacts and context.divination_interacts[uid]
-        local my_targets = my_interacts and my_interacts.targets or nil
-        for _, brow in pairs(context.divination_board) do
+    if board_map then
+        local my_interacts = info.divination_interacts and info.divination_interacts[uid]
+        local acted_set = {}
+        if my_interacts and my_interacts.target_uids then
+            for _, tuid in ipairs(my_interacts.target_uids) do
+                acted_set[tuid] = true
+            end
+        end
+        local my_row = board_map[uid]
+        local my_fid = (my_row and my_row.fortune_id) or 0
+        for _, brow in pairs(board_map) do
+            local buid = brow.uid or 0
+            local bfid = brow.fortune_id or 1
             board_out[#board_out + 1] = {
-                uid = brow.uid or 0,
+                uid = buid,
                 name = brow.name or "",
-                fortune_id = brow.fortune_id or 1,
+                fortune_id = bfid,
                 incense_likes = brow.incense_likes or 0,
                 peace_incense_cnt = brow.peace_incense_cnt or 0,
-                acted = (my_targets and my_targets[brow.uid]) and true or false,
-                linked = false,
+                acted = acted_set[buid] == true,
+                linked = (buid ~= uid) and GuildDef.AreFortunesComplementary(my_fid, bfid) or false,
             }
         end
         table.sort(board_out, function(a, b)
+            if (a.uid == uid) ~= (b.uid == uid) then
+                return a.uid == uid
+            end
             local ha = (a.incense_likes or 0) + (a.peace_incense_cnt or 0)
             local hb = (b.incense_likes or 0) + (b.peace_incense_cnt or 0)
             if ha ~= hb then return ha > hb end
@@ -673,6 +742,17 @@ function Guild.GetDetail(uid)
             board_out[#board_out] = nil
         end
     end
+
+    local cur_day = GuildDef.GetDayId(now_ts)
+    local pending_days = member.pending_supply_days or {}
+    local p_days_cnt = #pending_days
+    local p_lingbi = 0
+    local p_boxes = 0
+    for _, snap in ipairs(pending_days) do
+        p_lingbi = p_lingbi + (snap.base_lingbi or 0) + (snap.stipend_lingbi or 0)
+        p_boxes = p_boxes + (snap.base_boxes or 0) + (snap.stipend_boxes or 0)
+    end
+    local today_supply_score = ((member.supply_score_day_id or 0) == cur_day) and (member.supply_score_today or 0) or 0
 
     return {
         code = ErrorCode.None,
@@ -700,12 +780,18 @@ function Guild.GetDetail(uid)
         upgrade_assist_cnt = #(info.upgrade_assist_uids or {}),
         self_assisted_upgrade = self_assisted,
         daily_donate_cat_id = daily_cat or 1,
-        unlocked_badge_frames = info.unlocked_badge_frames or {},
+        unlocked_badge_frames = info.unlocked_badge_frames or { 1, 2, 3 },
         recruit_notice = info.recruit_notice or "",
         supply_stipend_tier = info.supply_stipend_tier or 0,
         divination_resonance_pts = info.divination_resonance_pts or 0,
         appraise_shelves = shelves_out,
         divination_board = board_out,
+        pending_supply_days_cnt = p_days_cnt,
+        pending_supply_lingbi = p_lingbi,
+        pending_supply_boxes = p_boxes,
+        yesterday_supply_score = member.yesterday_supply_score or 0,
+        yesterday_supply_grade = member.yesterday_supply_grade or 0,
+        today_supply_score = today_supply_score,
     }
 end
 
@@ -728,16 +814,24 @@ function Guild.GetMembers(page, page_size, sort_by)
     end
     page = math.max(1, tonumber(page) or 1)
     page_size = math.max(1, math.min(50, tonumber(page_size) or 30))
+    local cur_day = GuildDef.GetDayId(os.time())
     local arr = {}
     for _, m in pairs(info.members or {}) do
-        arr[#arr + 1] = m
+        local copy_m = table.copy(m)
+        if (copy_m.boss_day_id or 0) ~= cur_day then
+            copy_m.boss_best_score_today = 0
+            copy_m.boss_attempts_today = 0
+        end
+        arr[#arr + 1] = copy_m
     end
     table.sort(arr, function(a, b)
         if sort_by == 1 and a.week_contribute ~= b.week_contribute then
             return (a.week_contribute or 0) > (b.week_contribute or 0)
         end
-        if a.duty_id ~= b.duty_id then
-            return (a.duty_id or 3) < (b.duty_id or 3)
+        local ra = DUTY_SORT_RANK[a.duty_id or 3] or 4
+        local rb = DUTY_SORT_RANK[b.duty_id or 3] or 4
+        if ra ~= rb then
+            return ra < rb
         end
         if a.online ~= b.online then
             return a.online and not b.online
@@ -1033,7 +1127,8 @@ function Guild.SetElder(op_uid, target_uid, appoint)
         if target.duty_id == EGuildDuty.eGD_Elder then
             return { code = ErrorCode.None }
         end
-        local max_elders = GuildDef.GetBaseConst("MaxElderCount", 3)
+        local main_lv = (info.buildings and info.buildings[1]) or 1
+        local max_elders = GuildDef.GetMaxElderCount(main_lv)
         if count_elders(info) >= max_elders then
             return { code = ErrorCode.GuildElderLimitReached }
         end
@@ -1068,7 +1163,8 @@ function Guild.SetVicePresident(op_uid, target_uid, appoint)
         if target.duty_id == EGuildDuty.eGD_VicePresident then
             return { code = ErrorCode.None }
         end
-        local max_vice = GuildDef.GetMaxViceCount(info.level or 1)
+        local main_lv = (info.buildings and info.buildings[1]) or 1
+        local max_vice = GuildDef.GetMaxViceCount(main_lv)
         if count_vice_presidents(info) >= max_vice then
             return { code = ErrorCode.GuildElderLimitReached }
         end
@@ -1161,17 +1257,8 @@ function Guild.ModifyBadge(op_uid, new_badge_char, badge_frame_id)
         return { code = (reason == "sensitive") and ErrorCode.GuildNameSensitive or ErrorCode.GuildNameInvalid }
     end
     local fid = tonumber(badge_frame_id) or 0
-    if fid ~= 0 then
-        local unlocked = false
-        for _, ufid in ipairs(info.unlocked_badge_frames or {}) do
-            if ufid == fid then
-                unlocked = true
-                break
-            end
-        end
-        if not unlocked then
-            return { code = ErrorCode.OperationNotPermit }
-        end
+    if fid ~= 0 and not GuildDef.IsBadgeFrameUnlocked(info, fid, os.time()) then
+        return { code = ErrorCode.OperationNotPermit }
     end
     info.badge_char = new_badge_char
     info.badge_frame_id = fid
@@ -1374,6 +1461,12 @@ function Guild.Dismiss(op_uid, confirm_name)
     if confirm_name ~= info.name then
         return { code = ErrorCode.GuildDismissNameMismatch }
     end
+    -- 待确认转让期间严禁解散宗门，避免转让受让人确认竞态
+    local now_ts = os.time()
+    prune_lists(info, now_ts)
+    if info.pending_transfer and (info.pending_transfer.target_uid or 0) > 0 and (info.pending_transfer.expire_ts or 0) > now_ts then
+        return { code = ErrorCode.OperationNotPermit }
+    end
     -- 二期战场保护：若处于战场匹配/开战中返 1067
     if context.in_guild_war then
         return { code = ErrorCode.GuildDismissBlockedInWar }
@@ -1416,7 +1509,7 @@ function Guild.Dismiss(op_uid, confirm_name)
         send_mail_template({ rf.uid }, 2000033, guild_name, { { config_id = 1, item_count = rf.fee } })
     end
     for _, uid in ipairs(member_uids) do
-        notify_user_event(uid, "GuildProxy.OnGuildDismissed", guild_name, user_unlocks[uid])
+        notify_user_event(uid, "GuildProxy.OnGuildDismissed", guild_name, user_unlocks[uid], uid == op_uid)
     end
     moon.timeout(1500, function()
         moon.quit()
@@ -1503,6 +1596,9 @@ function Guild.CheckOfflineAutoTransfer()
     end
     local now = os.time()
     local changed = check_roll_week(info, now) or prune_lists(info, now)
+    if ensure_daily_stipend_settlement(info, now) then
+        changed = true
+    end
     if check_finish_building_upgrade(info, now) then
         changed = true
     end
@@ -1594,6 +1690,7 @@ function Guild.AddExpFromContribute(uid, exp_delta)
             info.exp_overflow = 0
         end
         if leveled_up then
+            GuildDef.SyncUnlockedBadgeFrames(info, os.time())
             sync_summary_to_mgr(info)
         end
     end
@@ -1858,16 +1955,29 @@ function Guild.AssistUpgrade(op_uid)
     }
 end
 
-function Guild.ReportBossProgress(uid, delta_breaks, delta_score)
+function Guild.ReportBossProgress(uid, delta_breaks, delta_score, best_score_today, attempts_today, reached_tier1)
     local scope <close> = lock()
     local info = scripts.GuildModel.MutGetGuildInfoDB()
     if not info or info.status ~= EGuildStatus.eGS_Normal then
         return { code = ErrorCode.GuildNotExist }
     end
-    if not info.members[uid] then
+    local member = info.members[uid]
+    if not member then
         return { code = ErrorCode.GuildMemberNotExist }
     end
-    check_roll_week(info, os.time())
+    local now_ts = os.time()
+    check_roll_week(info, now_ts)
+    local cur_day = GuildDef.GetDayId(now_ts)
+    member.boss_day_id = cur_day
+    if best_score_today and best_score_today > 0 then
+        member.boss_best_score_today = math.max(member.boss_best_score_today or 0, best_score_today)
+    end
+    if attempts_today and attempts_today > 0 then
+        member.boss_attempts_today = attempts_today
+    end
+    if reached_tier1 then
+        member.boss_tier1_this_week = true
+    end
     info.week_active_uids = info.week_active_uids or {}
     info.week_active_uids[uid] = true
     info.boss_week.week_join_uids = info.boss_week.week_join_uids or {}
@@ -1886,26 +1996,36 @@ function Guild.ReportBossProgress(uid, delta_breaks, delta_score)
     }
 end
 
---- 周榜结算发奖（按镇妖台倍率放大，仅投递本周参与过的成员，200人/50ms分批）
-function Guild.DispatchBossRankMail(rank, base_contrib, base_lingbi, template_id)
+--- 周榜结算发奖（对齐 GDD §4.2: 入宗满72h + 本周达个人1档 + 发放354054全皮肤碎片自选箱 + 7天限时宗印框101/102）
+function Guild.DispatchBossRankMail(rank, base_contrib, base_lingbi, template_id, box_cnt, grant_frame_id)
+    local scope <close> = lock()
     local info = scripts.GuildModel.GetGuildInfoDB()
     if not info or info.status ~= EGuildStatus.eGS_Normal then
         return
     end
-    local tower_lv = (info.buildings and info.buildings[EGuildBuildingType.eGB_DemonTower]) or 1
-    local tower_cfg = GuildDef.GetBuildingCfg(EGuildBuildingType.eGB_DemonTower, tower_lv)
-    local mult_bp = (tower_cfg and tower_cfg.param2) or (math.floor(tower_lv / 4) * 500)
-    local final_contrib = math.floor((base_contrib or 0) * (10000 + mult_bp) / 10000)
-    local final_lingbi = math.floor((base_lingbi or 0) * (10000 + mult_bp) / 10000)
+    local now_ts = os.time()
+    if (grant_frame_id or 0) > 0 then
+        info = scripts.GuildModel.MutGetGuildInfoDB()
+        info.badge_frame_expire = info.badge_frame_expire or {}
+        info.badge_frame_expire[grant_frame_id] = now_ts + 7 * 86400
+        GuildDef.SyncUnlockedBadgeFrames(info, now_ts)
+        scripts.GuildModel.Save(false)
+    end
 
+    local final_contrib = math.max(0, math.floor(tonumber(base_contrib) or 0))
+    local final_lingbi = math.max(0, math.floor(tonumber(base_lingbi) or 0))
+    local final_boxes = math.max(0, math.floor(tonumber(box_cnt) or 0))
+
+    local min_join_sec = 72 * 3600
     local join_uids = {}
     for uid, joined in pairs((info.boss_week and info.boss_week.week_join_uids) or {}) do
-        if joined and info.members[uid] then
+        local m = joined and info.members[uid] or nil
+        if m and m.boss_tier1_this_week and (now_ts - (m.join_ts or now_ts)) >= min_join_sec then
             join_uids[#join_uids + 1] = uid
         end
     end
     if #join_uids > 0 then
-        local params = string.format("%d,%d,%d", rank or 0, final_contrib, final_lingbi)
+        local params = string.format("%d,%d,%d", rank or 0, final_contrib, final_boxes)
         local attachments = {}
         if final_contrib > 0 then
             attachments[#attachments + 1] = { config_id = 26, item_count = final_contrib }
@@ -1913,7 +2033,12 @@ function Guild.DispatchBossRankMail(rank, base_contrib, base_lingbi, template_id
         if final_lingbi > 0 then
             attachments[#attachments + 1] = { config_id = 1, item_count = final_lingbi }
         end
-        send_mail_template(join_uids, template_id or 2000030, params, attachments)
+        if final_boxes > 0 then
+            attachments[#attachments + 1] = { config_id = 354054, item_count = final_boxes }
+        end
+        if #attachments > 0 then
+            send_mail_template(join_uids, template_id or 2000030, params, attachments)
+        end
     end
 end
 
@@ -1977,15 +2102,183 @@ function Guild.ApplyWarSettleFund(add_fund, delta_season_pts)
 end
 
 -- ============================================================================
--- V11.2: 每日供奉公库加饷 / 鉴宝斋同宗掌眼 / 灵签阁占卜与天机卦榜
+-- V12.0: 每日供奉公库加饷(昨日贡献>=20+甲/乙/丙分档+06:00预扣降档+3天合并补领) / 鉴宝斋同宗掌眼 / 灵签阁占卜与天机卦榜
 -- ============================================================================
 
+-- 对齐 GDD §3.1 三档公库加饷数值:
+-- 0=不加饷; 1=微饷(30资金/人 -> +8万灵币+1包); 2=厚饷(80资金/人 -> +20万灵币+2包); 3=重饷(180资金/人 -> +45万灵币+4包)
 local STIPEND_TIERS = {
     [0] = { fund_cost = 0,   extra_lingbi = 0,      extra_boxes = 0 },
-    [1] = { fund_cost = 30,  extra_lingbi = 100000, extra_boxes = 0 },
-    [2] = { fund_cost = 80,  extra_lingbi = 240000, extra_boxes = 1 },
-    [3] = { fund_cost = 180, extra_lingbi = 520000, extra_boxes = 2 },
+    [1] = { fund_cost = 30,  extra_lingbi = 80000,  extra_boxes = 1 },
+    [2] = { fund_cost = 80,  extra_lingbi = 200000, extra_boxes = 2 },
+    [3] = { fund_cost = 180, extra_lingbi = 450000, extra_boxes = 4 },
 }
+
+local STIPEND_GRADE_MULT = {
+    [1] = 1.5, -- 甲等 (>=150 且前20%)
+    [2] = 1.2, -- 乙等 (>=80 且前50%)
+    [3] = 1.0, -- 丙等 (>=20)
+}
+
+local function get_base_daily_supply(guild_lv)
+    local glv = math.max(1, guild_lv or 1)
+    local base_lingbi = 50000 + math.min(10, math.floor((glv - 1) / 2)) * 10000
+    return base_lingbi, 1
+end
+
+ensure_daily_stipend_settlement = function(info, now_ts)
+    if not info or not info.members then
+        return false
+    end
+    local now = now_ts or os.time()
+    local cur_day = GuildDef.GetDayId(now)
+    local last_day = info.stipend_settle_day_id or 0
+    if last_day == cur_day then
+        return false
+    end
+
+    local base_lingbi, base_boxes = get_base_daily_supply(info.level or 1)
+
+    -- 首次迁移初始化: 老宗门升级到 V12.0 当日为已入宗成员初始化 1 天保底供奉快照
+    if last_day == 0 then
+        info.stipend_settle_day_id = cur_day
+        for _, m in pairs(info.members) do
+            m.pending_supply_days = m.pending_supply_days or {}
+            m.supply_score_day_id = m.supply_score_day_id or cur_day
+            m.supply_score_today = m.supply_score_today or 0
+            if #m.pending_supply_days == 0 then
+                m.pending_supply_days[1] = {
+                    day_id = cur_day,
+                    yesterday_score = 0,
+                    grade = 0,
+                    base_lingbi = base_lingbi,
+                    base_boxes = base_boxes,
+                    stipend_tier = 0,
+                    stipend_lingbi = 0,
+                    stipend_boxes = 0,
+                }
+            end
+        end
+        return true
+    end
+
+    -- 06:00 跨日结算: 统计所有成员昨日贡献积分并划分甲(1)/乙(2)/丙(3)/未达标(0)
+    local prev_day = GuildDef.GetDayId(now - 86400)
+    local qualified = {}
+    for uid, m in pairs(info.members) do
+        m.pending_supply_days = m.pending_supply_days or {}
+        local y_score = 0
+        if (m.supply_score_day_id or 0) == prev_day or (m.supply_score_day_id or 0) == last_day then
+            y_score = math.max(0, m.supply_score_today or 0)
+        end
+        m.yesterday_supply_score = y_score
+        m.yesterday_supply_grade = 0
+        m.supply_score_today = 0
+        m.supply_score_day_id = cur_day
+
+        local joined_24h = (now - (m.join_ts or now)) >= 86400
+        if joined_24h and y_score >= 20 then
+            qualified[#qualified + 1] = { uid = uid, member = m, score = y_score }
+        end
+    end
+
+    table.sort(qualified, function(a, b)
+        if a.score ~= b.score then
+            return a.score > b.score
+        end
+        return (a.member.join_ts or 0) < (b.member.join_ts or 0)
+    end)
+
+    local q_cnt = #qualified
+    local top20_cap = math.max(1, math.ceil(q_cnt * 0.20))
+    local top50_cap = math.max(1, math.ceil(q_cnt * 0.50))
+    for idx, q in ipairs(qualified) do
+        if q.score >= 150 and idx <= top20_cap then
+            q.member.yesterday_supply_grade = 1
+        elseif q.score >= 80 and idx <= top50_cap then
+            q.member.yesterday_supply_grade = 2
+        else
+            q.member.yesterday_supply_grade = 3
+        end
+    end
+
+    -- 06:00 公库预扣与余额不足平滑降档 (3 -> 2 -> 1 -> 0，0贡献死鱼号 grade==0 不占名额不扣公库)
+    local cfg_tier = math.max(0, math.min(3, info.supply_stipend_tier or 0))
+    local chosen_tier = 0
+    if q_cnt > 0 and cfg_tier > 0 then
+        for t = cfg_tier, 1, -1 do
+            local need_fund = q_cnt * STIPEND_TIERS[t].fund_cost
+            if (info.fund or 0) >= need_fund then
+                chosen_tier = t
+                break
+            end
+        end
+        if chosen_tier > 0 then
+            info.fund = (info.fund or 0) - (q_cnt * STIPEND_TIERS[chosen_tier].fund_cost)
+        end
+        if chosen_tier < cfg_tier then
+            info.supply_stipend_tier = chosen_tier
+        end
+    end
+
+    -- 写入每位成员最多 3 天待补领池（若挤出超过 3 天未领的旧预扣档，退回公库资金防蒸发）
+    for _, m in pairs(info.members) do
+        local grade = m.yesterday_supply_grade or 0
+        local st_lingbi = 0
+        local st_boxes = 0
+        local applied_tier = 0
+        if grade > 0 and chosen_tier > 0 then
+            local st = STIPEND_TIERS[chosen_tier]
+            local mult = STIPEND_GRADE_MULT[grade] or 1.0
+            st_lingbi = math.floor(st.extra_lingbi * mult + 0.5)
+            st_boxes = st.extra_boxes
+            applied_tier = chosen_tier
+        end
+        m.pending_supply_days[#m.pending_supply_days + 1] = {
+            day_id = cur_day,
+            yesterday_score = m.yesterday_supply_score or 0,
+            grade = grade,
+            base_lingbi = base_lingbi,
+            base_boxes = base_boxes,
+            stipend_tier = applied_tier,
+            stipend_lingbi = st_lingbi,
+            stipend_boxes = st_boxes,
+        }
+        while #m.pending_supply_days > 3 do
+            local dropped = table.remove(m.pending_supply_days, 1)
+            local dtier = dropped and (dropped.stipend_tier or 0) or 0
+            if dtier > 0 and STIPEND_TIERS[dtier] then
+                info.fund = (info.fund or 0) + STIPEND_TIERS[dtier].fund_cost
+            end
+        end
+    end
+
+    info.stipend_settle_day_id = cur_day
+    sync_summary_to_mgr(info)
+    return true
+end
+
+function Guild.RecordMemberSupplyScore(uid, add_score)
+    local scope <close> = lock()
+    local info = scripts.GuildModel.MutGetGuildInfoDB()
+    if not info or info.status ~= EGuildStatus.eGS_Normal then
+        return { code = ErrorCode.GuildNotExist }
+    end
+    local now_ts = os.time()
+    ensure_daily_stipend_settlement(info, now_ts)
+    local member = info.members[uid]
+    if not member then
+        return { code = ErrorCode.GuildMemberNotExist }
+    end
+    local cur_day = GuildDef.GetDayId(now_ts)
+    if (member.supply_score_day_id or 0) ~= cur_day then
+        member.supply_score_day_id = cur_day
+        member.supply_score_today = 0
+    end
+    local delta = math.max(0, math.floor(tonumber(add_score) or 0))
+    member.supply_score_today = (member.supply_score_today or 0) + delta
+    return { code = ErrorCode.None, today_score = member.supply_score_today }
+end
 
 function Guild.SetSupplyStipend(op_uid, stipend_tier)
     local scope <close> = lock()
@@ -1993,6 +2286,7 @@ function Guild.SetSupplyStipend(op_uid, stipend_tier)
     if not info or info.status ~= EGuildStatus.eGS_Normal then
         return { code = ErrorCode.GuildNotExist }
     end
+    ensure_daily_stipend_settlement(info, os.time())
     local op = info.members[op_uid]
     if not op or (op_uid ~= info.president_uid and op.duty_id ~= EGuildDuty.eGD_VicePresident) then
         return { code = ErrorCode.GuildNoPermission }
@@ -2003,86 +2297,71 @@ function Guild.SetSupplyStipend(op_uid, stipend_tier)
     return { code = ErrorCode.None, stipend_tier = tier }
 end
 
-function Guild.ClaimSupply(uid, pending_days)
+function Guild.ClaimSupply(uid)
     local scope <close> = lock()
     local info = scripts.GuildModel.MutGetGuildInfoDB()
     if not info or info.status ~= EGuildStatus.eGS_Normal then
         return { code = ErrorCode.GuildNotExist }
     end
+    local now_ts = os.time()
+    ensure_daily_stipend_settlement(info, now_ts)
     local member = info.members[uid]
     if not member then
         return { code = ErrorCode.GuildMemberNotExist }
     end
-    local days = math.max(1, math.min(3, math.floor(tonumber(pending_days) or 1)))
-    local now = os.time()
-    local joined_sec = now - (member.join_ts or now)
-    local can_stipend = joined_sec >= 86400
-    local cfg_tier = math.max(0, math.min(3, info.supply_stipend_tier or 0))
-
-    -- 基础供奉(0资金保底): 按宗门等级阶梯 5w~15w 灵币 + 1随机古董礼包
-    local glv = info.level or 1
-    local base_lingbi = 50000 + math.min(10, math.floor((glv - 1) / 2)) * 10000
-    local base_boxes = 1
-
+    member.pending_supply_days = member.pending_supply_days or {}
+    local days_cnt = #member.pending_supply_days
     local total_lingbi = 0
     local total_boxes = 0
-    local total_fund_deducted = 0
-    for _ = 1, days do
-        local day_lingbi = base_lingbi
-        local day_boxes = base_boxes
-        if can_stipend and cfg_tier > 0 then
-            -- 余额不足平滑降档 (3 -> 2 -> 1 -> 0)
-            local chosen = 0
-            for t = cfg_tier, 1, -1 do
-                if (info.fund or 0) >= STIPEND_TIERS[t].fund_cost then
-                    chosen = t
-                    break
-                end
-            end
-            if chosen > 0 then
-                local st = STIPEND_TIERS[chosen]
-                info.fund = (info.fund or 0) - st.fund_cost
-                total_fund_deducted = total_fund_deducted + st.fund_cost
-                day_lingbi = day_lingbi + st.extra_lingbi
-                day_boxes = day_boxes + st.extra_boxes
-            end
+    if days_cnt > 0 then
+        for _, snap in ipairs(member.pending_supply_days) do
+            total_lingbi = total_lingbi + (snap.base_lingbi or 0) + (snap.stipend_lingbi or 0)
+            total_boxes = total_boxes + (snap.base_boxes or 0) + (snap.stipend_boxes or 0)
         end
-        total_lingbi = total_lingbi + day_lingbi
-        total_boxes = total_boxes + day_boxes
+        member.pending_supply_days = {}
+    else
+        -- 当日新入宗成员(<24h)尚未经过 06:00 结算时，允许领取当日 0 公库保底基础供奉 1 次
+        local base_lingbi, base_boxes = get_base_daily_supply(info.level or 1)
+        days_cnt = 1
+        total_lingbi = base_lingbi
+        total_boxes = base_boxes
     end
-    if total_fund_deducted > 0 then
-        sync_summary_to_mgr(info)
-    end
+    scripts.GuildModel.Save(false)
     return {
         code = ErrorCode.None,
-        claimed_days = days,
+        claimed_days = days_cnt,
         total_lingbi = total_lingbi,
         total_boxes = total_boxes,
         remain_fund = info.fund or 0,
     }
 end
 
-local function ensure_appraise_state(info)
+ensure_appraise_state = function(info, now_ts)
     info = info or scripts.GuildModel.MutGetGuildInfoDB()
+    local changed = false
     context.appraise_seq = context.appraise_seq or 1000
     if info then
-        info.appraise_shelf = info.appraise_shelf or {}
+        if not info.appraise_shelf then
+            info.appraise_shelf = {}
+            changed = true
+        end
         for sid, _ in pairs(info.appraise_shelf) do
             if type(sid) == "number" and sid > context.appraise_seq then
                 context.appraise_seq = sid
             end
         end
+        local cur_day = GuildDef.GetDayId(now_ts or os.time())
+        if (info.appraise_help_day or 0) ~= cur_day then
+            info.appraise_help_day = cur_day
+            info.appraise_help_cnt = {}
+            changed = true
+        end
+        info.appraise_help_cnt = info.appraise_help_cnt or {}
     end
-    local cur_day = GuildDef.GetDayId(os.time())
-    if context.appraise_help_day ~= cur_day then
-        context.appraise_help_day = cur_day
-        context.appraise_help_cnt = {}
-    end
-    context.appraise_help_cnt = context.appraise_help_cnt or {}
-    return (info and info.appraise_shelf) or {}
+    return (info and info.appraise_shelf) or {}, changed
 end
 
-function Guild.AppraisePut(uid, owner_name, item_cfg_id, item_uniq_id, prepaid_fee)
+function Guild.AppraisePut(uid, owner_name, item_cfg_id, item_uniq_id, prepaid_fee, owner_fake_cut_bonus)
     local scope <close> = lock()
     local info = scripts.GuildModel.MutGetGuildInfoDB()
     if not info or info.status ~= EGuildStatus.eGS_Normal then
@@ -2094,7 +2373,11 @@ function Guild.AppraisePut(uid, owner_name, item_cfg_id, item_uniq_id, prepaid_f
     if (item_cfg_id or 0) <= 0 or (item_uniq_id or 0) <= 0 then
         return { code = ErrorCode.ParamInvalid }
     end
-    local shelf = ensure_appraise_state(info)
+    local now_ts = os.time()
+    prune_lists(info, now_ts)
+    local shelf = ensure_appraise_state(info, now_ts)
+    local app_lv = (info.buildings and info.buildings[4]) or 1
+    local personal_cap = GuildDef.GetAppraiseShelfCap(app_lv)
     local total_cnt = 0
     local my_cnt = 0
     for _, existing_row in pairs(shelf) do
@@ -2106,7 +2389,7 @@ function Guild.AppraisePut(uid, owner_name, item_cfg_id, item_uniq_id, prepaid_f
             return { code = ErrorCode.OperationNotPermit }
         end
     end
-    if my_cnt >= 3 or total_cnt >= 100 then
+    if my_cnt >= personal_cap or total_cnt >= 150 then
         return { code = ErrorCode.OperationNotPermit }
     end
     context.appraise_seq = context.appraise_seq + 1
@@ -2123,14 +2406,15 @@ function Guild.AppraisePut(uid, owner_name, item_cfg_id, item_uniq_id, prepaid_f
         is_fake = false,
         helper_name = "",
         final_price = 0,
-        fake_cut_pct = 0,
+        fake_cut_pct = math.max(0, math.min(20, tonumber(owner_fake_cut_bonus) or 0)),
+        put_ts = now_ts,
     }
     shelf[sid] = row
     scripts.GuildModel.Save(false)
     return { code = ErrorCode.None, item = row }
 end
 
-function Guild.AppraiseHelp(uid, helper_name, shelf_id)
+function Guild.AppraiseHelp(uid, helper_name, shelf_id, extra_help_cap)
     local scope <close> = lock()
     local info = scripts.GuildModel.MutGetGuildInfoDB()
     if not info or info.status ~= EGuildStatus.eGS_Normal then
@@ -2139,7 +2423,8 @@ function Guild.AppraiseHelp(uid, helper_name, shelf_id)
     if not info.members[uid] then
         return { code = ErrorCode.GuildMemberNotExist }
     end
-    local shelf = ensure_appraise_state(info)
+    local now_ts = os.time()
+    local shelf = ensure_appraise_state(info, now_ts)
     local row = shelf[shelf_id]
     if not row or row.status ~= 0 then
         return { code = ErrorCode.OperationNotPermit }
@@ -2147,22 +2432,45 @@ function Guild.AppraiseHelp(uid, helper_name, shelf_id)
     if row.owner_uid == uid then
         return { code = ErrorCode.OperationNotPermit }
     end
-    -- 防小号互刷贡献：每人每日最多帮宗门同门掌眼 10 次
-    local used_helps = context.appraise_help_cnt[uid] or 0
-    if used_helps >= 10 then
+    local app_lv = (info.buildings and info.buildings[4]) or 1
+    local max_helps = GuildDef.GetAppraiseHelpCap(app_lv) + math.max(0, math.floor(tonumber(extra_help_cap) or 0))
+    local help_rec = info.appraise_help_cnt[uid]
+    if not help_rec then
+        help_rec = { total_cnt = 0, owner_cnts = {} }
+        info.appraise_help_cnt[uid] = help_rec
+    end
+    help_rec.owner_cnts = help_rec.owner_cnts or {}
+    local used_helps = help_rec.total_cnt or 0
+    if used_helps >= max_helps then
         return { code = ErrorCode.OperationNotPermit }
     end
-    context.appraise_help_cnt[uid] = used_helps + 1
-    -- CAS 状态锁 0 -> 1；记录鉴宝斋(building[4])降低赝品率百分比，真实鉴定在玩家取回时按配置表结算
+    help_rec.total_cnt = used_helps + 1
+
+    -- 同一帮鉴人对同一物主日限前 3 次获贡献，杜绝双号互刷
+    local owner_entry = nil
+    for _, oe in ipairs(help_rec.owner_cnts) do
+        if oe.owner_uid == row.owner_uid then
+            owner_entry = oe
+            break
+        end
+    end
+    if not owner_entry then
+        owner_entry = { owner_uid = row.owner_uid, cnt = 0 }
+        help_rec.owner_cnts[#help_rec.owner_cnts + 1] = owner_entry
+    end
+    owner_entry.cnt = (owner_entry.cnt or 0) + 1
+    local base_contrib = (owner_entry.cnt <= 3) and 20 or 0
+
+    -- CAS 状态锁 0 -> 1；累加鉴宝斋(building[4])降低赝品率百分比(保留上架时点石成金的额外降赝加成)
     row.status = 1
     row.helper_name = helper_name or (info.members[uid].nickname or "")
-    local app_lv = (info.buildings and info.buildings[4]) or 1
     local app_cfg = GuildDef.GetBuildingCfg(4, app_lv)
-    row.fake_cut_pct = math.max(0, math.min(50, (app_cfg and app_cfg.param1) or 0))
+    local bldg_cut = math.max(0, math.min(50, (app_cfg and app_cfg.param1) or 10))
+    row.fake_cut_pct = math.max(0, math.min(60, (row.fake_cut_pct or 0) + bldg_cut))
     row.is_fake = false
     row.final_price = 0
     scripts.GuildModel.Save(false)
-    return { code = ErrorCode.None, item = row, add_contrib = 20, owner_uid = row.owner_uid }
+    return { code = ErrorCode.None, item = row, add_contrib = base_contrib, owner_uid = row.owner_uid }
 end
 
 function Guild.AppraiseTake(uid, shelf_id, withdraw)
@@ -2171,7 +2479,7 @@ function Guild.AppraiseTake(uid, shelf_id, withdraw)
     if not info or info.status ~= EGuildStatus.eGS_Normal then
         return { code = ErrorCode.GuildNotExist }
     end
-    local shelf = ensure_appraise_state(info)
+    local shelf = ensure_appraise_state(info, os.time())
     local row = shelf[shelf_id]
     if not row or row.owner_uid ~= uid then
         return { code = ErrorCode.OperationNotPermit }
@@ -2186,6 +2494,7 @@ function Guild.AppraiseTake(uid, shelf_id, withdraw)
     local fake_cut_pct = row.fake_cut_pct or 0
     local item_cfg_id = row.item_cfg_id
     local item_uniq_id = row.item_uniq_id or 0
+    local helper_name = row.helper_name or ""
     shelf[shelf_id] = nil
     scripts.GuildModel.Save(false)
     return {
@@ -2194,25 +2503,34 @@ function Guild.AppraiseTake(uid, shelf_id, withdraw)
         item_cfg_id = item_cfg_id,
         item_uniq_id = item_uniq_id,
         fake_cut_pct = fake_cut_pct,
+        helper_name = helper_name,
         is_fake = row.is_fake,
         final_price = row.final_price or 0,
     }
 end
 
-local function ensure_divination_day(info, now_ts)
-    local cur_day = GuildDef.GetDayId(now_ts)
+ensure_divination_day = function(info, now_ts)
+    local changed = false
+    local cur_day = GuildDef.GetDayId(now_ts or os.time())
     if (info.divination_day_id or 0) ~= cur_day then
         info.divination_day_id = cur_day
         info.divination_resonance_pts = 0
-        context.divination_board = {}
-        context.divination_interacts = {}
+        info.divination_board = {}
+        info.divination_interacts = {}
+        changed = true
     end
-    context.divination_board = context.divination_board or {}
-    context.divination_interacts = context.divination_interacts or {}
-    return context.divination_board
+    if not info.divination_board then
+        info.divination_board = {}
+        changed = true
+    end
+    if not info.divination_interacts then
+        info.divination_interacts = {}
+        changed = true
+    end
+    return info.divination_board, changed
 end
 
-function Guild.DivinationDraw(uid, name, is_reroll)
+function Guild.DivinationDraw(uid, name, is_reroll, prev_fortune_id)
     local scope <close> = lock()
     local info = scripts.GuildModel.MutGetGuildInfoDB()
     if not info or info.status ~= EGuildStatus.eGS_Normal then
@@ -2223,12 +2541,17 @@ function Guild.DivinationDraw(uid, name, is_reroll)
     end
     local board = ensure_divination_day(info, os.time())
     local div_lv = (info.buildings and info.buildings[5]) or 1
+    local div_cfg = GuildDef.GetBuildingCfg(5, div_lv)
+    local top_w = (div_cfg and div_cfg.param1) or (8 + div_lv)
     local tbl = GameCfg.GuildDivinationConfig
-    local tier_weights = { [1] = 8 + div_lv * 2, [2] = 22, [3] = 34, [4] = 22, [5] = 14 }
+    local tier_weights = { [1] = top_w, [2] = 24, [3] = 36, [4] = 20, [5] = 12 }
     local pool = {}
     local total_w = 0
     for id, row in pairs(tbl or {}) do
-        if type(row) == "table" and (row.is_hidden or 0) == 0 and div_lv >= (row.req_building_lv or 1) then
+        if type(row) == "table"
+            and (row.is_hidden or 0) == 0
+            and div_lv >= (row.req_building_lv or 1)
+            and (not is_reroll or id ~= (prev_fortune_id or 0)) then
             local w = tier_weights[row.tier or 3] or 10
             if w > 0 then
                 pool[#pool + 1] = { id = id, w = w }
@@ -2249,8 +2572,9 @@ function Guild.DivinationDraw(uid, name, is_reroll)
         end
     end
     local existing = board[uid]
+    -- 对齐 GDD §3.3.1 的 15/35/60 全宗气运共鸣进度: 每日首卜 +5 气运
     if not existing then
-        info.divination_resonance_pts = (info.divination_resonance_pts or 0) + 10
+        info.divination_resonance_pts = (info.divination_resonance_pts or 0) + 5
     end
     board[uid] = {
         uid = uid,
@@ -2259,6 +2583,7 @@ function Guild.DivinationDraw(uid, name, is_reroll)
         incense_likes = (existing and existing.incense_likes) or 0,
         peace_incense_cnt = (existing and existing.peace_incense_cnt) or 0,
     }
+    scripts.GuildModel.Save(false)
     return {
         code = ErrorCode.None,
         fortune_id = chosen_id,
@@ -2280,31 +2605,58 @@ function Guild.DivinationInteract(uid, target_uid, op)
     if not target then
         return { code = ErrorCode.OperationNotPermit }
     end
-    -- 防无限刷币/刷贡献：每人每日最多互动 5 次，且对同一同门每日仅限 1 次
-    local user_interacts = context.divination_interacts[uid]
+    local div_lv = (info.buildings and info.buildings[5]) or 1
+    local div_cfg = GuildDef.GetBuildingCfg(5, div_lv)
+    local daily_interact_cap = math.max(3, (div_cfg and div_cfg.param3) or 5)
+
+    -- 持久化互动记录: 每人每日最多互动 daily_interact_cap 次，且对同一同门每日仅限 1 次
+    local user_interacts = info.divination_interacts[uid]
     if not user_interacts then
-        user_interacts = { count = 0, targets = {} }
-        context.divination_interacts[uid] = user_interacts
+        user_interacts = { count = 0, target_uids = {} }
+        info.divination_interacts[uid] = user_interacts
     end
-    if user_interacts.count >= 5 or user_interacts.targets[target_uid] then
+    user_interacts.target_uids = user_interacts.target_uids or {}
+    if (user_interacts.count or 0) >= daily_interact_cap then
         return { code = ErrorCode.OperationNotPermit }
     end
+    for _, tuid in ipairs(user_interacts.target_uids) do
+        if tuid == target_uid then
+            return { code = ErrorCode.OperationNotPermit }
+        end
+    end
+
     local add_contrib = 10
     local add_lingbi = 10000
+    local talisman_ready = false
     if op == 1 then
         target.incense_likes = (target.incense_likes or 0) + 1
     elseif op == 2 then
         target.peace_incense_cnt = (target.peace_incense_cnt or 0) + 1
         add_contrib = 15
+        if (target.peace_incense_cnt or 0) >= 3 then
+            talisman_ready = true
+        end
     elseif op == 3 then
-        add_contrib = 15
-        add_lingbi = 15000
+        local actor_row = board[uid]
+        if actor_row and GuildDef.AreFortunesComplementary(actor_row.fortune_id, target.fortune_id) then
+            add_contrib = 20
+            add_lingbi = 15000
+        else
+            add_contrib = 15
+            add_lingbi = 12000
+        end
+        target.incense_likes = (target.incense_likes or 0) + 1
     else
         return { code = ErrorCode.OperationNotPermit }
     end
-    user_interacts.count = user_interacts.count + 1
-    user_interacts.targets[target_uid] = true
-    info.divination_resonance_pts = (info.divination_resonance_pts or 0) + 5
+    user_interacts.count = (user_interacts.count or 0) + 1
+    user_interacts.target_uids[#user_interacts.target_uids + 1] = target_uid
+    -- 每次同门卦榜互动 +3 全宗气运共鸣 (对齐 15/35/60 三档)
+    info.divination_resonance_pts = (info.divination_resonance_pts or 0) + 3
+    scripts.GuildModel.Save(false)
+    if talisman_ready then
+        notify_user_event(target_uid, "GuildProxy.OnDivinationTalismanReady")
+    end
     return {
         code = ErrorCode.None,
         add_contrib = add_contrib,
@@ -2314,13 +2666,50 @@ function Guild.DivinationInteract(uid, target_uid, op)
     }
 end
 
-function Guild.GetDivinationResonance()
+function Guild.GetDivinationResonance(uid)
     local info = scripts.GuildModel.GetGuildInfoDB()
     if not info or info.status ~= EGuildStatus.eGS_Normal then
         return { code = ErrorCode.GuildNotExist }
     end
-    ensure_divination_day(info, os.time())
-    return { code = ErrorCode.None, resonance_pts = info.divination_resonance_pts or 0 }
+    local board, changed = ensure_divination_day(info, os.time())
+    if changed then
+        scripts.GuildModel.MutGetGuildInfoDB()
+    end
+    local self_row = (uid and board and board[uid]) or nil
+    return {
+        code = ErrorCode.None,
+        resonance_pts = info.divination_resonance_pts or 0,
+        self_incense_likes = (self_row and self_row.incense_likes) or 0,
+        self_peace_incense_cnt = (self_row and self_row.peace_incense_cnt) or 0,
+        self_fortune_id = (self_row and self_row.fortune_id) or 0,
+    }
+end
+
+function Guild.DivinationReverseFate(uid, name)
+    local scope <close> = lock()
+    local info = scripts.GuildModel.MutGetGuildInfoDB()
+    if not info or info.status ~= EGuildStatus.eGS_Normal then
+        return { code = ErrorCode.GuildNotExist }
+    end
+    if not info.members[uid] then
+        return { code = ErrorCode.GuildMemberNotExist }
+    end
+    local board = ensure_divination_day(info, os.time())
+    local existing = board[uid]
+    board[uid] = {
+        uid = uid,
+        name = name or (existing and existing.name) or (info.members[uid].nickname or ""),
+        fortune_id = 11, -- 隐藏签: 紫气东来
+        incense_likes = (existing and existing.incense_likes) or 0,
+        peace_incense_cnt = (existing and existing.peace_incense_cnt) or 0,
+    }
+    info.divination_resonance_pts = (info.divination_resonance_pts or 0) + 5
+    scripts.GuildModel.Save(false)
+    return {
+        code = ErrorCode.None,
+        fortune_id = 11,
+        resonance_pts = info.divination_resonance_pts or 0,
+    }
 end
 
 return Guild

@@ -52,11 +52,14 @@ function GuildTask.GetWeeklyChestById(award_id)
     return nil, nil
 end
 
---- 从 15 条宗门每日差事池中加权抽取指定数量（排除 exclude_ids）
+local GuildDef = require("common.def.GuildDef")
+
+--- 从 15 条宗门每日差事池中加权抽取指定数量（排除 exclude_ids；支持限制强社交任务每日最多 1 条）
 ---@param exclude_ids table
 ---@param account_lv integer
+---@param forbid_hard_social? boolean
 ---@return table|nil
-function GuildTask.DrawOneMission(exclude_ids, account_lv)
+function GuildTask.DrawOneMission(exclude_ids, account_lv, forbid_hard_social)
     local tbl = GameCfg and GameCfg.GuildDailyMissionConfig
     if not tbl then
         return nil
@@ -66,7 +69,8 @@ function GuildTask.DrawOneMission(exclude_ids, account_lv)
     for _, row in pairs(tbl) do
         if type(row) == "table"
             and (not exclude_ids or not exclude_ids[row.id])
-            and (account_lv or 1) >= (row.unlock_level or 1) then
+            and (account_lv or 1) >= (row.unlock_level or 1)
+            and (not forbid_hard_social or not GuildDef.IsHardSocialMission(row.id)) then
             local w = math.max(1, row.weight or 100)
             pool[#pool + 1] = { row = row, w = w }
             total_w = total_w + w

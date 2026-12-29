@@ -65,9 +65,10 @@ function Rank.PBRankGetInfoReqCmd(req)
         }, req.msg_context.stub_id)
     end
 
-    -- 禁用 uid=0且rank_id=0(全子榜全量, 响应过大): uid与rank_id必须指定其一
-    -- (uid=0只能配rank_id>0查指定子榜; uid>0自动定位其所在子榜)
-    if (not query_uid or query_uid == 0) and (not rank_id or rank_id == 0) then
+    local is_guild_board = (rank_type == 801 or rank_type == 1701 or rank_type == 901)
+
+    -- 禁用 uid=0且rank_id=0(全子榜全量, 响应过大): uid与rank_id必须指定其一 (宗门单卷榜 801/1701/901 允许无宗门玩家查询)
+    if not is_guild_board and (not query_uid or query_uid == 0) and (not rank_id or rank_id == 0) then
         return context.S2C(context.net_id, CmdCode.PBRankGetInfoRspCmd, {
             code = ErrorCode.ParamInvalid,
             error = "无效的请求参数(需指定uid或rank_id)",
@@ -75,9 +76,12 @@ function Rank.PBRankGetInfoReqCmd(req)
         }, req.msg_context.stub_id)
     end
 
+    local user_attr_cur = scripts.UserModel.GetUserAttr()
+    local caller_gid = (user_attr_cur and user_attr_cur.guild_id) or 0
+
     -- 调用排行榜服务获取数据(名次段: start/end成对且start<=end才生效, 其余默认前100名, 带uid被查询者不在段内补一条)
     local err, rank_data = clusterd.call(3004, "rank", "RankMgr.GetRankInfo", {
-        rank_type = rank_type, rank_id = rank_id, uid = query_uid,
+        rank_type = rank_type, rank_id = rank_id, uid = query_uid, guild_id = caller_gid,
         start_rank = req.msg.start_rank or 0, end_rank = req.msg.end_rank or 0,
     })
     if err ~= ErrorCode.None then
@@ -387,6 +391,8 @@ local function build_board_player_data(value, ed)
         af = user_attr.head_frame,
         gn = user_attr.guild_name or "",
         gid = user_attr.guild_id or 0,
+        gbc = user_attr.guild_badge_char or "",
+        gbf = user_attr.guild_badge_frame_id or 0,
         value = value,
         ed = ed,
         chr = battle_info.chr,

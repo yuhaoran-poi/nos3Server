@@ -8,7 +8,9 @@ local CmdEnum = common.CmdEnum
 local Database = common.Database
 local BagDef = require("common.def.BagDef")
 local ItemDef = require("common.def.ItemDef")
+local MissionDef = require("common.def.MissionDef")
 local ItemDefine = require("common.logic.ItemDefine")
+local ChatLogic = require("common.logic.ChatLogic")
 local CommonCfgDef = require("common.def.CommonCfgDef")
 local GuildDef = require("common.def.GuildDef")
 local GuildEnum = require("common.Enum.GuildEnum")
@@ -24,6 +26,7 @@ local COIN_LINGBI = 1
 local COIN_CONTRIB = 26
 local COIN_STONE = 3
 local COIN_ENHANCE = 36
+local COIN_BAGUA_ENHANCE = 37
 
 ---@type PBUserGuildExtDB|nil
 local guild_ext = nil
@@ -91,14 +94,27 @@ local function call_guild(func_name, ...)
     return res
 end
 
-local function notify_rank_guild_info(guild_id, guild_name)
+local function notify_rank_guild_info(guild_id, guild_name, badge_char, badge_frame_id)
     local uid = context.uid
+    local attr = get_user_attr()
+    local gid = guild_id or 0
+    local gbc = badge_char
+    local gbf = badge_frame_id
+    if gid > 0 then
+        if gbc == nil then gbc = (attr and attr.guild_badge_char) or "" end
+        if gbf == nil then gbf = (attr and attr.guild_badge_frame_id) or 0 end
+    else
+        gbc = ""
+        gbf = 0
+    end
     moon.async(function()
         pcall(cluster.call, 3004, "rank", "RankMgr.UpdatePlayerInfo", {
             uid = uid,
             info = {
-                guild_id = guild_id or 0,
+                guild_id = gid,
                 guild_name = guild_name or "",
+                guild_badge_char = gbc,
+                guild_badge_frame_id = gbf,
             },
         })
     end)
@@ -203,7 +219,21 @@ local function grant_guild_rewards_or_mail(item_list, coin_list, reason)
     return false
 end
 
---- V11.2: 统一贡献点发放入口 (同步按 1:1 转化为宗门经验，单人每日上限 1500)
+local function get_today_fortune_id()
+    if not guild_ext then
+        return 0
+    end
+    return guild_ext.divination_fortune_id or 0
+end
+
+local function lock_divination_if_active()
+    if guild_ext and (guild_ext.divination_fortune_id or 0) > 0 and not guild_ext.divination_locked then
+        guild_ext.divination_locked = true
+        mark_ext_dirty()
+    end
+end
+
+--- V11.2: 统一贡献点发放入口 (同步按 1:1 转化为宗门经验，单人每日上限 1500；并同步计入明日供奉积分)
 local function add_guild_contribute(amount, reason, skip_bag_grant)
     local amt = math.max(0, math.floor(tonumber(amount) or 0))
     if amt <= 0 then
@@ -215,6 +245,11 @@ local function add_guild_contribute(amount, reason, skip_bag_grant)
             return code
         end
     end
+    local attr = get_user_attr()
+    local gnode, gaddr = nil, nil
+    if attr and (attr.guild_id or 0) > 0 then
+        gnode, gaddr = get_guild_addr(attr.guild_id)
+    end
     local cap = GuildDef.GetBaseConst("DailyExpContribCap", 1500)
     local used = (guild_ext and guild_ext.daily_exp_contrib_used) or 0
     local exp_gain = math.max(0, math.min(amt, cap - used))
@@ -223,13 +258,18 @@ local function add_guild_contribute(amount, reason, skip_bag_grant)
             guild_ext.daily_exp_contrib_used = used + exp_gain
             mark_ext_dirty()
         end
-        local attr = get_user_attr()
-        if attr and (attr.guild_id or 0) > 0 then
-            local gnode, gaddr = get_guild_addr(attr.guild_id)
-            if gnode and gaddr then
-                cluster.send(gnode, gaddr, "Guild.AddExpFromContribute", context.uid, exp_gain)
-            end
+        if gnode and gaddr then
+            cluster.send(gnode, gaddr, "Guild.AddExpFromContribute", context.uid, exp_gain)
         end
+    end
+    -- 同步计入今日供奉贡献积分（签运 #5 福泽绵长：计入明日供奉积分 ×1.3 并触发定签）
+    if gnode and gaddr then
+        local supply_pts = amt
+        if get_today_fortune_id() == 5 then
+            supply_pts = math.floor(amt * 1.3 + 0.5)
+            lock_divination_if_active()
+        end
+        cluster.send(gnode, gaddr, "Guild.RecordMemberSupplyScore", context.uid, supply_pts)
     end
     return ErrorCode.None
 end
@@ -250,7 +290,7 @@ local function add_week_active(delta)
     end
 end
 
-local function draw_one_mission(exclude_ids, acc_lv)
+local function draw_one_mission(exclude_ids, acc_lv, forbid_hard_social)
     local tbl = GameCfg.GuildDailyMissionConfig
     if not tbl then
         return nil
@@ -258,7 +298,10 @@ local function draw_one_mission(exclude_ids, acc_lv)
     local pool = {}
     local total_w = 0
     for id, row in pairs(tbl) do
-        if type(row) == "table" and not exclude_ids[id] and (acc_lv >= (row.unlock_level or 1)) then
+        if type(row) == "table"
+            and not exclude_ids[id]
+            and (acc_lv >= (row.unlock_level or 1))
+            and (not forbid_hard_social or not GuildDef.IsHardSocialMission(id)) then
             local w = row.weight or 100
             if w > 0 then
                 pool[#pool + 1] = { row = row, w = w }
@@ -308,15 +351,25 @@ local function check_resets(now_ts)
         guild_ext.divination_paid_used = 0
         guild_ext.divination_resonance_mask = 0
         guild_ext.supply_claimed_today = false
+        guild_ext.divination_fortune_id = 0
+        guild_ext.divination_locked = false
+        guild_ext.divination_free_reroll_used = 0
+        guild_ext.divination_instant_claimed = false
+        guild_ext.divination_lucky_gift_claimed = false
+        guild_ext.divination_talisman_active = false
 
         local attr = get_user_attr()
         local acc_lv = (attr and attr.account_level) or 1
         local exclude = {}
         local missions = {}
+        local has_hard_social = false
         for _ = 1, 3 do
-            local row = draw_one_mission(exclude, acc_lv)
+            local row = draw_one_mission(exclude, acc_lv, has_hard_social)
             if not row then break end
             exclude[row.id] = true
+            if GuildDef.IsHardSocialMission(row.id) then
+                has_hard_social = true
+            end
             missions[#missions + 1] = {
                 mission_id = row.id,
                 cur_value = 0,
@@ -419,7 +472,7 @@ local function apply_guild_joined(gid, gname, badge_char, show_uid, duty_id, bad
             mark_ext_dirty()
         end
     end
-    notify_rank_guild_info(attr.guild_id, attr.guild_name)
+    notify_rank_guild_info(attr.guild_id, attr.guild_name, attr.guild_badge_char, attr.guild_badge_frame_id)
     sync_user_attr_to_client()
 end
 
@@ -439,7 +492,7 @@ local function apply_guild_left(set_cooldown)
         guild_ext.join_cooldown_until = os.time() + cd
         mark_ext_dirty()
     end
-    notify_rank_guild_info(0, "")
+    notify_rank_guild_info(0, "", "", 0)
     sync_user_attr_to_client()
 end
 
@@ -567,7 +620,7 @@ function GuildProxy.OnGuildMetaUpdated(new_name, new_badge_char, new_badge_frame
     if new_badge_frame_id ~= nil then
         attr.guild_badge_frame_id = new_badge_frame_id
     end
-    notify_rank_guild_info(attr.guild_id, attr.guild_name)
+    notify_rank_guild_info(attr.guild_id, attr.guild_name, attr.guild_badge_char, attr.guild_badge_frame_id)
     sync_user_attr_to_client()
 end
 
@@ -588,16 +641,65 @@ function GuildProxy.OnGuildKicked(guild_name, cooldown_until, unlocked_uniqids)
     })
 end
 
-function GuildProxy.OnGuildDismissed(guild_name, unlocked_uniqids)
+function GuildProxy.OnGuildDismissed(guild_name, unlocked_uniqids, is_president)
     if unlocked_uniqids and #unlocked_uniqids > 0 then
         clear_appraise_locks(unlocked_uniqids, nil)
     else
         clear_appraise_locks(nil, nil)
     end
-    apply_guild_left(false)
+    apply_guild_left(is_president and true or false)
+    if is_president and guild_ext then
+        local cd = GuildDef.GetBaseConst("JoinCooldownSec", 86400)
+        guild_ext.create_cooldown_until = os.time() + cd
+        mark_ext_dirty()
+    end
     GuildProxy.OnGuildServerPush("PBGuildDismissedSyncCmd", {
         guild_name = guild_name or "",
     })
+end
+
+function GuildProxy.OnAppraiseShelfExpired(uniq_id)
+    if uniq_id and uniq_id > 0 then
+        clear_appraise_locks({ uniq_id }, nil)
+    end
+end
+
+function GuildProxy.OnDivinationTalismanReady()
+    check_resets()
+    if guild_ext and not guild_ext.divination_talisman_active then
+        guild_ext.divination_talisman_active = true
+        mark_ext_dirty()
+    end
+end
+
+--- 由 Room.GameSettle 在任意对局通关/撤离成功时触发：若今日签运为 #10 大凶·诸事不宜，自动否极泰来反转为 #11 紫气东来
+function GuildProxy.OnMatchClearedForDivination()
+    check_resets()
+    local attr = get_user_attr()
+    local gid = (attr and attr.guild_id) or 0
+    if gid == 0 or not guild_ext then
+        return
+    end
+    if (guild_ext.divination_fortune_id or 0) ~= 10 then
+        return
+    end
+    local res = call_guild("Guild.DivinationReverseFate", context.uid, attr.nick_name or "")
+    if not res or res.code ~= ErrorCode.None then
+        return
+    end
+    guild_ext.divination_fortune_id = 11
+    guild_ext.divination_locked = true
+    local cur_week = GuildDef.GetWeekId(os.time())
+    if (guild_ext.divination_reverse_week_id or 0) ~= cur_week then
+        guild_ext.divination_reverse_week_id = cur_week
+        grant_guild_rewards_or_mail({ { id = 354019, count = 1 } }, {}, ItemDef.ChangeReason.GuildDivination)
+        add_guild_contribute(80, "guild_divination_reverse", false)
+    end
+    mark_ext_dirty()
+    local nick = (attr.nick_name or "同门"):gsub("|", " "):gsub("<", "＜"):gsub(">", "＞")
+    pcall(ChatLogic.SendMsgToGuild, gid,
+        string.format("【否极泰来】%s 劫后破局撤离成功，今日【大凶·诸事不宜】逆天改命反转为隐藏签【紫气东来】！", nick),
+        nil, { name = "灵签阁" })
 end
 
 function GuildProxy.OnGuildInviteReceived(invite)
@@ -623,9 +725,14 @@ end
 -- ============================================================================
 
 function GuildProxy.PBGuildCreateGuildReqCmd(req)
+    check_resets()
     local attr = get_user_attr()
     if (attr.guild_id or 0) ~= 0 then
         return r2c("PBGuildCreateGuildRspCmd", { code = ErrorCode.GuildAlreadyInGuild }, req)
+    end
+    local now_ts = os.time()
+    if guild_ext and (now_ts < (guild_ext.create_cooldown_until or 0) or now_ts < (guild_ext.join_cooldown_until or 0)) then
+        return r2c("PBGuildCreateGuildRspCmd", { code = ErrorCode.GuildJoinCooldown }, req)
     end
     local min_lv = GuildDef.GetBaseConst("CreateAccountLv", 10)
     if (attr.account_level or 1) < min_lv then
@@ -654,7 +761,11 @@ function GuildProxy.PBGuildCreateGuildReqCmd(req)
         }, req)
     end
 
-    apply_guild_joined(res.guild_id, res.guild_name, res.badge_char, res.show_uid, EGuildDuty.eGD_President)
+    if guild_ext then
+        guild_ext.create_cooldown_until = now_ts + GuildDef.GetBaseConst("JoinCooldownSec", 86400)
+        mark_ext_dirty()
+    end
+    apply_guild_joined(res.guild_id, res.guild_name, res.badge_char, res.show_uid, EGuildDuty.eGD_President, 1)
     context.guild_node = res.guild_node
     context.addr_guild = res.addr_guild
     return r2c("PBGuildCreateGuildRspCmd", { code = ErrorCode.None, info = res.info }, req)
@@ -673,6 +784,123 @@ function GuildProxy.PBGuildSearchReqCmd(req)
     }, req)
 end
 
+local function calc_appraise_coin_fee(real_cfg_id, app_lv, fortune_id)
+    local a_cfg = GameCfg.AntiqueItem and GameCfg.AntiqueItem[real_cfg_id]
+    local base_fee = 5000
+    if a_cfg and type(a_cfg.identifycost) == "table" then
+        for cid, cnt in pairs(a_cfg.identifycost) do
+            if cid == COIN_LINGBI and cnt and cnt > 0 then
+                base_fee = cnt
+                break
+            end
+        end
+    end
+    local app_cfg = GuildDef.GetBuildingCfg(4, app_lv or 1)
+    local bldg_cut_pct = math.max(0, math.min(50, (app_cfg and app_cfg.param2) or 5))
+    local fee = math.floor(base_fee * (100 - bldg_cut_pct) / 100)
+    if fortune_id == 2 then
+        -- 点石成金: 鉴宝费再 -30%
+        fee = math.floor(fee * 0.70)
+    elseif fortune_id == 9 then
+        -- 破财引福: 鉴宝费 +10%
+        fee = math.floor(fee * 1.10)
+    end
+    return math.max(100, fee)
+end
+
+local function collect_bag_antiques_for_appraise(app_lv, fortune_id)
+    local out = {}
+    local bagdata = scripts.UserModel and scripts.UserModel.GetBagData and scripts.UserModel.GetBagData()
+    local cangku = bagdata and bagdata[BagDef.BagType.Cangku]
+    if not cangku or not cangku.items then
+        return out
+    end
+    local locks = cangku.uniq_item_lock or {}
+    for pos, it in pairs(cangku.items) do
+        local ci = it and it.common_info
+        local cid = ci and ci.config_id or 0
+        if cid >= ItemDefine.Antique.start and cid <= ItemDefine.Antique.End then
+            local ant = it.special_info and it.special_info.antique_item
+            local uq = ci.uniqid or 0
+            local a_cfg = GameCfg.AntiqueItem and GameCfg.AntiqueItem[cid]
+            if ant and a_cfg and (ant.remain_identify_num or 0) > 0 and (ant.is_fake or 0) ~= 1 and uq > 0 and not locks[uq] then
+                out[#out + 1] = {
+                    item_cfg_id = cid,
+                    item_uniq_id = uq,
+                    bag_pos = pos,
+                    real_antique_id = cid,
+                    quality = ant.quality or a_cfg.quality or 3,
+                    remain_num = ant.remain_identify_num or 1,
+                    est_price = (ant.price and ant.price.coin_count) or 0,
+                    base_fee = calc_appraise_coin_fee(cid, app_lv, fortune_id),
+                }
+            end
+        elseif cid >= ItemDefine.StackAntique.start and cid <= ItemDefine.StackAntique.End and (ci.item_count or 0) > 0 then
+            local lc = GameCfg.LightConvert and GameCfg.LightConvert[cid]
+            local real_cid = lc and lc.getid or 0
+            local a_cfg = (real_cid > 0 and GameCfg.AntiqueItem) and GameCfg.AntiqueItem[real_cid] or nil
+            if a_cfg and (a_cfg.identifynum or 0) > 0 then
+                local init_p = 0
+                for _, pcnt in pairs(a_cfg.initprice or {}) do
+                    init_p = pcnt
+                    break
+                end
+                out[#out + 1] = {
+                    item_cfg_id = cid,
+                    item_uniq_id = 0,
+                    bag_pos = pos,
+                    real_antique_id = real_cid,
+                    quality = a_cfg.quality or 3,
+                    remain_num = ci.item_count or 1,
+                    est_price = init_p,
+                    base_fee = calc_appraise_coin_fee(real_cid, app_lv, fortune_id),
+                }
+            end
+        end
+    end
+    table.sort(out, function(a, b)
+        if (a.quality or 0) ~= (b.quality or 0) then
+            return (a.quality or 0) > (b.quality or 0)
+        end
+        if (a.item_uniq_id > 0) ~= (b.item_uniq_id > 0) then
+            return a.item_uniq_id > 0
+        end
+        return (a.bag_pos or 0) < (b.bag_pos or 0)
+    end)
+    while #out > 40 do
+        out[#out] = nil
+    end
+    return out
+end
+
+local function collect_donate_mat_counts(daily_cat_id)
+    local counts = {}
+    if scripts.Bag and scripts.Bag.GetCoinCount then
+        -- 复用小于 1000 的货币键下发玩家实时宗门贡献(26)/灵币(1)/灵石(3)余额，供客户端百宝阁与捐献界面即时展示
+        counts[COIN_CONTRIB] = scripts.Bag.GetCoinCount(COIN_CONTRIB) or 0
+        counts[COIN_LINGBI] = scripts.Bag.GetCoinCount(COIN_LINGBI) or 0
+        counts[COIN_STONE] = scripts.Bag.GetCoinCount(COIN_STONE) or 0
+    end
+    if not GameCfg.GuildDonateConfig or not scripts.Bag or not scripts.Bag.GetItemCount then
+        return counts
+    end
+    for _, row in pairs(GameCfg.GuildDonateConfig) do
+        if type(row) == "table" and row.donate_type == EGuildDonateType.eDonate_Material and row.rotation_group == (daily_cat_id or 1) then
+            for item_id, _ in pairs(row.item_recipe or {}) do
+                if counts[item_id] == nil then
+                    local total = scripts.Bag.GetItemCount(item_id, BagDef.BagType.Cangku) or 0
+                    local icfg = GameCfg.Item and GameCfg.Item[item_id]
+                    if icfg and (icfg.bound_id or 0) ~= 0 then
+                        total = total + (scripts.Bag.GetItemCount(icfg.bound_id, BagDef.BagType.Cangku) or 0)
+                    end
+                    counts[item_id] = total
+                end
+            end
+        end
+    end
+    return counts
+end
+
 function GuildProxy.PBGuildGetDetailReqCmd(req)
     check_resets()
     local attr = get_user_attr()
@@ -689,6 +917,25 @@ function GuildProxy.PBGuildGetDetailReqCmd(req)
             self_ext = guild_ext,
         }, req)
     end
+    -- 对账本人今日卦榜签运与 3 香护道符状态（防止离线期间获满 3 香未同步）
+    if res.divination_board and guild_ext then
+        for _, brow in ipairs(res.divination_board) do
+            if brow.uid == context.uid then
+                if (guild_ext.divination_fortune_id or 0) == 0 and (brow.fortune_id or 0) > 0 then
+                    guild_ext.divination_fortune_id = brow.fortune_id
+                    mark_ext_dirty()
+                end
+                if (brow.peace_incense_cnt or 0) >= 3 and not guild_ext.divination_talisman_active then
+                    guild_ext.divination_talisman_active = true
+                    mark_ext_dirty()
+                end
+                break
+            end
+        end
+    end
+    local app_lv = (res.buildings and res.buildings[4]) or 1
+    res.bag_antiques = collect_bag_antiques_for_appraise(app_lv, get_today_fortune_id())
+    res.donate_mat_counts = collect_donate_mat_counts(res.daily_donate_cat_id or 1)
     res.self_ext = guild_ext
     return r2c("PBGuildGetDetailRspCmd", res, req)
 end
@@ -1039,6 +1286,37 @@ function GuildProxy.PBGuildDonateReqCmd(req)
         return r2c("PBGuildDonateRspCmd", { code = ErrorCode.OperationNotPermit }, req)
     end
 
+    local fortune_id = get_today_fortune_id()
+    local fortune_used = false
+    local coin_cost = cfg.coin_cost or 0
+    if cfg.donate_type == EGuildDonateType.eDonate_Coin and fortune_id == 9 then
+        -- 破财引福: 灵币捐献费用 +10%
+        coin_cost = math.floor(coin_cost * 1.10 + 0.5)
+        fortune_used = true
+    end
+
+    local final_contrib = cfg.add_contribute or 0
+    if fortune_id == 4 then
+        -- 香火鼎盛: 捐献贡献 +30%
+        final_contrib = math.floor(final_contrib * 1.30 + 0.5)
+        fortune_used = true
+    elseif fortune_id == 9 then
+        -- 破财引福: 捐献贡献 +40%
+        final_contrib = math.floor(final_contrib * 1.40 + 0.5)
+        fortune_used = true
+    elseif fortune_id == 10 then
+        -- 大凶·诸事不宜: 捐献贡献 -10%（集满 3 香同门护道符可豁免）
+        if not guild_ext.divination_talisman_active then
+            local div_state = call_guild("Guild.GetDivinationResonance", context.uid)
+            if div_state and (div_state.self_peace_incense_cnt or 0) >= 3 then
+                guild_ext.divination_talisman_active = true
+            end
+        end
+        if not guild_ext.divination_talisman_active then
+            final_contrib = math.max(1, math.floor(final_contrib * 0.90 + 0.5))
+        end
+    end
+
     local change_log = {}
     if cfg.donate_type == EGuildDonateType.eDonate_Material then
         -- P0 修复: Bag.CheckItemsEnough / DelItems 要求 count < 0 且 pos = 0，并返回整数 ErrorCode (0 == None)
@@ -1057,7 +1335,6 @@ function GuildProxy.PBGuildDonateReqCmd(req)
             return r2c("PBGuildDonateRspCmd", { code = del_code }, req)
         end
     else
-        local coin_cost = cfg.coin_cost or 0
         if scripts.Bag.GetCoinCount(COIN_LINGBI) < coin_cost then
             return r2c("PBGuildDonateRspCmd", { code = ErrorCode.CoinNotEnough }, req)
         end
@@ -1068,10 +1345,14 @@ function GuildProxy.PBGuildDonateReqCmd(req)
         end
     end
 
-    local res = call_guild("Guild.Donate", context.uid, cfg.donate_type, cfg.add_contribute or 0, cfg.add_guild_exp or 0, cfg.add_guild_fund or 0)
+    local res = call_guild("Guild.Donate", context.uid, cfg.donate_type, final_contrib, cfg.add_guild_exp or 0, cfg.add_guild_fund or 0)
     if not res or res.code ~= ErrorCode.None then
         scripts.Bag.RollBackWithChange(change_log)
         return r2c("PBGuildDonateRspCmd", { code = (res and res.code) or ErrorCode.ServerInternalError }, req)
+    end
+
+    if fortune_used then
+        lock_divination_if_active()
     end
 
     -- 发放个人贡献点
@@ -1083,16 +1364,16 @@ function GuildProxy.PBGuildDonateReqCmd(req)
         guild_ext.donate_coin_cnt = (guild_ext.donate_coin_cnt or 0) + 1
         used_cnt = guild_ext.donate_coin_cnt
     end
-    scripts.Bag.DealCoins({ [COIN_CONTRIB] = { coin_id = COIN_CONTRIB, coin_count = cfg.add_contribute or 0 } }, change_log, false)
+    scripts.Bag.DealCoins({ [COIN_CONTRIB] = { coin_id = COIN_CONTRIB, coin_count = final_contrib } }, change_log, false)
     scripts.Bag.SaveAndLog(change_log, ItemDef.ChangeReason.GuildDonate, false)
-    add_guild_contribute(cfg.add_contribute or 0, "guild_donate", true)
+    add_guild_contribute(final_contrib, "guild_donate", true)
     add_week_active(10)
     mark_ext_dirty()
     GuildProxy.OnGuildMissionProgress(95, 1)
 
     return r2c("PBGuildDonateRspCmd", {
         code = ErrorCode.None,
-        add_contrib = cfg.add_contribute or 0,
+        add_contrib = final_contrib,
         new_exp = res.new_exp or 0,
         new_exp_overflow = res.new_exp_overflow or 0,
         new_fund = res.new_fund or 0,
@@ -1175,11 +1456,15 @@ function GuildProxy.PBGuildRerollMissionReqCmd(req)
         return r2c("PBGuildRerollMissionRspCmd", { code = ErrorCode.GuildMissionRerollInvalid }, req)
     end
     local exclude = {}
-    for _, m in ipairs(guild_ext.daily_missions) do
+    local other_has_hard_social = false
+    for idx, m in ipairs(guild_ext.daily_missions) do
         exclude[m.mission_id] = true
+        if idx ~= slot_idx and GuildDef.IsHardSocialMission(m.mission_id) then
+            other_has_hard_social = true
+        end
     end
     local attr = get_user_attr()
-    local row = draw_one_mission(exclude, (attr and attr.account_level) or 1)
+    local row = draw_one_mission(exclude, (attr and attr.account_level) or 1, other_has_hard_social)
     if not row then
         return r2c("PBGuildRerollMissionRspCmd", { code = ErrorCode.GuildMissionRerollInvalid }, req)
     end
@@ -1216,17 +1501,27 @@ function GuildProxy.PBGuildClaimMissionReqCmd(req)
     if not row then
         return r2c("PBGuildClaimMissionRspCmd", { code = ErrorCode.OperationNotPermit }, req)
     end
-    local res = call_guild("Guild.AddMissionFund", context.uid, row.reward_guild_fund or 0, row.reward_contribute or 0)
+    local final_contrib = row.reward_contribute or 0
+    local fortune_used = false
+    if get_today_fortune_id() == 4 then
+        -- 香火鼎盛: 每日差事贡献 +30%
+        final_contrib = math.floor(final_contrib * 1.30 + 0.5)
+        fortune_used = true
+    end
+    local res = call_guild("Guild.AddMissionFund", context.uid, row.reward_guild_fund or 0, final_contrib)
     if not res or res.code ~= ErrorCode.None then
         return r2c("PBGuildClaimMissionRspCmd", res or { code = ErrorCode.ServerInternalError }, req)
+    end
+    if fortune_used then
+        lock_divination_if_active()
     end
     target_m.state = 2
     add_week_active(25)
     mark_ext_dirty()
-    add_guild_contribute(row.reward_contribute or 0, "guild_daily_mission", false)
+    add_guild_contribute(final_contrib, "guild_daily_mission", false)
     return r2c("PBGuildClaimMissionRspCmd", {
         code = ErrorCode.None,
-        add_contrib = row.reward_contribute or 0,
+        add_contrib = final_contrib,
         new_fund = res.new_fund or 0,
         new_reserve_fund = res.new_reserve_fund or 0,
     }, req)
@@ -1270,6 +1565,10 @@ function GuildProxy.PBGuildShopGetListReqCmd(req)
     local meta = call_guild("Guild.GetShopMeta")
     local treasure_lv = (meta and meta.treasure_lv) or 1
     local discount_bp = math.max(0, math.min(5000, (meta and meta.discount_bp) or 0))
+    if get_today_fortune_id() == 3 then
+        -- 百宝惠民: 百宝阁可折商品享 85 折 (-1500 bp)
+        discount_bp = math.max(0, math.min(5000, discount_bp + 1500))
+    end
     local quota_tier = (meta and meta.quota_tier) or 0
     if meta and meta.code and meta.code ~= ErrorCode.None then
         return r2c("PBGuildShopGetListRspCmd", { code = meta.code }, req)
@@ -1280,7 +1579,7 @@ function GuildProxy.PBGuildShopGetListReqCmd(req)
         if type(row) == "table" and row.shelf_type == shelf_type then
             local tbl, max_quota = get_shop_quota_table_and_max(row, quota_tier)
             local real_price = (row.allow_discount == 1)
-                and math.floor((row.default_price or 0) * (10000 - discount_bp) / 10000)
+                and math.max(1, math.floor((row.default_price or 0) * (10000 - discount_bp) / 10000))
                 or (row.default_price or 0)
             items[#items + 1] = {
                 cfg_id = id,
@@ -1318,6 +1617,11 @@ function GuildProxy.PBGuildShopBuyReqCmd(req)
     end
     local treasure_lv = (meta and meta.treasure_lv) or 1
     local discount_bp = math.max(0, math.min(5000, (meta and meta.discount_bp) or 0))
+    local fortune_discounted = false
+    if get_today_fortune_id() == 3 and row.allow_discount == 1 then
+        discount_bp = math.max(0, math.min(5000, discount_bp + 1500))
+        fortune_discounted = true
+    end
     local quota_tier = (meta and meta.quota_tier) or 0
     if treasure_lv < (row.unlock_building_lv or 1) then
         return r2c("PBGuildShopBuyRspCmd", { code = ErrorCode.GuildShopBuildingLocked }, req)
@@ -1340,7 +1644,7 @@ function GuildProxy.PBGuildShopBuyReqCmd(req)
     end
 
     local unit_price = (row.allow_discount == 1)
-        and math.floor((row.default_price or 0) * (10000 - discount_bp) / 10000)
+        and math.max(1, math.floor((row.default_price or 0) * (10000 - discount_bp) / 10000))
         or (row.default_price or 0)
     local total_cost = unit_price * count
     local cost_coin_id = row.cost_coin_id or COIN_CONTRIB
@@ -1355,7 +1659,8 @@ function GuildProxy.PBGuildShopBuyReqCmd(req)
         return r2c("PBGuildShopBuyRspCmd", { code = pay_code }, req)
     end
 
-    -- 发放强制绑定奖励
+    -- 发放强制绑定奖励（永久称号/头像框外观商品直接解锁至玩家图鉴，避免道具卡沉底无法直接穿戴）
+    local direct_skin_cfg = (row.reward_type == 2) and (GameCfg.Item and GameCfg.Item[row.reward_id]) or nil
     if row.reward_type == 1 then
         local add_code = scripts.Bag.DealCoins({
             [row.reward_id] = { coin_id = row.reward_id, coin_count = (row.reward_num or 1) * count },
@@ -1364,9 +1669,28 @@ function GuildProxy.PBGuildShopBuyReqCmd(req)
             scripts.Bag.RollBackWithChange(change_log)
             return r2c("PBGuildShopBuyRspCmd", { code = ErrorCode.GuildShopCoinCapReached }, req)
         end
+    elseif row.quota_type == 2 and direct_skin_cfg and direct_skin_cfg.use_type == 1 and (direct_skin_cfg.use_skin or 0) > 0
+        and scripts.ItemImage and scripts.ItemImage.AddItemImage then
+        if scripts.ItemImage.CheckImageValid and scripts.ItemImage.CheckImageValid(direct_skin_cfg.use_skin) then
+            scripts.Bag.RollBackWithChange(change_log)
+            return r2c("PBGuildShopBuyRspCmd", { code = ErrorCode.GuildShopQuotaExceeded }, req)
+        end
+        local change_image_ids = {}
+        local unlock_code = scripts.ItemImage.AddItemImage(direct_skin_cfg.use_skin, change_image_ids, true)
+        if unlock_code ~= ErrorCode.None then
+            scripts.Bag.RollBackWithChange(change_log)
+            return r2c("PBGuildShopBuyRspCmd", { code = unlock_code }, req)
+        end
+        if scripts.ItemImage.SaveAndSync and #change_image_ids > 0 then
+            scripts.ItemImage.SaveAndSync(change_image_ids)
+        end
     else
         local si, ui, sc = {}, {}, {}
-        ItemDefine.GetItemDataFromIdCount({ { id = row.reward_id, count = (row.reward_num or 1) * count } }, {}, si, ui, sc)
+        local ok_build = ItemDefine.GetItemDataFromIdCount({ { id = row.reward_id, count = (row.reward_num or 1) * count } }, {}, si, ui, sc)
+        if ok_build == false or (table.size(si) + table.size(ui) + table.size(sc)) == 0 then
+            scripts.Bag.RollBackWithChange(change_log)
+            return r2c("PBGuildShopBuyRspCmd", { code = ErrorCode.ConfigError or ErrorCode.ServerInternalError }, req)
+        end
         local add_code = scripts.Bag.AddItems(BagDef.BagType.Cangku, si, ui, change_log)
         if add_code ~= ErrorCode.None then
             scripts.Bag.RollBackWithChange(change_log)
@@ -1375,6 +1699,9 @@ function GuildProxy.PBGuildShopBuyReqCmd(req)
     end
 
     quota_tbl[cfg_id] = bought + count
+    if fortune_discounted then
+        lock_divination_if_active()
+    end
     mark_ext_dirty()
     scripts.Bag.SaveAndLog(change_log, ItemDef.ChangeReason.GuildShopBuy, false)
     return r2c("PBGuildShopBuyRspCmd", {
@@ -1449,48 +1776,10 @@ function GuildProxy.PBGuildBossGetRankReqCmd(req)
 end
 
 function GuildProxy.PBGuildBossClaimMilestoneReqCmd(req)
-    check_resets()
-    local attr = get_user_attr()
-    local gid = (attr and attr.guild_id) or 0
-    if gid == 0 then
-        return r2c("PBGuildBossClaimMilestoneRspCmd", { code = ErrorCode.GuildNotInGuild }, req)
-    end
-    -- Q23-A: 换宗后需本周归属宗门匹配且在本宗参与过讨伐
-    if (guild_ext.week_bind_guild_id or 0) ~= gid or not guild_ext.boss_joined_this_week then
-        return r2c("PBGuildBossClaimMilestoneRspCmd", { code = ErrorCode.GuildBossMilestoneNoJoin }, req)
-    end
-    local mid = req.msg.milestone_id
-    local mcfg = GameCfg.GuildBossMilestoneConfig and GameCfg.GuildBossMilestoneConfig[mid]
-    if not mcfg then
-        return r2c("PBGuildBossClaimMilestoneRspCmd", { code = ErrorCode.GuildBossMilestoneLocked }, req)
-    end
-    local bit = 1 << (mid - 1)
-    if ((guild_ext.boss_milestone_mask or 0) & bit) ~= 0 then
-        return r2c("PBGuildBossClaimMilestoneRspCmd", { code = ErrorCode.GuildBossMilestoneClaimed }, req)
-    end
-    local ctx = call_guild("Guild.GetBossMilestoneContext")
-    if not ctx or ctx.code ~= ErrorCode.None then
-        return r2c("PBGuildBossClaimMilestoneRspCmd", { code = (ctx and ctx.code) or ErrorCode.GuildNotExist }, req)
-    end
-    local req_tower_lv = (mcfg.unlock_tower_lv or 0)
-    if req_tower_lv > 0 and (ctx.demon_tower_lv or 1) < req_tower_lv then
-        return r2c("PBGuildBossClaimMilestoneRspCmd", { code = ErrorCode.GuildBossMilestoneLocked }, req)
-    end
-    local score_steps = { 80000, 200000, 360000, 560000 }
-    local need_score = (ctx.max_members or 30) * (score_steps[mid] or 80000)
-    if (ctx.guild_week_score or 0) < need_score and (ctx.guild_week_breaks or 0) < math.ceil((ctx.max_members or 30) * (mcfg.breaks_per_cap_x100 or 100) / 100) then
-        return r2c("PBGuildBossClaimMilestoneRspCmd", { code = ErrorCode.GuildBossMilestoneLocked }, req)
-    end
-
-    -- 先置位防重入，再发奖 (贡献 + 全皮肤碎片自选礼包入仓，满仓走邮件)
-    guild_ext.boss_milestone_mask = (guild_ext.boss_milestone_mask or 0) | bit
-    mark_ext_dirty()
-    add_guild_contribute(mcfg.reward_contribute or 0, "guild_boss_milestone", false)
-    local box_cnt = ({ 1, 2, 3, 5 })[mid] or 1
-    grant_guild_rewards_or_mail({ { id = 354054, count = box_cnt } }, {}, ItemDef.ChangeReason.GuildReward)
+    -- V11.2 / GDD §4.1: 旧版全宗破盾里程碑已废除（讨伐奖励已统一收归个人每日四档补差与全服百分比周榜）
     return r2c("PBGuildBossClaimMilestoneRspCmd", {
-        code = ErrorCode.None,
-        new_mask = guild_ext.boss_milestone_mask,
+        code = ErrorCode.OperationNotPermit,
+        error = "V11.2 boss milestone deprecated",
     }, req)
 end
 
@@ -1588,7 +1877,9 @@ function GuildProxy.OnGuildBossSettle(settle_info)
         if (guild_ext.week_bind_guild_id or 0) == 0 then
             guild_ext.week_bind_guild_id = gid
         end
-        call_guild("Guild.ReportBossProgress", context.uid, delta_breaks, delta_score)
+        local qualified_tier1 = ((guild_ext.boss_claimed_tier_today or 0) >= 1)
+        call_guild("Guild.ReportBossProgress", context.uid, delta_breaks, delta_score,
+            guild_ext.boss_best_score_today or 0, guild_ext.boss_attempts_today or 0, qualified_tier1)
     end
 
     -- V11.2 修复无限刷周活跃漏洞: 仅每日首次有效讨伐发放 +15 周活跃
@@ -1617,7 +1908,7 @@ function GuildProxy.PBGuildClaimSupplyReqCmd(req)
     if guild_ext.supply_claimed_today then
         return r2c("PBGuildClaimSupplyRspCmd", { code = ErrorCode.OperationNotPermit }, req)
     end
-    local res = call_guild("Guild.ClaimSupply", context.uid, 1)
+    local res = call_guild("Guild.ClaimSupply", context.uid)
     if not res or res.code ~= ErrorCode.None then
         return r2c("PBGuildClaimSupplyRspCmd", res or { code = ErrorCode.ServerInternalError }, req)
     end
@@ -1668,18 +1959,44 @@ function GuildProxy.PBGuildClaimTeamAssistReqCmd(req)
     local juyi_cfg = GuildDef.GetBuildingCfg(3, juyi_lv)
     local daily_limit = (juyi_cfg and juyi_cfg.param1) or 3
     local stones_each = (juyi_cfg and juyi_cfg.param2) or 2000
+    local contrib_each = (juyi_cfg and juyi_cfg.param3) or 30
     if used >= daily_limit then
         return r2c("PBGuildClaimTeamAssistRspCmd", { code = ErrorCode.OperationNotPermit }, req)
     end
+
+    local fortune_id = get_today_fortune_id()
+    local fortune_used = false
+    if fortune_id == 1 then
+        -- 聚义生财: 聚义堂双强化石 ×2
+        stones_each = stones_each * 2
+        fortune_used = true
+    elseif fortune_id == 9 then
+        -- 破财引福: 聚义堂双强化石 +50%
+        stones_each = math.floor(stones_each * 1.50 + 0.5)
+        fortune_used = true
+    elseif fortune_id == 11 then
+        -- 紫气东来: 聚义堂双强化石 ×2，贡献 +20%
+        stones_each = stones_each * 2
+        contrib_each = math.floor(contrib_each * 1.20 + 0.5)
+        fortune_used = true
+    end
+
     guild_ext.team_assist_cnt_today = used + 1
+    if fortune_used then
+        lock_divination_if_active()
+    end
     mark_ext_dirty()
-    add_coins({ [COIN_ENHANCE] = stones_each }, ItemDef.ChangeReason.GuildReward)
-    add_guild_contribute(30, "guild_team_assist", false)
+    -- 同时发放等额法器强化石 (Coin 36) 与八卦强化石 (Coin 37)
+    add_coins({
+        [COIN_ENHANCE] = stones_each,
+        [COIN_BAGUA_ENHANCE] = stones_each,
+    }, ItemDef.ChangeReason.GuildReward)
+    add_guild_contribute(contrib_each, "guild_team_assist", false)
     return r2c("PBGuildClaimTeamAssistRspCmd", {
         code = ErrorCode.None,
         claimed_cnt = guild_ext.team_assist_cnt_today,
         add_stones = stones_each,
-        add_contrib = 30,
+        add_contrib = contrib_each,
     }, req)
 end
 
@@ -1687,9 +2004,10 @@ local function find_cangku_antique(target_cfg_id, target_uniq_id)
     local bagdata = scripts.UserModel and scripts.UserModel.GetBagData and scripts.UserModel.GetBagData()
     local cangku = bagdata and bagdata[BagDef.BagType.Cangku]
     if not cangku or not cangku.items then
-        return nil, nil, nil
+        return nil, nil, nil, false, nil
     end
     local locks = cangku.uniq_item_lock or {}
+    -- 1) 优先匹配未锁定、非赝品且剩余可鉴定次数 > 0 的唯一古董 (625000..629999)
     for pos, it in pairs(cangku.items) do
         local ci = it and it.common_info
         local ant = it and it.special_info and it.special_info.antique_item
@@ -1701,18 +2019,35 @@ local function find_cangku_antique(target_cfg_id, target_uniq_id)
             and GameCfg.AntiqueItem and GameCfg.AntiqueItem[cid] then
             if target_uniq_id > 0 then
                 if uid == target_uniq_id and (target_cfg_id <= 0 or cid == target_cfg_id) then
-                    return pos, cid, uid
+                    return pos, cid, uid, false, cid
                 end
             elseif target_cfg_id > 0 then
                 if cid == target_cfg_id then
-                    return pos, cid, uid
+                    return pos, cid, uid, false, cid
                 end
             else
-                return pos, cid, uid
+                return pos, cid, uid, false, cid
             end
         end
     end
-    return nil, nil, nil
+    -- 2) 兼容未开光堆叠古董 (77000..82000)，通过 LightConvert 映射真实古董 ID
+    if target_uniq_id <= 0 then
+        for pos, it in pairs(cangku.items) do
+            local ci = it and it.common_info
+            local cid = ci and ci.config_id or 0
+            local cnt = ci and ci.item_count or 0
+            if cid >= ItemDefine.StackAntique.start and cid <= ItemDefine.StackAntique.End and cnt > 0 then
+                if target_cfg_id <= 0 or cid == target_cfg_id then
+                    local lc = GameCfg.LightConvert and GameCfg.LightConvert[cid]
+                    local real_cid = lc and lc.getid or 0
+                    if real_cid > 0 and GameCfg.AntiqueItem and GameCfg.AntiqueItem[real_cid] then
+                        return pos, cid, 0, true, real_cid
+                    end
+                end
+            end
+        end
+    end
+    return nil, nil, nil, false, nil
 end
 
 local function set_cangku_uniq_lock(uniq_id, locked)
@@ -1740,26 +2075,86 @@ function GuildProxy.PBGuildAppraisePutReqCmd(req)
     end
     local req_cfg_id = math.floor(tonumber(req.msg.item_cfg_id) or 0)
     local req_uniq_id = math.floor(tonumber(req.msg.item_uniq_id) or 0)
-    -- 严格校验仓库内真实存在、未锁定、非赝品且剩余可鉴定次数 > 0 的古董，杜绝伪造 ID 刷贡献/洗价
-    local pos, item_cfg_id, item_uniq_id = find_cangku_antique(req_cfg_id, req_uniq_id)
-    if not pos or not item_cfg_id or not item_uniq_id then
+    local pos, found_cfg_id, item_uniq_id, is_stack, real_cfg_id = find_cangku_antique(req_cfg_id, req_uniq_id)
+    if not pos or not found_cfg_id or not real_cfg_id then
         return r2c("PBGuildAppraisePutRspCmd", { code = ErrorCode.ItemNotEnough or ErrorCode.OperationNotPermit }, req)
     end
-    local prepaid_fee = 5000
+
+    local buildings = call_guild("Guild.GetBuildingLevels")
+    local app_lv = (buildings and buildings[4]) or 1
+    local fortune_id = get_today_fortune_id()
+    local prepaid_fee = calc_appraise_coin_fee(real_cfg_id, app_lv, fortune_id)
+    local owner_fake_cut_bonus = (fortune_id == 2) and 10 or 0
+
+    -- 先校验古董额外鉴定材料与灵币余额，避免堆叠古董转换后因余额不足无法无损回退
+    local a_cfg = GameCfg.AntiqueItem and GameCfg.AntiqueItem[real_cfg_id]
+    local cost_items = {}
+    local raw_coins = {}
+    if a_cfg and a_cfg.identifycost then
+        ItemDefine.GetItemsFromCfg(a_cfg.identifycost, 1, true, cost_items, raw_coins)
+    end
+    if table.size(cost_items) > 0 then
+        local ic = scripts.Bag.CheckItemsEnough(BagDef.BagType.Cangku, cost_items, {})
+        if ic ~= ErrorCode.None then
+            return r2c("PBGuildAppraisePutRspCmd", { code = ic }, req)
+        end
+    end
     if scripts.Bag.GetCoinCount(COIN_LINGBI) < prepaid_fee then
         return r2c("PBGuildAppraisePutRspCmd", { code = ErrorCode.CoinNotEnough }, req)
     end
-    local pay_code, change_log = add_coins({ [COIN_LINGBI] = -prepaid_fee }, ItemDef.ChangeReason.GuildAppraisePut)
+
+    -- 若玩家选择的是未开光堆叠古董，先在仓库内原子拆分转化为 1 件唯一古董再上锁寄放
+    local item_cfg_id = real_cfg_id
+    if is_stack then
+        local conv_err, conv_log = scripts.Bag.GetSpecialItemFromCommonItem(BagDef.BagType.Cangku, pos, found_cfg_id)
+        if conv_err ~= ErrorCode.None then
+            return r2c("PBGuildAppraisePutRspCmd", { code = conv_err }, req)
+        end
+        local new_pos = nil
+        if conv_log and conv_log[BagDef.BagType.Cangku] then
+            for lpos, old_it in pairs(conv_log[BagDef.BagType.Cangku]) do
+                if table.size(old_it) == 0 then
+                    new_pos = lpos
+                    break
+                end
+            end
+        end
+        if conv_log and table.size(conv_log) > 0 then
+            scripts.Bag.SaveAndLog(conv_log, ItemDef.ChangeReason.GuildAppraisePut, false)
+        end
+        local m_err, new_item = scripts.Bag.MutOneItemData(BagDef.BagType.Cangku, new_pos or pos)
+        if m_err ~= ErrorCode.None or not new_item or not new_item.common_info or (new_item.common_info.uniqid or 0) <= 0 then
+            return r2c("PBGuildAppraisePutRspCmd", { code = ErrorCode.ServerInternalError }, req)
+        end
+        item_cfg_id = new_item.common_info.config_id
+        item_uniq_id = new_item.common_info.uniqid
+    end
+
+    local change_log = {}
+    if table.size(cost_items) > 0 then
+        local del_c = scripts.Bag.DelItems(BagDef.BagType.Cangku, cost_items, {}, change_log)
+        if del_c ~= ErrorCode.None then
+            scripts.Bag.RollBackWithChange(change_log)
+            return r2c("PBGuildAppraisePutRspCmd", { code = del_c }, req)
+        end
+    end
+    local pay_code = scripts.Bag.DealCoins({ [COIN_LINGBI] = { coin_id = COIN_LINGBI, coin_count = -prepaid_fee } }, change_log, false)
     if pay_code ~= ErrorCode.None then
+        scripts.Bag.RollBackWithChange(change_log)
         return r2c("PBGuildAppraisePutRspCmd", { code = pay_code }, req)
     end
+    scripts.Bag.SaveAndLog(change_log, ItemDef.ChangeReason.GuildAppraisePut, false)
+
     set_cangku_uniq_lock(item_uniq_id, true)
-    local res = call_guild("Guild.AppraisePut", context.uid, attr.nick_name or "", item_cfg_id, item_uniq_id, prepaid_fee)
+    local res = call_guild("Guild.AppraisePut", context.uid, attr.nick_name or "", item_cfg_id, item_uniq_id, prepaid_fee, owner_fake_cut_bonus)
     if not res or res.code ~= ErrorCode.None then
         set_cangku_uniq_lock(item_uniq_id, false)
         scripts.Bag.RollBackWithChange(change_log)
         scripts.Bag.SaveAndLog(change_log, ItemDef.ChangeReason.GuildAppraisePut, false)
         return r2c("PBGuildAppraisePutRspCmd", res or { code = ErrorCode.ServerInternalError }, req)
+    end
+    if fortune_id == 2 or fortune_id == 9 then
+        lock_divination_if_active()
     end
     return r2c("PBGuildAppraisePutRspCmd", { code = ErrorCode.None, item = res.item }, req)
 end
@@ -1770,12 +2165,23 @@ function GuildProxy.PBGuildAppraiseHelpReqCmd(req)
     if (attr.guild_id or 0) == 0 then
         return r2c("PBGuildAppraiseHelpRspCmd", { code = ErrorCode.GuildNotInGuild }, req)
     end
-    local res = call_guild("Guild.AppraiseHelp", context.uid, attr.nick_name or "", req.msg.shelf_id or 0)
+    local fortune_id = get_today_fortune_id()
+    local extra_help_cap = (fortune_id == 6) and 2 or 0
+    local res = call_guild("Guild.AppraiseHelp", context.uid, attr.nick_name or "", req.msg.shelf_id or 0, extra_help_cap)
     if not res or res.code ~= ErrorCode.None then
         return r2c("PBGuildAppraiseHelpRspCmd", res or { code = ErrorCode.ServerInternalError }, req)
     end
-    local add_c = res.add_contrib or 20
-    add_guild_contribute(add_c, "guild_appraise_help", false)
+    local add_c = res.add_contrib or 0
+    if fortune_id == 6 then
+        -- 妙手掌眼: 帮鉴贡献 ×2 (同物主日限前 3 次有效)，帮鉴上限 +2 次
+        if add_c > 0 then
+            add_c = add_c * 2
+        end
+        lock_divination_if_active()
+    end
+    if add_c > 0 then
+        add_guild_contribute(add_c, "guild_appraise_help", false)
+    end
     GuildProxy.OnGuildMissionProgress(99, 1)
     return r2c("PBGuildAppraiseHelpRspCmd", {
         code = ErrorCode.None,
@@ -1792,6 +2198,9 @@ function GuildProxy.PBGuildAppraiseTakeReqCmd(req)
         return r2c("PBGuildAppraiseTakeRspCmd", res or { code = ErrorCode.ServerInternalError }, req)
     end
     set_cangku_uniq_lock(res.item_uniq_id or 0, false)
+    local rsp_is_fake = false
+    local rsp_final_price = 0
+    local rsp_real_id = res.item_cfg_id or 0
     if (res.refund_fee or 0) > 0 then
         add_coins({ [COIN_LINGBI] = res.refund_fee }, ItemDef.ChangeReason.GuildAppraiseTake)
     elseif not is_withdraw then
@@ -1816,7 +2225,7 @@ function GuildProxy.PBGuildAppraiseTakeReqCmd(req)
                 ant.remain_identify_num = math.max(0, ant.remain_identify_num - 1)
                 -- 鉴宝斋掌眼降低赝品率 (真品率按 fake_cut_pct 比例提升，封顶 9800/10000)
                 local base_true = tonumber(a_cfg.trueprobability) or 7000
-                local fake_cut_pct = math.max(0, math.min(50, res.fake_cut_pct or 0))
+                local fake_cut_pct = math.max(0, math.min(60, res.fake_cut_pct or 0))
                 local boosted_true = math.min(9800, base_true + math.floor((10000 - base_true) * fake_cut_pct / 100))
                 local _, is_succ = scripts.Bag.RandomSucc(boosted_true)
                 local cur_price = (ant.price and ant.price.coin_count) or 0
@@ -1910,8 +2319,38 @@ function GuildProxy.PBGuildAppraiseTakeReqCmd(req)
                     end
                     pcall(scripts.Mission.TriggerConditionList, conds, nil, true)
                 end
-                -- 红古董(quality=5)鉴定完成且为真品时，同步计入古董排行榜并触发全服系统频道喜报
                 local final_price = (ant.price and ant.price.coin_count) or 0
+                rsp_is_fake = ((ant.is_fake or 0) == 1)
+                rsp_final_price = final_price
+                rsp_real_id = item_data.common_info.config_id or rsp_real_id
+
+                -- 成品取回（或鉴出真伪结果）自动向 [宗门] 频道发送可点击查看的藏品卡片广播
+                local attr = get_user_attr()
+                local gid = (attr and attr.guild_id) or 0
+                if gid > 0 then
+                    local owner_nick = ((attr and attr.nick_name) or "同门"):gsub("|", " "):gsub("<", "＜"):gsub(">", "＞")
+                    local helper_nick = (res.helper_name or "同门"):gsub("|", " "):gsub("<", "＜"):gsub(">", "＞")
+                    local msg_attach = ChatLogic.EncodeChatItemAttach(item_data)
+                    local result_txt
+                    if rsp_is_fake then
+                        result_txt = string.format("【鉴宝斋】经 %s 掌眼，%s 的藏品 <Item id=\"0\"></> 惜为赝品（残值 %d 灵币）。",
+                            helper_nick, owner_nick, final_price)
+                    elseif (ant.remain_identify_num or 0) <= 0 then
+                        result_txt = string.format("【鉴宝斋】紫气盈斋！经 %s 慧眼掌鉴，%s 的成品真品 <Item id=\"0\"></> 估值达 %d 灵币！",
+                            helper_nick, owner_nick, final_price)
+                    else
+                        result_txt = string.format("【鉴宝斋】经 %s 掌眼，%s 的藏品 <Item id=\"0\"></> 鉴为真迹（当前估值 %d 灵币）。",
+                            helper_nick, owner_nick, final_price)
+                    end
+                    pcall(ChatLogic.SendMsgToGuild, gid, result_txt, msg_attach, {
+                        uid = context.uid,
+                        name = attr.nick_name or "鉴宝斋",
+                        head_icon = attr.head_icon or 0,
+                        head_frame = attr.head_frame or 0,
+                    })
+                end
+
+                -- 红古董(quality=5)鉴定完成且为真品时，同步计入古董排行榜并触发全服系统频道喜报
                 if (ant.is_fake or 0) ~= 1 and (ant.remain_identify_num or 0) <= 0 and a_cfg.quality == 5 and final_price > 0 then
                     if scripts.Rank and scripts.Rank.OnAntiqueAppraised then
                         pcall(scripts.Rank.OnAntiqueAppraised, res.item_cfg_id, final_price)
@@ -1926,6 +2365,9 @@ function GuildProxy.PBGuildAppraiseTakeReqCmd(req)
     return r2c("PBGuildAppraiseTakeRspCmd", {
         code = ErrorCode.None,
         refund_fee = res.refund_fee or 0,
+        is_fake = rsp_is_fake,
+        final_price = rsp_final_price,
+        real_antique_id = rsp_real_id,
     }, req)
 end
 
@@ -1937,31 +2379,43 @@ function GuildProxy.PBGuildDivinationDrawReqCmd(req)
     end
     local is_reroll = req.msg.is_reroll and true or false
     local free_used = guild_ext.divination_free_used or 0
+    local free_reroll_used = guild_ext.divination_free_reroll_used or 0
     local paid_used = guild_ext.divination_paid_used or 0
+    local use_free_reroll = false
     local change_log = nil
     if not is_reroll then
         if free_used >= 1 then
             return r2c("PBGuildDivinationDrawRspCmd", { code = ErrorCode.OperationNotPermit }, req)
         end
     else
+        -- 触发任意签运收益后今日定签锁定，严禁重卜套利
+        if free_used < 1 or guild_ext.divination_locked then
+            return r2c("PBGuildDivinationDrawRspCmd", { code = ErrorCode.OperationNotPermit }, req)
+        end
         local buildings = call_guild("Guild.GetBuildingLevels")
         local div_lv = (buildings and buildings[5]) or 1
         local div_cfg = GuildDef.GetBuildingCfg(5, div_lv)
-        local max_rerolls = (div_cfg and div_cfg.param2) or 1
-        if paid_used >= max_rerolls then
+        -- 建筑 param2 提供每日免费改命次数 (Lv.1~4=0, Lv.5~9=1, Lv.10~19=2, Lv.20=3)，独立于每日 3 次付费焚香重卜
+        local free_reroll_cap = math.max(0, (div_cfg and div_cfg.param2) or 0)
+        local paid_reroll_cap = 3
+        if free_reroll_used < free_reroll_cap then
+            use_free_reroll = true
+        elseif paid_used < paid_reroll_cap then
+            local reroll_cost = 50
+            if scripts.Bag.GetCoinCount(COIN_CONTRIB) < reroll_cost then
+                return r2c("PBGuildDivinationDrawRspCmd", { code = ErrorCode.CoinNotEnough }, req)
+            end
+            local pay_code
+            pay_code, change_log = add_coins({ [COIN_CONTRIB] = -reroll_cost }, ItemDef.ChangeReason.GuildDivination)
+            if pay_code ~= ErrorCode.None then
+                return r2c("PBGuildDivinationDrawRspCmd", { code = pay_code }, req)
+            end
+        else
             return r2c("PBGuildDivinationDrawRspCmd", { code = ErrorCode.OperationNotPermit }, req)
         end
-        local reroll_cost = 50
-        if scripts.Bag.GetCoinCount(COIN_CONTRIB) < reroll_cost then
-            return r2c("PBGuildDivinationDrawRspCmd", { code = ErrorCode.CoinNotEnough }, req)
-        end
-        local pay_code
-        pay_code, change_log = add_coins({ [COIN_CONTRIB] = -reroll_cost }, ItemDef.ChangeReason.GuildDivination)
-        if pay_code ~= ErrorCode.None then
-            return r2c("PBGuildDivinationDrawRspCmd", { code = pay_code }, req)
-        end
     end
-    local res = call_guild("Guild.DivinationDraw", context.uid, attr.nick_name or "", is_reroll)
+    local prev_fid = guild_ext.divination_fortune_id or 0
+    local res = call_guild("Guild.DivinationDraw", context.uid, attr.nick_name or "", is_reroll, prev_fid)
     if not res or res.code ~= ErrorCode.None then
         if change_log then
             scripts.Bag.RollBackWithChange(change_log)
@@ -1972,14 +2426,29 @@ function GuildProxy.PBGuildDivinationDrawReqCmd(req)
     if not is_reroll then
         guild_ext.divination_free_used = free_used + 1
         GuildProxy.OnGuildMissionProgress(98, 1)
+    elseif use_free_reroll then
+        guild_ext.divination_free_reroll_used = free_reroll_used + 1
     else
         guild_ext.divination_paid_used = paid_used + 1
+    end
+
+    local fid = res.fortune_id or 1
+    guild_ext.divination_fortune_id = fid
+    -- 中签即时签礼 (#7 平安顺遂 -> 354023×3 + 50贡; #8 小有进账 -> 354021×3 + 50贡)，日限 1 次并立即定签锁定
+    if (fid == 7 or fid == 8) and not guild_ext.divination_instant_claimed then
+        guild_ext.divination_instant_claimed = true
+        guild_ext.divination_locked = true
+        local dcfg = GameCfg.GuildDivinationConfig and GameCfg.GuildDivinationConfig[fid]
+        local gift_id = (dcfg and dcfg.param1) or ((fid == 7) and 354023 or 354021)
+        local gift_cnt = (dcfg and dcfg.param2) or 3
+        grant_guild_rewards_or_mail({ { id = gift_id, count = gift_cnt } }, {}, ItemDef.ChangeReason.GuildDivination)
+        add_guild_contribute(50, "guild_divination_instant", false)
     end
     mark_ext_dirty()
     return r2c("PBGuildDivinationDrawRspCmd", {
         code = ErrorCode.None,
-        fortune_id = res.fortune_id or 1,
-        locked = false,
+        fortune_id = fid,
+        locked = guild_ext.divination_locked and true or false,
         free_used = guild_ext.divination_free_used or 0,
         paid_used = guild_ext.divination_paid_used or 0,
         resonance_pts = res.resonance_pts or 0,
@@ -2018,7 +2487,8 @@ function GuildProxy.PBGuildDivinationClaimResonanceReqCmd(req)
         return r2c("PBGuildDivinationClaimResonanceRspCmd", { code = ErrorCode.GuildNotInGuild }, req)
     end
     local idx = math.floor(tonumber(req.msg.milestone_idx) or 0)
-    if idx < 0 or idx > 2 then
+    -- idx 0..2: 全宗气运共鸣三档 (15/35/60); idx 3: 本人获满 3 炷香「福星散财礼」(+40贡献)
+    if idx < 0 or idx > 3 then
         return r2c("PBGuildDivinationClaimResonanceRspCmd", { code = ErrorCode.OperationNotPermit }, req)
     end
     local bit = 1 << idx
@@ -2026,15 +2496,42 @@ function GuildProxy.PBGuildDivinationClaimResonanceReqCmd(req)
     if (mask & bit) ~= 0 then
         return r2c("PBGuildDivinationClaimResonanceRspCmd", { code = ErrorCode.OperationNotPermit }, req)
     end
-    local need_pts = ({ [0] = 60, [1] = 150, [2] = 300 })[idx] or 60
-    local res = call_guild("Guild.GetDivinationResonance")
-    if not res or res.code ~= ErrorCode.None or (res.resonance_pts or 0) < need_pts then
+    local res = call_guild("Guild.GetDivinationResonance", context.uid)
+    if not res or res.code ~= ErrorCode.None then
+        return r2c("PBGuildDivinationClaimResonanceRspCmd", { code = ErrorCode.OperationNotPermit }, req)
+    end
+
+    if idx == 3 then
+        if guild_ext.divination_lucky_gift_claimed or (res.self_incense_likes or 0) < 3 then
+            return r2c("PBGuildDivinationClaimResonanceRspCmd", { code = ErrorCode.OperationNotPermit }, req)
+        end
+        guild_ext.divination_lucky_gift_claimed = true
+        guild_ext.divination_resonance_mask = mask | bit
+        mark_ext_dirty()
+        add_guild_contribute(40, "guild_divination_lucky_gift", false)
+        return r2c("PBGuildDivinationClaimResonanceRspCmd", {
+            code = ErrorCode.None,
+            new_mask = guild_ext.divination_resonance_mask,
+        }, req)
+    end
+
+    -- 对齐 GDD §3.3.1: 15分 -> +30贡献 | 35分 -> 双强化石各1000 | 60分 -> 随机古董礼包354019×1
+    local need_pts = ({ [0] = 15, [1] = 35, [2] = 60 })[idx] or 15
+    if (res.resonance_pts or 0) < need_pts then
         return r2c("PBGuildDivinationClaimResonanceRspCmd", { code = ErrorCode.OperationNotPermit }, req)
     end
     guild_ext.divination_resonance_mask = mask | bit
     mark_ext_dirty()
-    local reward_c = ({ [0] = 30, [1] = 60, [2] = 120 })[idx] or 30
-    add_guild_contribute(reward_c, "guild_divination_resonance", false)
+    if idx == 0 then
+        add_guild_contribute(30, "guild_divination_resonance", false)
+    elseif idx == 1 then
+        add_coins({
+            [COIN_ENHANCE] = 1000,
+            [COIN_BAGUA_ENHANCE] = 1000,
+        }, ItemDef.ChangeReason.GuildDivination)
+    elseif idx == 2 then
+        grant_guild_rewards_or_mail({ { id = 354019, count = 1 } }, {}, ItemDef.ChangeReason.GuildDivination)
+    end
     return r2c("PBGuildDivinationClaimResonanceRspCmd", {
         code = ErrorCode.None,
         new_mask = guild_ext.divination_resonance_mask,

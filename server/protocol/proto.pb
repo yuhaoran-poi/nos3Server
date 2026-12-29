@@ -2544,7 +2544,7 @@ difficulty
 error (	Rerror!
 test_bag (2.PBBagRtestBag(
 	test_item (2.PBItemDataRtestItembproto3
-µò
+‚≥
 guild.proto
 item.proto"±
 PBGuildSimpleInfo
@@ -2566,7 +2566,71 @@ badge_char (	R	badgeChar
 	join_mode (RjoinMode
 	min_level (RminLevel$
 badge_frame_id (RbadgeFrameId%
-recruit_notice (	RrecruitNotice"É
+recruit_notice (	RrecruitNotice"ü
+PBGuildAppraiseShelfItem
+shelf_id (RshelfId
+	owner_uid (RownerUid
+
+owner_name (	R	ownerName
+item_cfg_id (R	itemCfgId 
+item_uniq_id (R
+itemUniqId
+
+remain_num (R	remainNum
+prepaid_fee (R
+prepaidFee
+status (Rstatus
+is_fake	 (RisFake
+helper_name
+ (	R
+helperName
+final_price (R
+finalPrice 
+fake_cut_pct (R
+fakeCutPct
+put_ts (RputTs"L
+PBGuildAppraiseOwnerHelpCnt
+	owner_uid (RownerUid
+cnt (Rcnt"u
+PBGuildAppraiseHelpUserDB
+	total_cnt (RtotalCnt;
+
+owner_cnts (2.PBGuildAppraiseOwnerHelpCntR	ownerCnts"ﬂ
+PBGuildDivinationBoardRow
+uid (Ruid
+name (	Rname
+
+fortune_id (R	fortuneId#
+incense_likes (RincenseLikes*
+peace_incense_cnt (RpeaceIncenseCnt
+acted (Racted
+linked (Rlinked"X
+PBGuildDivinationInteractUserDB
+count (Rcount
+target_uids (R
+targetUids"ü
+PBGuildSupplyDaySnapshot
+day_id (RdayId'
+yesterday_score (RyesterdayScore
+grade (Rgrade
+base_lingbi (R
+baseLingbi
+
+base_boxes (R	baseBoxes!
+stipend_tier (RstipendTier%
+stipend_lingbi (RstipendLingbi#
+stipend_boxes (RstipendBoxes"ã
+PBGuildBagAntiqueView
+item_cfg_id (R	itemCfgId 
+item_uniq_id (R
+itemUniqId
+bag_pos (RbagPos&
+real_antique_id (RrealAntiqueId
+quality (Rquality
+
+remain_num (R	remainNum
+	est_price (RestPrice
+base_fee (RbaseFee"À
 PBGuildMemberData
 uid (Ruid
 nickname (	Rnickname#
@@ -2585,7 +2649,16 @@ dutyRights&
 total_contribute (RtotalContribute
 	head_icon (RheadIcon
 
-head_frame (R	headFrame"ù
+head_frame (R	headFrame
+boss_day_id (R	bossDayId1
+boss_best_score_today (RbossBestScoreToday.
+boss_attempts_today (RbossAttemptsToday/
+boss_tier1_this_week (RbossTier1ThisWeek,
+supply_score_today (RsupplyScoreToday-
+supply_score_day_id (RsupplyScoreDayId4
+yesterday_supply_score (RyesterdaySupplyScore4
+yesterday_supply_grade (RyesterdaySupplyGradeI
+pending_supply_days (2.PBGuildSupplyDaySnapshotRpendingSupplyDays"ù
 PBGuildApplyInfo
 uid (Ruid
 nickname (	Rnickname#
@@ -2638,7 +2711,7 @@ real_price (R	realPrice
 
 bought_cnt (R	boughtCnt
 	max_quota (RmaxQuota
-unlocked (Runlocked"˘
+unlocked (Runlocked"⁄
 PBGuildInfoDB
 guild_id (RguildId
 show_uid (RshowUid
@@ -2683,7 +2756,15 @@ apply_list (2.PBGuildApplyInfoR	applyList=
 recruit_notice& (	RrecruitNotice.
 supply_stipend_tier' (RsupplyStipendTier*
 divination_day_id( (RdivinationDayId8
-divination_resonance_pts) (RdivinationResonancePtsA
+divination_resonance_pts) (RdivinationResonancePtsH
+appraise_shelf* (2!.PBGuildInfoDB.AppraiseShelfEntryRappraiseShelf*
+appraise_help_day+ (RappraiseHelpDayO
+appraise_help_cnt, (2#.PBGuildInfoDB.AppraiseHelpCntEntryRappraiseHelpCntN
+divination_board- (2#.PBGuildInfoDB.DivinationBoardEntryRdivinationBoardZ
+divination_interacts. (2'.PBGuildInfoDB.DivinationInteractsEntryRdivinationInteracts1
+stipend_settle_day_id/ (RstipendSettleDayIdR
+badge_frame_expire0 (2$.PBGuildInfoDB.BadgeFrameExpireEntryRbadgeFrameExpire
+war_tier1 (RwarTierA
 WeekActiveUidsEntry
 key (Rkey
 value (Rvalue:8N
@@ -2692,7 +2773,22 @@ apply_list (2.PBGuildApplyInfoR	applyList=
 value (2.PBGuildMemberDataRvalue:8<
 BuildingsEntry
 key (Rkey
-value (Rvalue:8"°
+value (Rvalue:8[
+AppraiseShelfEntry
+key (Rkey/
+value (2.PBGuildAppraiseShelfItemRvalue:8^
+AppraiseHelpCntEntry
+key (Rkey0
+value (2.PBGuildAppraiseHelpUserDBRvalue:8^
+DivinationBoardEntry
+key (Rkey0
+value (2.PBGuildDivinationBoardRowRvalue:8h
+DivinationInteractsEntry
+key (Rkey6
+value (2 .PBGuildDivinationInteractUserDBRvalue:8C
+BadgeFrameExpireEntry
+key (Rkey
+value (Rvalue:8"°
 PBUserGuildSkillDataI
 skill_levels (2&.PBUserGuildSkillData.SkillLevelsEntryRskillLevels>
 SkillLevelsEntry
@@ -2704,7 +2800,7 @@ mission_id (R	missionId
 	cur_value (RcurValue
 
 target_val (R	targetVal
-state (Rstate"∆
+state (Rstate"œ
 PBUserGuildExtDB
 uid (Ruid4
 
@@ -2738,7 +2834,16 @@ weekBindId+
 divination_free_used (RdivinationFreeUsed0
 divination_paid_used (RdivinationPaidUsed:
 divination_resonance_mask (RdivinationResonanceMask0
-supply_claimed_today (RsupplyClaimedToday?
+supply_claimed_today (RsupplyClaimedToday7
+team_assist_earned_today (RteamAssistEarnedToday2
+create_cooldown_until  (RcreateCooldownUntil2
+divination_fortune_id! (RdivinationFortuneId+
+divination_locked" (RdivinationLocked=
+divination_free_reroll_used# (RdivinationFreeRerollUsed<
+divination_instant_claimed$ (RdivinationInstantClaimed;
+divination_reverse_week_id% (RdivinationReverseWeekIdA
+divination_lucky_gift_claimed& (RdivinationLuckyGiftClaimed<
+divination_talisman_active' (RdivinationTalismanActive?
 ShopDailyBuyEntry
 key (Rkey
 value (Rvalue:8@
@@ -2800,8 +2905,7 @@ badge_char (	R	badgeChar"l
 error (	Rerror&
 list (2.PBGuildSimpleInfoRlist
 total (Rtotal"
-PBGuildGetDetailReqCmd"∫
-
+PBGuildGetDetailReqCmd" 
 PBGuildGetDetailRspCmd
 code (Rcode
 error (	Rerror&
@@ -2832,10 +2936,21 @@ badge_char (	R	badgeChar"l
 supply_stipend_tier (RsupplyStipendTier8
 divination_resonance_pts (RdivinationResonancePtsD
 appraise_shelves (2.PBGuildAppraiseShelfItemRappraiseShelvesE
-divination_board (2.PBGuildDivinationBoardRowRdivinationBoard<
+divination_board (2.PBGuildDivinationBoardRowRdivinationBoard9
+bag_antiques (2.PBGuildBagAntiqueViewRbagAntiquesX
+donate_mat_counts (2,.PBGuildGetDetailRspCmd.DonateMatCountsEntryRdonateMatCounts5
+pending_supply_days_cnt  (RpendingSupplyDaysCnt2
+pending_supply_lingbi! (RpendingSupplyLingbi0
+pending_supply_boxes" (RpendingSupplyBoxes4
+yesterday_supply_score# (RyesterdaySupplyScore4
+yesterday_supply_grade$ (RyesterdaySupplyGrade,
+today_supply_score% (RtodaySupplyScore<
 BuildingsEntry
 key (Rkey
-value (Rvalue:8"c
+value (Rvalue:8B
+DonateMatCountsEntry
+key (Rkey
+value (Rvalue:8"c
 PBGuildGetMembersReqCmd
 page (Rpage
 	page_size (RpageSize
@@ -3141,26 +3256,7 @@ claimedCnt
 
 add_stones (R	addStones
 add_contrib (R
-addContrib"Ê
-PBGuildAppraiseShelfItem
-shelf_id (RshelfId
-	owner_uid (RownerUid
-
-owner_name (	R	ownerName
-item_cfg_id (R	itemCfgId 
-item_uniq_id (R
-itemUniqId
-
-remain_num (R	remainNum
-prepaid_fee (R
-prepaidFee
-status (Rstatus
-is_fake	 (RisFake
-helper_name
- (	R
-helperName
-final_price (R
-finalPrice"u
+addContrib"u
 PBGuildAppraisePutReqCmd
 item_cfg_id (R	itemCfgId 
 item_uniq_id (R
@@ -3180,21 +3276,16 @@ itemUniqId
 addContrib"R
 PBGuildAppraiseTakeReqCmd
 shelf_id (RshelfId
-withdraw (Rwithdraw"d
+withdraw (Rwithdraw"∆
 PBGuildAppraiseTakeRspCmd
 code (Rcode
 error (	Rerror
 
-refund_fee (R	refundFee"ﬂ
-PBGuildDivinationBoardRow
-uid (Ruid
-name (	Rname
-
-fortune_id (R	fortuneId#
-incense_likes (RincenseLikes*
-peace_incense_cnt (RpeaceIncenseCnt
-acted (Racted
-linked (Rlinked":
+refund_fee (R	refundFee
+is_fake (RisFake
+final_price (R
+finalPrice&
+real_antique_id (RrealAntiqueId":
 PBGuildDivinationDrawReqCmd
 	is_reroll (RisReroll"›
 PBGuildDivinationDrawRspCmd

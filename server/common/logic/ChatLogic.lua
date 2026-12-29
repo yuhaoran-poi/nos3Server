@@ -108,6 +108,30 @@ function ChatLogic.SendMsgToRecruit(to_msg)
     cluster.send(CmdEnum.FixedNodeId.CHAT, "chatmgr", "ChatMgr.SendRecruitChannelMsg", to_msg, serverconf.RECRUIT_CHANNEL_ID or 1)
 end
 
+-- 发送消息/物品卡片到指定宗门频道
+function ChatLogic.SendMsgToGuild(guild_id, msg_content, msg_attach, opts)
+    if not guild_id or guild_id <= 0 or not msg_content or msg_content == "" then
+        return
+    end
+    opts = opts or {}
+    local chat_msg = {
+        channel_type = ChatEnum.EChannelType.CHANNEL_TYPE_GUILD,
+        uid = opts.uid or 0,
+        name = opts.name or "宗门执事",
+        head_icon = opts.head_icon or 0,
+        head_frame = opts.head_frame or 0,
+        title = opts.title or 0,
+        msg_content = msg_content,
+        msg_attach = msg_attach,
+        send_time = moon.time(),
+        to_uid = 0,
+    }
+    cluster.send(CmdEnum.FixedNodeId.CHAT, "chatmgr", "ChatMgr.SendGuildChannelMsg", {
+        chat_msg = chat_msg,
+        blacks = {},
+    }, guild_id)
+end
+
 -- 拉取世界频道历史消息
 function ChatLogic.GetWorldHistoryMsgs(uid)
     local res, err = cluster.call(CmdEnum.FixedNodeId.CHAT, "chatmgr", "ChatMgr.GetWorldHistoryMsgs", serverconf.WORLD_ID or 1, uid)

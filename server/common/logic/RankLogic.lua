@@ -453,13 +453,18 @@ end
 
 -- 榜玩家条目构建(原始player_data→协议结构), convertPlayersToArray与"补自己条目"共用
 local function build_player_item(player_data, fallback_id)
+    local gid = player_data.gid or 0
+    local gid32 = (gid >= -2147483648 and gid <= 2147483647) and gid or 0
     return {
         id = player_data.id or player_data.uid or fallback_id or 0,
         name = player_data.name or "",
         avatar = player_data.avatar or 0,
         avatar_frame = player_data.af or 0,
         guild_name = player_data.gn or "",
-        guild_id = player_data.gid or 0,
+        guild_id = gid32,
+        guild_id64 = gid,
+        guild_badge_char = player_data.gbc or "",
+        guild_badge_frame_id = player_data.gbf or 0,
         value = player_data.value or 0,
         extra_data = {},
         rank = player_data.rank or 0,
@@ -540,7 +545,13 @@ function RankLogic.GetAllRankTypes()
                 window = cfg.window,
                 sub_ranks = {}
             }
-            if rank_data[rank_type] then
+            if (rank_type == 801 or rank_type == 1701) then
+                table.insert(rank_info.sub_ranks, {
+                    rank_id = 1,
+                    create_time = moon.time(),
+                    last_refresh_time = moon.time(),
+                })
+            elseif rank_data[rank_type] then
                 for _, rank in ipairs(rank_data[rank_type]) do
                     table.insert(rank_info.sub_ranks, {
                         rank_id = rank.rid,
@@ -916,6 +927,8 @@ function RankLogic.UpdatePlayerRankInternal(rank_type, uid, player_data, force)
             if player_data.af ~= nil then existing_data.af = player_data.af end
             if player_data.gn ~= nil then existing_data.gn = player_data.gn end
             if player_data.gid ~= nil then existing_data.gid = player_data.gid end
+            if player_data.gbc ~= nil then existing_data.gbc = player_data.gbc end
+            if player_data.gbf ~= nil then existing_data.gbf = player_data.gbf end
             if player_data.chr then existing_data.chr = player_data.chr end
             if player_data.chs then existing_data.chs = player_data.chs end
             if player_data.gho then existing_data.gho = player_data.gho end
@@ -979,6 +992,8 @@ function RankLogic.EnqueuePlayerInfoUpdate(uid, info)
     if info.avatar_frame ~= nil then entry.info.avatar_frame = info.avatar_frame end
     if info.guild_id ~= nil then entry.info.guild_id = info.guild_id end
     if info.guild_name ~= nil then entry.info.guild_name = info.guild_name end
+    if info.guild_badge_char ~= nil then entry.info.guild_badge_char = info.guild_badge_char end
+    if info.guild_badge_frame_id ~= nil then entry.info.guild_badge_frame_id = info.guild_badge_frame_id end
 
     -- 更新下次处理时间
     entry.update_time = moon.time()
@@ -1062,6 +1077,14 @@ function RankLogic.UpdatePlayerInfoInternal(uid, info)
                 end
                 if info.guild_name ~= nil then
                     player_data.gn = info.guild_name
+                    updated = true
+                end
+                if info.guild_badge_char ~= nil then
+                    player_data.gbc = info.guild_badge_char
+                    updated = true
+                end
+                if info.guild_badge_frame_id ~= nil then
+                    player_data.gbf = info.guild_badge_frame_id
                     updated = true
                 end
 

@@ -89,22 +89,94 @@ message PBGuildSimpleInfo {
     string recruit_notice   = 17;  // V11.2: 对外招新公告(最多40字, 大厅悬浮展示)
 }
 
-message PBGuildMemberData {
+message PBGuildAppraiseShelfItem {
+    int64  shelf_id        = 1;
+    int64  owner_uid       = 2;
+    string owner_name      = 3;
+    int32  item_cfg_id     = 4;
+    int64  item_uniq_id    = 5;
+    int32  remain_num      = 6;
+    int64  prepaid_fee     = 7;
+    int32  status          = 8;  // 0待掌眼 1已鉴完
+    bool   is_fake         = 9;
+    string helper_name     = 10;
+    int64  final_price     = 11;
+    int32  fake_cut_pct    = 12; // 鉴宝斋+签运掌眼降低赝品率百分比
+    int64  put_ts          = 13; // 上架unix时间戳(超7天自动邮件退还)
+}
+
+message PBGuildAppraiseOwnerHelpCnt {
+    int64 owner_uid = 1;
+    int32 cnt       = 2;
+}
+
+message PBGuildAppraiseHelpUserDB {
+    int32 total_cnt = 1;
+    repeated PBGuildAppraiseOwnerHelpCnt owner_cnts = 2; // 对同一物主日限前3次获贡献
+}
+
+message PBGuildDivinationBoardRow {
     int64  uid               = 1;
-    string nickname          = 2;
-    int32  account_level     = 3;
-    int32  duty_id           = 4;   // enPBGuildDuty
-    int32  duty_rights       = 5;   // 长老权限位掩码
-    int64  duty_appoint_ts   = 6;   // 任长老时间
-    int64  join_ts           = 7;
-    int64  last_login_ts     = 8;
-    bool   online            = 9;
-    int32  week_contribute   = 10;  // 本周贡献(用于离线移交顺位)
-    int32  daily_expel_used  = 11;  // 长老/副宗主当日已移除次数
-    int64  daily_expel_reset = 12;  // 当日06:00重置day_id
-    int64  total_contribute  = 13;  // V9.0: 历史累计贡献
-    int32  head_icon         = 14;  // V9.0: 玩家头像ID
-    int32  head_frame        = 15;  // V9.0: 玩家头像框ID
+    string name              = 2;
+    int32  fortune_id        = 3;
+    int32  incense_likes     = 4;
+    int32  peace_incense_cnt = 5;
+    bool   acted             = 6;
+    bool   linked            = 7;
+}
+
+message PBGuildDivinationInteractUserDB {
+    int32 count = 1;
+    repeated int64 target_uids = 2;
+}
+
+message PBGuildSupplyDaySnapshot {
+    int32 day_id          = 1;
+    int32 yesterday_score = 2;
+    int32 grade           = 3; // 1丙等 2乙等 3甲等
+    int64 base_lingbi     = 4;
+    int32 base_boxes      = 5;
+    int32 stipend_tier    = 6;
+    int64 stipend_lingbi  = 7;
+    int32 stipend_boxes   = 8;
+}
+
+message PBGuildBagAntiqueView {
+    int32 item_cfg_id     = 1;
+    int64 item_uniq_id    = 2;
+    int32 bag_pos         = 3;
+    int32 real_antique_id = 4;
+    int32 quality         = 5;
+    int32 remain_num      = 6;
+    int64 est_price       = 7;
+    int64 base_fee        = 8;
+}
+
+message PBGuildMemberData {
+    int64  uid                    = 1;
+    string nickname               = 2;
+    int32  account_level          = 3;
+    int32  duty_id                = 4;   // enPBGuildDuty
+    int32  duty_rights            = 5;   // 长老权限位掩码
+    int64  duty_appoint_ts        = 6;   // 任长老时间
+    int64  join_ts                = 7;
+    int64  last_login_ts          = 8;
+    bool   online                 = 9;
+    int32  week_contribute        = 10;  // 本周贡献(用于离线移交顺位)
+    int32  daily_expel_used       = 11;  // 长老/副宗主当日已移除次数
+    int64  daily_expel_reset      = 12;  // 当日06:00重置day_id
+    int64  total_contribute       = 13;  // V9.0: 历史累计贡献
+    int32  head_icon              = 14;  // V9.0: 玩家头像ID
+    int32  head_frame             = 15;  // V9.0: 玩家头像框ID
+    int32  boss_day_id            = 16;  // 当日鬼王统计归属day_id
+    int64  boss_best_score_today  = 17;  // 当日鬼王单场最高伤害(驱动本宗输出榜)
+    int32  boss_attempts_today    = 18;  // 当日鬼王挑战次数
+    bool   boss_tier1_this_week   = 19;  // 本周是否已达成个人1档(周榜领奖门槛)
+    int32  supply_score_today     = 20;  // 当日累计供奉积分(含福泽绵长x1.3)
+    int32  supply_score_day_id    = 21;  // 当日供奉积分归属day_id
+    int32  yesterday_supply_score = 22;  // 昨日锁定供奉积分
+    int32  yesterday_supply_grade = 23;  // 昨日分档(0未达标/1丙/2乙/3甲)
+    repeated PBGuildSupplyDaySnapshot pending_supply_days = 24; // 待合并补领供奉快照(最多保留3天)
 }
 
 message PBGuildApplyInfo {
@@ -202,6 +274,14 @@ message PBGuildInfoDB {
     int32  supply_stipend_tier                  = 39;   // V11.2: 每日供奉公库加饷档位(0关/1中饷/2盛饷/3盛宴)
     int32  divination_day_id                    = 40;   // V11.2: 天机卦榜刷新day_id
     int32  divination_resonance_pts             = 41;   // V11.2: 全宗今日气运共鸣分
+    map<int64, PBGuildAppraiseShelfItem> appraise_shelf = 42; // V12.0: 鉴宝斋在架古董持久化
+    int32  appraise_help_day                    = 43;   // V12.0: 帮鉴计数归属day_id
+    map<int64, PBGuildAppraiseHelpUserDB> appraise_help_cnt = 44; // V12.0: 成员当日帮鉴计数持久化
+    map<int64, PBGuildDivinationBoardRow> divination_board = 45;  // V12.0: 今日天机卦榜持久化
+    map<int64, PBGuildDivinationInteractUserDB> divination_interacts = 46; // V12.0: 今日卦榜互动持久化
+    int32  stipend_settle_day_id                = 47;   // V12.0: 06:00供奉分档与公库预扣结算day_id
+    map<int32, int64> badge_frame_expire        = 48;   // V12.0: 限时宗印框(101/102)到期unix时间戳
+    int32  war_tier                             = 49;   // 二期三宗战场赛区阶位
 }
 
 message PBUserGuildSkillData {
@@ -246,6 +326,15 @@ message PBUserGuildExtDB {
     int32 divination_paid_used                  = 28;   // V11.2: 当日已用焚香重卜次数
     int32 divination_resonance_mask             = 29;   // V11.2: 当日已领全宗气运共鸣档位掩码(bit0..2)
     bool  supply_claimed_today                  = 30;   // V11.2: 当日是否已领每日供奉(防重登重复领)
+    int32 team_assist_earned_today              = 31;   // V12.0: 当日同宗组队达成可领次数持久化
+    int64 create_cooldown_until                 = 32;   // V12.0: 创宗/解散24h冷却截止时间戳
+    int32 divination_fortune_id                 = 33;   // V12.0: 当日生效签运ID(1..11)
+    bool  divination_locked                     = 34;   // V12.0: 定签锁(触发任意签运收益后锁定禁重卜)
+    int32 divination_free_reroll_used           = 35;   // V12.0: 当日已用建筑赠送免费重卜次数
+    bool  divination_instant_claimed            = 36;   // V12.0: 当日中签即时签礼是否已发放
+    int64 divination_reverse_week_id            = 37;   // V12.0: 本周大凶逆天改命转运礼袋已领week_id
+    bool  divination_lucky_gift_claimed         = 38;   // V12.0: 当日集3香福星散财礼(+40贡)是否已领
+    bool  divination_talisman_active            = 39;   // V12.0: 当日大凶集3香同门护道符是否已激活
 }
 
 message PBGuildBossRankItem {
@@ -328,6 +417,14 @@ message PBGuildGetDetailRspCmd {
     int32  divination_resonance_pts          = 27;  // V11.2: 今日全宗气运共鸣分
     repeated PBGuildAppraiseShelfItem appraise_shelves   = 28; // V11.2: 当前宗门鉴宝架在架列表
     repeated PBGuildDivinationBoardRow divination_board  = 29; // V11.2: 今日同门卦榜列表
+    repeated PBGuildBagAntiqueView bag_antiques          = 30; // V12.0: 玩家仓库内可上架鉴宝古董列表
+    map<int32, int64> donate_mat_counts                  = 31; // V12.0: 玩家仓库内捐献灵材实时持有量
+    int32  pending_supply_days_cnt                       = 32; // V12.0: 待合并补领供奉天数(0..3)
+    int64  pending_supply_lingbi                         = 33; // V12.0: 待领供奉灵币总额预览
+    int32  pending_supply_boxes                          = 34; // V12.0: 待领供奉古董包总数预览
+    int32  yesterday_supply_score                        = 35; // V12.0: 昨日供奉积分
+    int32  yesterday_supply_grade                        = 36; // V12.0: 昨日供奉等第(0..3)
+    int32  today_supply_score                            = 37; // V12.0: 今日已累计明日供奉积分
 }
 
 message PBGuildGetMembersReqCmd { int32 page = 1; int32 page_size = 2; int32 sort_by = 3; }
@@ -505,35 +602,13 @@ message PBGuildClaimTeamAssistRspCmd {
     int32 add_contrib  = 5;
 }
 
-message PBGuildAppraiseShelfItem {
-    int64  shelf_id        = 1;
-    int64  owner_uid       = 2;
-    string owner_name      = 3;
-    int32  item_cfg_id     = 4;
-    int64  item_uniq_id    = 5;
-    int32  remain_num      = 6;
-    int64  prepaid_fee     = 7;
-    int32  status          = 8;  // 0待掌眼 1已鉴完
-    bool   is_fake         = 9;
-    string helper_name     = 10;
-    int64  final_price     = 11;
-}
 message PBGuildAppraisePutReqCmd { int32 item_cfg_id = 1; int64 item_uniq_id = 2; int32 bag_pos = 3; }
 message PBGuildAppraisePutRspCmd { int32 code = 1; string error = 2; PBGuildAppraiseShelfItem item = 3; }
 message PBGuildAppraiseHelpReqCmd { int64 shelf_id = 1; }
 message PBGuildAppraiseHelpRspCmd { int32 code = 1; string error = 2; PBGuildAppraiseShelfItem item = 3; int32 add_contrib = 4; }
 message PBGuildAppraiseTakeReqCmd { int64 shelf_id = 1; bool withdraw = 2; }
-message PBGuildAppraiseTakeRspCmd { int32 code = 1; string error = 2; int64 refund_fee = 3; }
+message PBGuildAppraiseTakeRspCmd { int32 code = 1; string error = 2; int64 refund_fee = 3; bool is_fake = 4; int64 final_price = 5; int32 real_antique_id = 6; }
 
-message PBGuildDivinationBoardRow {
-    int64  uid               = 1;
-    string name              = 2;
-    int32  fortune_id        = 3;
-    int32  incense_likes     = 4;
-    int32  peace_incense_cnt = 5;
-    bool   acted             = 6;
-    bool   linked            = 7;
-}
 message PBGuildDivinationDrawReqCmd { bool is_reroll = 1; }
 message PBGuildDivinationDrawRspCmd {
     int32 code            = 1;

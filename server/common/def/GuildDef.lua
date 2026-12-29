@@ -250,10 +250,189 @@ end
 ---@param main_lv integer
 ---@return integer
 function GuildDef.GetMaxViceCount(main_lv)
-    if (main_lv or 1) >= 10 then
+    local lv = math.max(1, math.min(20, main_lv or 1))
+    local cfg = GuildDef.GetBuildingCfg(1, lv)
+    if cfg and cfg.param2 and cfg.param2 > 0 then
+        return cfg.param2
+    end
+    if lv >= 10 then
         return GuildDef.GetBaseConst("ViceMaxLv50", 2)
     end
     return GuildDef.GetBaseConst("ViceMaxLv49", 1)
+end
+
+--- V11.2: 获取长老人数上限 (读取山门大殿 GuildBuildingConfig[1001..1020].param3: 2~10人)
+---@param main_lv integer
+---@return integer
+function GuildDef.GetMaxElderCount(main_lv)
+    local lv = math.max(1, math.min(20, main_lv or 1))
+    local cfg = GuildDef.GetBuildingCfg(1, lv)
+    if cfg and cfg.param3 and cfg.param3 > 0 then
+        return cfg.param3
+    end
+    return GuildDef.GetBaseConst("MaxElderCount", 3)
+end
+
+--- V11.2: 获取鉴宝斋个人在架槽位上限 (随鉴宝斋等级扩容 3 -> 6 格)
+---@param app_lv integer
+---@return integer
+function GuildDef.GetAppraiseShelfCap(app_lv)
+    local lv = math.max(1, math.min(20, app_lv or 1))
+    if lv >= 20 then
+        return 6
+    elseif lv >= 10 then
+        return 5
+    elseif lv >= 5 then
+        return 4
+    end
+    return 3
+end
+
+--- V11.2: 获取鉴宝斋每日帮同门掌眼基础次数上限 (读取 GuildBuildingConfig[4001..4020].param3: 3~10次)
+---@param app_lv integer
+---@return integer
+function GuildDef.GetAppraiseHelpCap(app_lv)
+    local lv = math.max(1, math.min(20, app_lv or 1))
+    local cfg = GuildDef.GetBuildingCfg(4, lv)
+    if cfg and cfg.param3 and cfg.param3 > 0 then
+        return cfg.param3
+    end
+    return 3
+end
+
+--- 强社交每日差事集合（每日刷出/重随最多允许同时存在 1 条，保障独狼体验）
+GuildDef.HARD_SOCIAL_MISSIONS = {
+    [30010] = true,
+    [30013] = true,
+    [30015] = true,
+}
+
+---@param mission_id integer
+---@return boolean
+function GuildDef.IsHardSocialMission(mission_id)
+    return GuildDef.HARD_SOCIAL_MISSIONS[mission_id or 0] == true
+end
+
+--- 12 款宗印边框定义与解锁规则:
+--- 1..3 基础默认解锁; 4..9 按宗门等级永久解锁; 101/102 周榜前1%/前5%限时7天; 201 赛季荣誉
+GuildDef.ALL_BADGE_FRAMES = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 101, 102, 201 }
+GuildDef.BADGE_FRAME_REQ_GUILD_LV = {
+    [1] = 1,
+    [2] = 1,
+    [3] = 1,
+    [4] = 3,
+    [5] = 5,
+    [6] = 10,
+    [7] = 12,
+    [8] = 15,
+    [9] = 20,
+}
+
+--- 同步并校准宗门已解锁宗印边框列表（补齐默认1~3框、等级达标4~9框，并清理已过期的限时框101/102）
+---@param info table
+---@param now_ts? integer
+---@return boolean changed
+function GuildDef.SyncUnlockedBadgeFrames(info, now_ts)
+    if not info then
+        return false
+    end
+    local now = now_ts or os.time()
+    local glv = math.max(1, info.level or 1)
+    info.unlocked_badge_frames = info.unlocked_badge_frames or {}
+    info.badge_frame_expire = info.badge_frame_expire or {}
+
+    local old_set = {}
+    for _, fid in ipairs(info.unlocked_badge_frames) do
+        old_set[fid] = true
+    end
+
+    local new_set = {}
+    for fid, req_lv in pairs(GuildDef.BADGE_FRAME_REQ_GUILD_LV) do
+        if glv >= req_lv then
+            new_set[fid] = true
+        end
+    end
+    -- 保留永久荣誉框 201（一旦解锁永久保留，若带过期时间则按过期校验）
+    if old_set[201] then
+        local exp201 = info.badge_frame_expire[201]
+        if not exp201 or exp201 == 0 or exp201 > now then
+            new_set[201] = true
+        end
+    end
+    -- 校验周榜 7 天限时框 101 / 102
+    for _, tfid in ipairs({ 101, 102 }) do
+        local exp_ts = info.badge_frame_expire[tfid] or 0
+        if exp_ts > now then
+            new_set[tfid] = true
+        elseif exp_ts > 0 and exp_ts <= now then
+            info.badge_frame_expire[tfid] = nil
+        end
+    end
+
+    local new_list = {}
+    for _, fid in ipairs(GuildDef.ALL_BADGE_FRAMES) do
+        if new_set[fid] then
+            new_list[#new_list + 1] = fid
+        end
+    end
+
+    local changed = (#new_list ~= #info.unlocked_badge_frames)
+    if not changed then
+        for i, fid in ipairs(new_list) do
+            if info.unlocked_badge_frames[i] ~= fid then
+                changed = true
+                break
+            end
+        end
+    end
+    info.unlocked_badge_frames = new_list
+
+    local cur_fid = info.badge_frame_id or 0
+    if cur_fid == 0 or (cur_fid > 0 and not new_set[cur_fid]) then
+        info.badge_frame_id = 1
+        changed = true
+    end
+    return changed
+end
+
+---@param info table
+---@param frame_id integer
+---@param now_ts? integer
+---@return boolean
+function GuildDef.IsBadgeFrameUnlocked(info, frame_id, now_ts)
+    if not info then
+        return false
+    end
+    local fid = tonumber(frame_id) or 0
+    if fid == 0 then
+        return true
+    end
+    GuildDef.SyncUnlockedBadgeFrames(info, now_ts)
+    for _, ufid in ipairs(info.unlocked_badge_frames or {}) do
+        if ufid == fid then
+            return true
+        end
+    end
+    return false
+end
+
+--- 灵签阁卦象互补配对表（用于同门「结缘合卦」判定）
+local COMPLEMENT_FORTUNE_PAIRS = {
+    [1] = 2, [2] = 1,   -- 聚义生财 <-> 点石成金
+    [3] = 6, [6] = 3,   -- 百宝惠民 <-> 妙手掌眼
+    [4] = 5, [5] = 4,   -- 香火鼎盛 <-> 福泽绵长
+    [7] = 8, [8] = 7,   -- 平安顺遂 <-> 小有进账
+    [9] = 11, [11] = 9, -- 破财引福 <-> 紫气东来
+}
+
+---@param f1 integer
+---@param f2 integer
+---@return boolean
+function GuildDef.AreFortunesComplementary(f1, f2)
+    if not f1 or not f2 or f1 <= 0 or f2 <= 0 then
+        return false
+    end
+    return COMPLEMENT_FORTUNE_PAIRS[f1] == f2
 end
 
 --- 获取建筑等级上限 (V11.2: 五座殿宇统一 Lv.1~20)
@@ -302,6 +481,15 @@ local defaultPBGuildMemberData = {
     total_contribute = 0,
     head_icon = 0,
     head_frame = 0,
+    boss_day_id = 0,
+    boss_best_score_today = 0,
+    boss_attempts_today = 0,
+    boss_tier1_this_week = false,
+    supply_score_today = 0,
+    supply_score_day_id = 0,
+    yesterday_supply_score = 0,
+    yesterday_supply_grade = 0,
+    pending_supply_days = {},
 }
 
 --- 宗门主体数据默认结构
@@ -347,8 +535,8 @@ local defaultPBGuildInfoDB = {
     member_max_num = 30,
     join_mode = 0,
     min_level = 10,
-    badge_frame_id = 0,
-    unlocked_badge_frames = {},
+    badge_frame_id = 1,
+    unlocked_badge_frames = { 1, 2, 3 },
     upgrading_building_id = 0,
     upgrade_end_ts = 0,
     upgrade_total_sec = 0,
@@ -356,6 +544,12 @@ local defaultPBGuildInfoDB = {
     daily_donate_cat_id = 1,
     daily_donate_day_id = 0,
     donate_cycle_order = {},
+    appraise_help_day = 0,
+    appraise_help_cnt = {},
+    divination_board = {},
+    divination_interacts = {},
+    stipend_settle_day_id = 0,
+    badge_frame_expire = {},
 }
 
 local defaultPBGuildShopDB = {
@@ -417,6 +611,14 @@ local defaultPBUserGuildExtDB = {
     divination_paid_used = 0,
     divination_resonance_mask = 0,
     supply_claimed_today = false,
+    create_cooldown_until = 0,
+    divination_fortune_id = 0,
+    divination_locked = false,
+    divination_free_reroll_used = 0,
+    divination_instant_claimed = false,
+    divination_reverse_week_id = 0,
+    divination_lucky_gift_claimed = false,
+    divination_talisman_active = false,
 }
 
 ---@return PBGuildInfoDB
@@ -484,17 +686,28 @@ function GuildDef.EnsureGuildInfoDefaults(info, now_ts)
         m.total_contribute = m.total_contribute or m.week_contribute or 0
         m.head_icon = m.head_icon or 0
         m.head_frame = m.head_frame or 0
+        m.boss_day_id = m.boss_day_id or 0
+        m.boss_best_score_today = m.boss_best_score_today or 0
+        m.boss_attempts_today = m.boss_attempts_today or 0
+        m.boss_tier1_this_week = m.boss_tier1_this_week and true or false
+        m.supply_score_today = m.supply_score_today or 0
+        m.supply_score_day_id = m.supply_score_day_id or 0
+        m.yesterday_supply_score = m.yesterday_supply_score or 0
+        m.yesterday_supply_grade = m.yesterday_supply_grade or 0
+        m.pending_supply_days = m.pending_supply_days or {}
     end
     info.apply_list = info.apply_list or {}
     info.restore_list = info.restore_list or {}
     info.week_active_uids = info.week_active_uids or {}
     info.week_activeness = info.week_activeness or 0
     info.week_id = info.week_id or GuildDef.GetWeekId(now)
-    -- V9.0 字段补全
+    -- V9.0/V12.0 字段补全
     info.join_mode = info.join_mode or 0
     info.min_level = info.min_level or GuildDef.GetBaseConst("CreateAccountLv", 10)
-    info.badge_frame_id = info.badge_frame_id or 0
+    info.badge_frame_id = info.badge_frame_id or 1
     info.unlocked_badge_frames = info.unlocked_badge_frames or {}
+    info.badge_frame_expire = info.badge_frame_expire or {}
+    GuildDef.SyncUnlockedBadgeFrames(info, now)
     info.upgrading_building_id = info.upgrading_building_id or 0
     info.upgrade_end_ts = info.upgrade_end_ts or 0
     info.upgrade_total_sec = info.upgrade_total_sec or 0
@@ -502,6 +715,12 @@ function GuildDef.EnsureGuildInfoDefaults(info, now_ts)
     info.daily_donate_cat_id = info.daily_donate_cat_id or 1
     info.daily_donate_day_id = info.daily_donate_day_id or 0
     info.donate_cycle_order = info.donate_cycle_order or {}
+    info.appraise_shelf = info.appraise_shelf or {}
+    info.appraise_help_day = info.appraise_help_day or 0
+    info.appraise_help_cnt = info.appraise_help_cnt or {}
+    info.divination_board = info.divination_board or {}
+    info.divination_interacts = info.divination_interacts or {}
+    info.stipend_settle_day_id = info.stipend_settle_day_id or 0
 
     local cur_week_id, elem_id, combo_id = GuildDef.GetBossWeekAffixes(now)
     if not info.boss_week then

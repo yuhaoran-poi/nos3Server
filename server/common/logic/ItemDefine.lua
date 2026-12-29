@@ -31,7 +31,7 @@ local ItemDefine = {
     GhostTabooWord = { start = 120000, End = 123999 },
     StackSpaceRing = { start = 124000, End = 133999 },
     SkinPiece = { start = 134000, End = 143999 },
-    -- SkinCard = { start = 134000, End = 353999 },
+    StackSkinCard = { start = 314000, End = 353999 }, -- Item表堆叠外观/头像框/称号激活卡(use_type=1, use_skin>0)
     Gift = { start = 354000, End = 363999 },
     SkinTryCard = { start = 364000, End = 379999 },
     TreasureBox = { start = 380000, End = 419999 },
@@ -154,6 +154,8 @@ function ItemDefine.GetItemType(nConfigId)
         return ItemDefine.EItemSmallType.StackSpaceRing
     elseif nConfigId >= ItemDefine.SkinPiece.start and nConfigId <= ItemDefine.SkinPiece.End then
         return ItemDefine.EItemSmallType.SkinPiece
+    elseif nConfigId >= ItemDefine.StackSkinCard.start and nConfigId <= ItemDefine.StackSkinCard.End then
+        return ItemDefine.EItemSmallType.SkinTryCard
     elseif nConfigId >= ItemDefine.SkinCard.start and nConfigId <= ItemDefine.SkinCard.End then
         return ItemDefine.EItemSmallType.SkinCard
     elseif nConfigId >= ItemDefine.Gift.start and nConfigId <= ItemDefine.Gift.End then

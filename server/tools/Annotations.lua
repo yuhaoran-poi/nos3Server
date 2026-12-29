@@ -2425,6 +2425,69 @@
 ---@field public recruit_notice string @V11.2: 对外招新公告(最多40字, 大厅悬浮展示)
 
 
+---@class PBGuildAppraiseShelfItem
+---@field public shelf_id integer
+---@field public owner_uid integer
+---@field public owner_name string
+---@field public item_cfg_id integer
+---@field public item_uniq_id integer
+---@field public remain_num integer
+---@field public prepaid_fee integer
+---@field public status integer @0待掌眼 1已鉴完
+---@field public is_fake boolean
+---@field public helper_name string
+---@field public final_price integer
+---@field public fake_cut_pct integer @鉴宝斋+签运掌眼降低赝品率百分比
+---@field public put_ts integer @上架unix时间戳(超7天自动邮件退还)
+
+
+---@class PBGuildAppraiseOwnerHelpCnt
+---@field public owner_uid integer
+---@field public cnt integer
+
+
+---@class PBGuildAppraiseHelpUserDB
+---@field public total_cnt integer
+---@field public owner_cnts PBGuildAppraiseOwnerHelpCnt[] @对同一物主日限前3次获贡献
+
+
+---@class PBGuildDivinationBoardRow
+---@field public uid integer
+---@field public name string
+---@field public fortune_id integer
+---@field public incense_likes integer
+---@field public peace_incense_cnt integer
+---@field public acted boolean
+---@field public linked boolean
+
+
+---@class PBGuildDivinationInteractUserDB
+---@field public count integer
+---@field public target_uids integer[]
+
+
+---@class PBGuildSupplyDaySnapshot
+---@field public day_id integer
+---@field public yesterday_score integer
+---@field public grade integer @1丙等 2乙等 3甲等
+---@field public base_lingbi integer
+---@field public base_boxes integer
+---@field public stipend_tier integer
+---@field public stipend_lingbi integer
+---@field public stipend_boxes integer
+
+
+---@class PBGuildBagAntiqueView
+---@field public item_cfg_id integer
+---@field public item_uniq_id integer
+---@field public bag_pos integer
+---@field public real_antique_id integer
+---@field public quality integer
+---@field public remain_num integer
+---@field public est_price integer
+---@field public base_fee integer
+
+
 ---@class PBGuildMemberData
 ---@field public uid integer
 ---@field public nickname string
@@ -2441,6 +2504,15 @@
 ---@field public total_contribute integer @V9.0: 历史累计贡献
 ---@field public head_icon integer @V9.0: 玩家头像ID
 ---@field public head_frame integer @V9.0: 玩家头像框ID
+---@field public boss_day_id integer @当日鬼王统计归属day_id
+---@field public boss_best_score_today integer @当日鬼王单场最高伤害(驱动本宗输出榜)
+---@field public boss_attempts_today integer @当日鬼王挑战次数
+---@field public boss_tier1_this_week boolean @本周是否已达成个人1档(周榜领奖门槛)
+---@field public supply_score_today integer @当日累计供奉积分(含福泽绵长x1.3)
+---@field public supply_score_day_id integer @当日供奉积分归属day_id
+---@field public yesterday_supply_score integer @昨日锁定供奉积分
+---@field public yesterday_supply_grade integer @昨日分档(0未达标/1丙/2乙/3甲)
+---@field public pending_supply_days PBGuildSupplyDaySnapshot[] @待合并补领供奉快照(最多保留3天)
 
 
 ---@class PBGuildApplyInfo
@@ -2538,6 +2610,14 @@
 ---@field public supply_stipend_tier integer @V11.2: 每日供奉公库加饷档位(0关/1中饷/2盛饷/3盛宴)
 ---@field public divination_day_id integer @V11.2: 天机卦榜刷新day_id
 ---@field public divination_resonance_pts integer @V11.2: 全宗今日气运共鸣分
+---@field public appraise_shelf table<integer, PBGuildAppraiseShelfItem> @V12.0: 鉴宝斋在架古董持久化
+---@field public appraise_help_day integer @V12.0: 帮鉴计数归属day_id
+---@field public appraise_help_cnt table<integer, PBGuildAppraiseHelpUserDB> @V12.0: 成员当日帮鉴计数持久化
+---@field public divination_board table<integer, PBGuildDivinationBoardRow> @V12.0: 今日天机卦榜持久化
+---@field public divination_interacts table<integer, PBGuildDivinationInteractUserDB> @V12.0: 今日卦榜互动持久化
+---@field public stipend_settle_day_id integer @V12.0: 06:00供奉分档与公库预扣结算day_id
+---@field public badge_frame_expire table<integer, integer> @V12.0: 限时宗印框(101/102)到期unix时间戳
+---@field public war_tier integer @二期三宗战场赛区阶位
 
 
 ---@class PBUserGuildSkillData
@@ -2582,6 +2662,15 @@
 ---@field public divination_paid_used integer @V11.2: 当日已用焚香重卜次数
 ---@field public divination_resonance_mask integer @V11.2: 当日已领全宗气运共鸣档位掩码(bit0..2)
 ---@field public supply_claimed_today boolean @V11.2: 当日是否已领每日供奉(防重登重复领)
+---@field public team_assist_earned_today integer @V12.0: 当日同宗组队达成可领次数持久化
+---@field public create_cooldown_until integer @V12.0: 创宗/解散24h冷却截止时间戳
+---@field public divination_fortune_id integer @V12.0: 当日生效签运ID(1..11)
+---@field public divination_locked boolean @V12.0: 定签锁(触发任意签运收益后锁定禁重卜)
+---@field public divination_free_reroll_used integer @V12.0: 当日已用建筑赠送免费重卜次数
+---@field public divination_instant_claimed boolean @V12.0: 当日中签即时签礼是否已发放
+---@field public divination_reverse_week_id integer @V12.0: 本周大凶逆天改命转运礼袋已领week_id
+---@field public divination_lucky_gift_claimed boolean @V12.0: 当日集3香福星散财礼(+40贡)是否已领
+---@field public divination_talisman_active boolean @V12.0: 当日大凶集3香同门护道符是否已激活
 
 
 ---@class PBGuildBossRankItem
@@ -2652,6 +2741,14 @@
 ---@field public divination_resonance_pts integer @V11.2: 今日全宗气运共鸣分
 ---@field public appraise_shelves PBGuildAppraiseShelfItem[] @V11.2: 当前宗门鉴宝架在架列表
 ---@field public divination_board PBGuildDivinationBoardRow[] @V11.2: 今日同门卦榜列表
+---@field public bag_antiques PBGuildBagAntiqueView[] @V12.0: 玩家仓库内可上架鉴宝古董列表
+---@field public donate_mat_counts table<integer, integer> @V12.0: 玩家仓库内捐献灵材实时持有量
+---@field public pending_supply_days_cnt integer @V12.0: 待合并补领供奉天数(0..3)
+---@field public pending_supply_lingbi integer @V12.0: 待领供奉灵币总额预览
+---@field public pending_supply_boxes integer @V12.0: 待领供奉古董包总数预览
+---@field public yesterday_supply_score integer @V12.0: 昨日供奉积分
+---@field public yesterday_supply_grade integer @V12.0: 昨日供奉等第(0..3)
+---@field public today_supply_score integer @V12.0: 今日已累计明日供奉积分
 
 
 ---@class PBGuildUpgradeBuildingRspCmd
@@ -2723,30 +2820,6 @@
 ---@field public claimed_cnt integer
 ---@field public add_stones integer
 ---@field public add_contrib integer
-
-
----@class PBGuildAppraiseShelfItem
----@field public shelf_id integer
----@field public owner_uid integer
----@field public owner_name string
----@field public item_cfg_id integer
----@field public item_uniq_id integer
----@field public remain_num integer
----@field public prepaid_fee integer
----@field public status integer @0待掌眼 1已鉴完
----@field public is_fake boolean
----@field public helper_name string
----@field public final_price integer
-
-
----@class PBGuildDivinationBoardRow
----@field public uid integer
----@field public name string
----@field public fortune_id integer
----@field public incense_likes integer
----@field public peace_incense_cnt integer
----@field public acted boolean
----@field public linked boolean
 
 
 ---@class PBGuildDivinationDrawRspCmd
@@ -5733,7 +5806,6 @@
 ---@field Season Season
 ---@field SeasonPass SeasonPass
 ---@field Shop Shop
----@field SkinTrade SkinTrade
 ---@field Team Team
 ---@field Trade Trade
 ---@field User User
@@ -5844,10 +5916,6 @@
 
 ---@class shopmgr_scripts
 ---@field Shopmgr Shopmgr
-
-
----@class skintrademgr_scripts
----@field SkinTrademgr SkinTrademgr
 
 
 ---@class teammgr_scripts

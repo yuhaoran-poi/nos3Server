@@ -412,7 +412,8 @@ function GuildMgr.OnBossWeekRankSettled(msg)
     local guild = context.guilds[msg.guild_id]
     if guild and guild.guild_node and guild.addr_guild and guild.addr_guild > 0 then
         cluster.send(guild.guild_node, guild.addr_guild, "Guild.DispatchBossRankMail",
-            msg.rank or 0, msg.reward_contribute or 0, msg.reward_lingbi or 0, msg.template_id or 2000030)
+            msg.rank or 0, msg.reward_contribute or 0, msg.reward_lingbi or 0, msg.template_id or 2000030,
+            msg.box_cnt or 0, msg.grant_frame_id or 0)
     end
 end
 
