@@ -79,11 +79,11 @@ PvpveLogic.SAFEBOX_TIERS_DEFAULT = {
     [2] = { id = 3, tier = 2, tier_name = "镇魂乾坤匣", max_weight = 450000, unlock_type = 2, duration_days = 90, cost = { [2] = 680 }, icon_id = 1120003 },
 }
 
--- 开放窗口：每日 19:00~23:00，22:50 停止新入池，22:53 优雅结束队列（可由 CommonConfig 覆盖）
-PvpveLogic.OPEN_HOUR = 19
-PvpveLogic.CLOSE_HOUR = 23
-PvpveLogic.STOP_ENQUEUE_MIN = 22 * 60 + 50
-PvpveLogic.GRACE_CLOSE_MIN = 22 * 60 + 53
+-- 开放窗口：测试期间调整为全天 00:00~24:00 开放（可由 CommonConfig 覆盖）
+PvpveLogic.OPEN_HOUR = 0
+PvpveLogic.CLOSE_HOUR = 24
+PvpveLogic.STOP_ENQUEUE_MIN = 24 * 60
+PvpveLogic.GRACE_CLOSE_MIN = 24 * 60
 
 local _loaded_from_cfg = false
 PvpveLogic.SAFEBOX_TIERS = PvpveLogic.SAFEBOX_TIERS_DEFAULT
