@@ -561,36 +561,45 @@ end
 function Invitemgr.OnPlayerLevelUp(invitee_uid, new_level, nick_name)
     local scope <close> = lock()
     local rel = load_rel(invitee_uid)
-    if not rel or rel.status ~= STATUS_ACTIVE then
+    if not rel then
         return false
     end
 
+    local is_active = (rel.status == STATUS_ACTIVE)
+    local level_increased = (new_level or 1) > (rel.invitee_max_level or 1)
     local changed = false
     if nick_name and nick_name ~= "" and rel.invitee_name ~= nick_name then
         rel.invitee_name = nick_name
         changed = true
     end
-    if (new_level or 1) > (rel.invitee_max_level or 1) then
+    if level_increased then
         rel.invitee_max_level = new_level
         changed = true
     end
 
-    local cfg = get_cfg()
-    local full_lv = cfg.full_tier_level or 40
-    if (rel.full_counted or 0) == 0 and (rel.invitee_max_level or 1) >= full_lv then
-        local inviter_st = load_state(rel.inviter_uid)
-        if inviter_st then
-            rel.full_counted = 1
-            inviter_st.full_achieved_history = (inviter_st.full_achieved_history or 0) + 1
-            save_state(inviter_st)
-            changed = true
+    if is_active then
+        local cfg = get_cfg()
+        local full_lv = cfg.full_tier_level or 40
+        if (rel.full_counted or 0) == 0 and (rel.invitee_max_level or 1) >= full_lv then
+            local inviter_st = load_state(rel.inviter_uid)
+            if inviter_st then
+                rel.full_counted = 1
+                inviter_st.full_achieved_history = (inviter_st.full_achieved_history or 0) + 1
+                save_state(inviter_st)
+                changed = true
+            end
         end
     end
 
     if changed then
         save_rel(rel)
-        local inviter_view = build_view(rel.inviter_uid)
-        notify_online_user(rel.inviter_uid, inviter_view)
+        if is_active then
+            notify_online_user(rel.inviter_uid, build_view(rel.inviter_uid))
+        end
+        if level_increased then
+            -- 同步推送受邀人自身, 确保受邀人升级达到10/20/30级成长档时红点与界面即时刷新
+            notify_online_user(invitee_uid, build_view(invitee_uid))
+        end
     end
     return true
 end
