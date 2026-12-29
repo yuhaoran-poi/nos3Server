@@ -22,8 +22,12 @@ local FriendDef = {
         ItemGift       = 4,
         RelationChange = 5,
     },
-    -- 亲密道具ID -> 单件亲密度加成（严禁占用现有战斗/消耗品ID，待策划在Item.xlsx分配专属亲密礼物ID后配置）
-    DefaultGiftIntimacy = {},
+    -- 亲密道具ID -> 单件亲密度加成（34911=红绳结+10, 34912=桂花酿+52, 34913=同心锁+100）
+    DefaultGiftIntimacy = {
+        [34911] = 10,
+        [34912] = 52,
+        [34913] = 100,
+    },
 }
 
 local defaultPBFriendData = {

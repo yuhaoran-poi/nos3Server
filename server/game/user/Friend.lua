@@ -1248,15 +1248,12 @@ function Friend.PBFriendDealRelationApplyReqCmd(req)
             { code = ErrorCode.ServerInternalError, error = "服务异常", uid = context.uid, quest_uid = quest_uid, deal_type = deal_type },
             req.msg_context.stub_id)
     end
-    local friends = scripts.UserModel.GetFriends()
-    if friends and res.code == ErrorCode.None then
-        if res.relation_privacy ~= nil then
-            friends.relation_privacy = res.relation_privacy
+    if res.code == ErrorCode.None and deal_type == 2 then
+        -- 同意(deal_type==1)时 Friendmgr.DealRelationApply 已通过 notify_intimacy_change 双向推送，此处仅在拒绝(deal_type==2)时刷新本端待处理申请列表
+        local friends = scripts.UserModel.GetFriends()
+        if friends then
+            Friend.SyncFriends(friends, true, false, false, {})
         end
-        if (req.msg.set_type or 0) == 2 and (res.target_uid or 0) > 0 and friends.friends_simple and friends.friends_simple[res.target_uid] then
-            friends.friends_simple[res.target_uid].show_on_card = (res.show_on_card == true)
-        end
-        Friend.SyncFriends(friends, true, false, false, (res.target_uid or 0) > 0 and { res.target_uid } or {})
     end
     return context.S2C(context.net_id, CmdCode.PBFriendDealRelationApplyRspCmd, {
         code = res.code or ErrorCode.None,
@@ -1316,12 +1313,7 @@ function Friend.PBFriendSetRelationShowReqCmd(req)
     end
     local friends = scripts.UserModel.GetFriends()
     if friends and res.code == ErrorCode.None then
-        if res.relation_privacy ~= nil then
-            friends.relation_privacy = res.relation_privacy
-        end
-        if (req.msg.set_type or 0) == 2 and (res.target_uid or 0) > 0 and friends.friends_simple and friends.friends_simple[res.target_uid] then
-            friends.friends_simple[res.target_uid].show_on_card = (res.show_on_card == true)
-        end
+        -- 权威隐私与名片展示状态存于 Friendmgr，SyncFriends 内通过 GetUserIntimacySnapshot 自动拼装最新状态，无需写入不存在的 friends_simple
         Friend.SyncFriends(friends, true, false, false, (res.target_uid or 0) > 0 and { res.target_uid } or {})
     end
     return context.S2C(context.net_id, CmdCode.PBFriendSetRelationShowRspCmd, {

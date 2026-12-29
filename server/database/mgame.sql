@@ -276,4 +276,57 @@ CREATE TABLE IF NOT EXISTS `chat_report_log` (
   INDEX `idx_reporter_time` (`reporter_uid`, `create_time`) USING BTREE
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic COMMENT='聊天举报审计日志表';
 
+-- ----------------------------
+-- Table structure for friend_intimacy_pairs (好友亲密度与道侣/金兰/挚友关系双写持久化表)
+-- ----------------------------
+CREATE TABLE IF NOT EXISTS `friend_intimacy_pairs` (
+  `pair_key` varchar(48) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '有序好友对键 minUid_maxUid',
+  `uid_a` bigint NOT NULL DEFAULT 0 COMMENT '较小侧玩家UID',
+  `uid_b` bigint NOT NULL DEFAULT 0 COMMENT '较大侧玩家UID',
+  `intimacy` int NOT NULL DEFAULT 0 COMMENT '累计亲密度(永不衰减)',
+  `week_id` int NOT NULL DEFAULT 0 COMMENT '对局周上限锚点周号',
+  `week_intimacy` int NOT NULL DEFAULT 0 COMMENT '本周对局已获亲密度',
+  `relation_type` tinyint NOT NULL DEFAULT 0 COMMENT '亲密关系类型(0无 1道侣 2金兰 3挚友)',
+  `relation_create_time` bigint NOT NULL DEFAULT 0 COMMENT '建立关系时间戳',
+  `unbind_expire_time` bigint NOT NULL DEFAULT 0 COMMENT '24h解除冷静期到期时间戳',
+  `unbind_requester_uid` bigint NOT NULL DEFAULT 0 COMMENT '发起解除方UID',
+  `daily_gift_day_a` int NOT NULL DEFAULT 0 COMMENT 'uid_a最近赠香火自然日',
+  `daily_gift_day_b` int NOT NULL DEFAULT 0 COMMENT 'uid_b最近赠香火自然日',
+  `update_time` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`pair_key`) USING BTREE,
+  INDEX `idx_uid_a` (`uid_a`) USING BTREE,
+  INDEX `idx_uid_b` (`uid_b`) USING BTREE
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic COMMENT='好友亲密度与亲密关系持久化表';
+
+-- ----------------------------
+-- Table structure for friend_relation_applies (待处理亲密关系申请持久化表)
+-- ----------------------------
+CREATE TABLE IF NOT EXISTS `friend_relation_applies` (
+  `target_uid` bigint NOT NULL COMMENT '被申请人UID',
+  `applies_json` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci COMMENT '待处理结缘申请字典JSON',
+  `update_time` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`target_uid`) USING BTREE
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic COMMENT='待处理亲密关系申请表';
+
+-- ----------------------------
+-- Table structure for friend_relation_privacy (亲密关系隐私开关与名片展示勾选表)
+-- ----------------------------
+CREATE TABLE IF NOT EXISTS `friend_relation_privacy` (
+  `uid` bigint NOT NULL COMMENT '玩家UID',
+  `relation_privacy` tinyint NOT NULL DEFAULT 0 COMMENT '0允许他人查看 1隐藏',
+  `card_shows_json` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci COMMENT '名片核心羁绊勾选JSON',
+  `update_time` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`uid`) USING BTREE
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic COMMENT='亲密关系隐私与名片展示表';
+
+-- ----------------------------
+-- Table structure for friend_recent_players (最近同玩队友持久化表)
+-- ----------------------------
+CREATE TABLE IF NOT EXISTS `friend_recent_players` (
+  `uid` bigint NOT NULL COMMENT '玩家UID',
+  `recent_json` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci COMMENT '最近20名同队玩家JSON',
+  `update_time` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`uid`) USING BTREE
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic COMMENT='最近同玩列表持久化表';
+
 SET FOREIGN_KEY_CHECKS = 1;

@@ -6,6 +6,7 @@ local CmdCode = common.CmdCode     --命令码
 local Database = common.Database
 local GradeDef = require("common.def.GradeDef")
 local BagDef = require("common.def.BagDef")
+local GhostDef = require("common.def.GhostDef")
 local ProtoEnum = require("tools.ProtoEnum")
 
 -- 与 User.GetUserDetails() 保持一致的公开属性白名单, 防止离线详情泄露内部/敏感字段
@@ -132,8 +133,28 @@ function UserAttrLogic.GetOtherOfflineUserDetails(context, quest_uid)
     local ghosts = Database.loaduserghosts(addr_db, quest_uid)
     local cur_ghost_id = type(user_attr.cur_show_ghost) == "table" and user_attr.cur_show_ghost.config_id or nil
     local battle_ghost_uid = ghosts and ghosts.battle_ghost_uniqid
-    local ghost_data = (ghosts and ghosts.ghost_list and battle_ghost_uid and battle_ghost_uid > 0) and ghosts.ghost_list[battle_ghost_uid]
-        or ((ghosts and ghosts.ghost_list and cur_ghost_id) and ghosts.ghost_list[cur_ghost_id] or nil)
+    local function is_valid_battle_pet(g)
+        return type(g) == "table"
+            and g.pet_state ~= GhostDef.PetState.Dormant
+            and g.pet_state ~= GhostDef.PetState.Gallery
+            and (g.life or 0) > 0
+    end
+    local ghost_data = nil
+    if ghosts and type(ghosts.ghost_list) == "table" then
+        if battle_ghost_uid and battle_ghost_uid > 0 and is_valid_battle_pet(ghosts.ghost_list[battle_ghost_uid]) then
+            ghost_data = ghosts.ghost_list[battle_ghost_uid]
+        else
+            -- ghost_list 为 uniqid 字典，切勿用 config_id 直接下标取值；按出战标记或 cur_show_ghost.config_id 匹配有效非休眠灵宠
+            for _, g in pairs(ghosts.ghost_list) do
+                if is_valid_battle_pet(g) and (g.pet_state == GhostDef.PetState.Battle or (cur_ghost_id and g.config_id == cur_ghost_id)) then
+                    ghost_data = g
+                    if g.pet_state == GhostDef.PetState.Battle then
+                        break
+                    end
+                end
+            end
+        end
+    end
 
     local bags = Database.loaduserbags_readonly(addr_db, quest_uid, { [BagDef.BagType.Consume] = true })
     local consume_bag_data = (bags and bags[BagDef.BagType.Consume]) or {}

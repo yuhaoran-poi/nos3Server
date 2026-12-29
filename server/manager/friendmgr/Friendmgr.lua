@@ -28,6 +28,61 @@ local maxplayers = 10
 local Friendmgr = {}
 
 function Friendmgr.Init()
+    if context.addr_db_game and context.addr_db_game > 0 then
+        local ddls = {
+            [[
+                CREATE TABLE IF NOT EXISTS friend_intimacy_pairs (
+                    pair_key VARCHAR(48) NOT NULL,
+                    uid_a BIGINT NOT NULL DEFAULT 0,
+                    uid_b BIGINT NOT NULL DEFAULT 0,
+                    intimacy INT NOT NULL DEFAULT 0,
+                    week_id INT NOT NULL DEFAULT 0,
+                    week_intimacy INT NOT NULL DEFAULT 0,
+                    relation_type TINYINT NOT NULL DEFAULT 0,
+                    relation_create_time BIGINT NOT NULL DEFAULT 0,
+                    unbind_expire_time BIGINT NOT NULL DEFAULT 0,
+                    unbind_requester_uid BIGINT NOT NULL DEFAULT 0,
+                    daily_gift_day_a INT NOT NULL DEFAULT 0,
+                    daily_gift_day_b INT NOT NULL DEFAULT 0,
+                    update_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                    PRIMARY KEY (pair_key),
+                    INDEX idx_uid_a (uid_a),
+                    INDEX idx_uid_b (uid_b)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+            ]],
+            [[
+                CREATE TABLE IF NOT EXISTS friend_relation_applies (
+                    target_uid BIGINT NOT NULL,
+                    applies_json LONGTEXT,
+                    update_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                    PRIMARY KEY (target_uid)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+            ]],
+            [[
+                CREATE TABLE IF NOT EXISTS friend_relation_privacy (
+                    uid BIGINT NOT NULL,
+                    relation_privacy TINYINT NOT NULL DEFAULT 0,
+                    card_shows_json LONGTEXT,
+                    update_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                    PRIMARY KEY (uid)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+            ]],
+            [[
+                CREATE TABLE IF NOT EXISTS friend_recent_players (
+                    uid BIGINT NOT NULL,
+                    recent_json LONGTEXT,
+                    update_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                    PRIMARY KEY (uid)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+            ]],
+        }
+        for idx, ddl in ipairs(ddls) do
+            local r = moon.call("lua", context.addr_db_game, ddl)
+            if not r or r.badresult then
+                moon.error(string.format("[Friendmgr] ensure table #%d failed: %s", idx, tostring(r and r.message)))
+            end
+        end
+    end
     return 123
 end
 
@@ -46,6 +101,13 @@ local REL_APPLY_KEY_PREFIX = "friend:rel_apply:"
 local RECENT_KEY_PREFIX = "friend:recent:"
 local PRIVACY_KEY_PREFIX = "friend:privacy:"
 
+local function sql_escape(s)
+    if type(s) ~= "string" then
+        return ""
+    end
+    return (s:gsub("\\", "\\\\"):gsub("'", "\\'"):gsub("%z", ""))
+end
+
 local function redis_call(...)
     if not context.addr_db_redis or context.addr_db_redis == 0 then
         return nil, "no_redis_service"
@@ -62,6 +124,30 @@ local function redis_call(...)
     return res, nil
 end
 
+local function db_query(sql)
+    if not context.addr_db_game or context.addr_db_game == 0 then
+        return nil, "no_db_game"
+    end
+    local ok, res, err = pcall(moon.call, "lua", context.addr_db_game, sql)
+    if not ok or not res or res.badresult then
+        moon.error("[Friendmgr] db_query err:", ok and (res and res.message or err) or res)
+        return nil, tostring(ok and (res and res.message or err) or res)
+    end
+    return res, nil
+end
+
+local function db_exec_async(sql)
+    if not context.addr_db_game or context.addr_db_game == 0 then
+        return
+    end
+    moon.async(function()
+        local ok, res, err = pcall(moon.call, "lua", context.addr_db_game, sql)
+        if not ok or not res or res.badresult then
+            moon.error("[Friendmgr] db_exec_async err:", ok and (res and res.message or err) or res)
+        end
+    end)
+end
+
 local function get_friend_cfg()
     return GameCfg.FriendConfig and GameCfg.FriendConfig[1] or {}
 end
@@ -75,6 +161,21 @@ local function is_friend_pair(uid1, uid2)
         and v1 <= FriendDef.FriendRelationValue.FriendEnd
 end
 
+local save_pair, load_privacy, save_privacy, notify_intimacy_change
+
+local function clear_card_shows_between(uid1, uid2)
+    local p1, err1 = load_privacy(uid1)
+    if not err1 and p1 and p1.card_shows and p1.card_shows[tostring(uid2)] ~= nil then
+        p1.card_shows[tostring(uid2)] = nil
+        save_privacy(uid1, p1)
+    end
+    local p2, err2 = load_privacy(uid2)
+    if not err2 and p2 and p2.card_shows and p2.card_shows[tostring(uid1)] ~= nil then
+        p2.card_shows[tostring(uid1)] = nil
+        save_privacy(uid2, p2)
+    end
+end
+
 local function load_pair(uid1, uid2)
     local pkey, uid_a, uid_b = FriendDef.MakePairKey(uid1, uid2)
     local pair = context.pair_cache[pkey]
@@ -86,8 +187,32 @@ local function load_pair(uid1, uid2)
             if ok and type(decoded) == "table" then
                 pair = decoded
             end
-        elseif r_err then
-            transient_err = true
+        end
+        if not pair then
+            local rows, db_err = db_query(string.format(
+                "SELECT uid_a, uid_b, intimacy, week_id, week_intimacy, relation_type, relation_create_time, unbind_expire_time, unbind_requester_uid, daily_gift_day_a, daily_gift_day_b FROM friend_intimacy_pairs WHERE pair_key = '%s' LIMIT 1;",
+                sql_escape(pkey)))
+            if rows and #rows > 0 then
+                local r = rows[1]
+                pair = {
+                    uid_a = tonumber(r.uid_a) or uid_a,
+                    uid_b = tonumber(r.uid_b) or uid_b,
+                    intimacy = tonumber(r.intimacy) or 0,
+                    week_id = tonumber(r.week_id) or FriendDef.GetWeekId(moon.time()),
+                    week_intimacy = tonumber(r.week_intimacy) or 0,
+                    relation_type = tonumber(r.relation_type) or 0,
+                    relation_create_time = tonumber(r.relation_create_time) or 0,
+                    unbind_expire_time = tonumber(r.unbind_expire_time) or 0,
+                    unbind_requester_uid = tonumber(r.unbind_requester_uid) or 0,
+                    daily_gift_day_a = tonumber(r.daily_gift_day_a) or 0,
+                    daily_gift_day_b = tonumber(r.daily_gift_day_b) or 0,
+                }
+                if not r_err then
+                    redis_call("SET", PAIR_KEY_PREFIX .. pkey, jencode(pair))
+                end
+            elseif r_err and db_err then
+                transient_err = true
+            end
         end
         if not pair then
             pair = {
@@ -104,7 +229,6 @@ local function load_pair(uid1, uid2)
                 daily_gift_day_b = 0,
             }
         end
-        -- Redis 瞬时抖动时不写入缓存与回写空表，防止覆盖玩家真实亲密度与道侣关系
         if not transient_err then
             context.pair_cache[pkey] = pair
         end
@@ -114,6 +238,7 @@ local function load_pair(uid1, uid2)
     local now = moon.time()
     local cur_week = FriendDef.GetWeekId(now)
     local dirty = false
+    local expired_unbind = false
     if (pair.week_id or 0) ~= cur_week then
         pair.week_id = cur_week
         pair.week_intimacy = 0
@@ -127,26 +252,63 @@ local function load_pair(uid1, uid2)
         pair.unbind_expire_time = 0
         pair.unbind_requester_uid = 0
         dirty = true
+        expired_unbind = true
     end
     if dirty and not transient_err then
-        redis_call("SET", PAIR_KEY_PREFIX .. pkey, jencode(pair))
+        save_pair(pkey, pair)
+        if expired_unbind then
+            clear_card_shows_between(pair.uid_a or uid_a, pair.uid_b or uid_b)
+            notify_intimacy_change(pair.uid_a or uid_a, pair.uid_b or uid_b, 0, pair, FriendDef.IntimacyReason.RelationChange)
+            notify_intimacy_change(pair.uid_b or uid_b, pair.uid_a or uid_a, 0, pair, FriendDef.IntimacyReason.RelationChange)
+        end
     end
     return pair, pkey, transient_err
 end
 
-local function save_pair(pkey, pair)
+save_pair = function(pkey, pair)
     context.pair_cache[pkey] = pair
     redis_call("SET", PAIR_KEY_PREFIX .. pkey, jencode(pair))
+    db_exec_async(string.format([[
+        INSERT INTO friend_intimacy_pairs (
+            pair_key, uid_a, uid_b, intimacy, week_id, week_intimacy,
+            relation_type, relation_create_time, unbind_expire_time, unbind_requester_uid,
+            daily_gift_day_a, daily_gift_day_b
+        ) VALUES ('%s', %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d)
+        ON DUPLICATE KEY UPDATE
+            intimacy = VALUES(intimacy),
+            week_id = VALUES(week_id),
+            week_intimacy = VALUES(week_intimacy),
+            relation_type = VALUES(relation_type),
+            relation_create_time = VALUES(relation_create_time),
+            unbind_expire_time = VALUES(unbind_expire_time),
+            unbind_requester_uid = VALUES(unbind_requester_uid),
+            daily_gift_day_a = VALUES(daily_gift_day_a),
+            daily_gift_day_b = VALUES(daily_gift_day_b);
+    ]],
+        sql_escape(pkey),
+        tonumber(pair.uid_a) or 0,
+        tonumber(pair.uid_b) or 0,
+        tonumber(pair.intimacy) or 0,
+        tonumber(pair.week_id) or 0,
+        tonumber(pair.week_intimacy) or 0,
+        tonumber(pair.relation_type) or 0,
+        tonumber(pair.relation_create_time) or 0,
+        tonumber(pair.unbind_expire_time) or 0,
+        tonumber(pair.unbind_requester_uid) or 0,
+        tonumber(pair.daily_gift_day_a) or 0,
+        tonumber(pair.daily_gift_day_b) or 0))
 end
 
 local function load_rel_applies(uid)
     local applies = context.rel_applies_cache[uid]
     if not applies then
         applies = {}
+        local loaded = false
         local raw, r_err = redis_call("GET", REL_APPLY_KEY_PREFIX .. tostring(uid))
         if type(raw) == "string" and raw ~= "" then
             local ok, decoded = pcall(jdecode, raw)
             if ok and type(decoded) == "table" then
+                loaded = true
                 for k, v in pairs(decoded) do
                     local nk = tonumber(k)
                     if nk and type(v) == "table" then
@@ -155,10 +317,30 @@ local function load_rel_applies(uid)
                 end
             end
         end
-        if not r_err then
-            context.rel_applies_cache[uid] = applies
+        if not loaded then
+            local rows, db_err = db_query(string.format(
+                "SELECT applies_json FROM friend_relation_applies WHERE target_uid = %d LIMIT 1;",
+                tonumber(uid) or 0))
+            if rows and #rows > 0 and type(rows[1].applies_json) == "string" and rows[1].applies_json ~= "" then
+                local ok, decoded = pcall(jdecode, rows[1].applies_json)
+                if ok and type(decoded) == "table" then
+                    loaded = true
+                    for k, v in pairs(decoded) do
+                        local nk = tonumber(k)
+                        if nk and type(v) == "table" then
+                            applies[nk] = v
+                        end
+                    end
+                    if not r_err then
+                        redis_call("SET", REL_APPLY_KEY_PREFIX .. tostring(uid), rows[1].applies_json)
+                    end
+                end
+            elseif r_err and db_err then
+                return applies, true
+            end
         end
-        return applies, r_err ~= nil
+        context.rel_applies_cache[uid] = applies
+        return applies, false
     end
     return applies, false
 end
@@ -169,56 +351,115 @@ local function save_rel_applies(uid, applies)
     for k, v in pairs(applies) do
         out[tostring(k)] = v
     end
-    redis_call("SET", REL_APPLY_KEY_PREFIX .. tostring(uid), jencode(out))
+    local encoded = jencode(out)
+    redis_call("SET", REL_APPLY_KEY_PREFIX .. tostring(uid), encoded)
+    db_exec_async(string.format([[
+        INSERT INTO friend_relation_applies (target_uid, applies_json)
+        VALUES (%d, '%s')
+        ON DUPLICATE KEY UPDATE applies_json = VALUES(applies_json);
+    ]], tonumber(uid) or 0, sql_escape(encoded)))
 end
 
 local function load_recent(uid)
     local list = context.recent_cache[uid]
     if not list then
         list = {}
+        local loaded = false
         local raw, r_err = redis_call("GET", RECENT_KEY_PREFIX .. tostring(uid))
         if type(raw) == "string" and raw ~= "" then
             local ok, decoded = pcall(jdecode, raw)
             if ok and type(decoded) == "table" then
+                loaded = true
                 list = decoded
             end
         end
-        if not r_err then
-            context.recent_cache[uid] = list
+        if not loaded then
+            local rows, db_err = db_query(string.format(
+                "SELECT recent_json FROM friend_recent_players WHERE uid = %d LIMIT 1;",
+                tonumber(uid) or 0))
+            if rows and #rows > 0 and type(rows[1].recent_json) == "string" and rows[1].recent_json ~= "" then
+                local ok, decoded = pcall(jdecode, rows[1].recent_json)
+                if ok and type(decoded) == "table" then
+                    loaded = true
+                    list = decoded
+                    if not r_err then
+                        redis_call("SET", RECENT_KEY_PREFIX .. tostring(uid), rows[1].recent_json)
+                    end
+                end
+            elseif r_err and db_err then
+                return list, true
+            end
         end
-        return list, r_err ~= nil
+        context.recent_cache[uid] = list
+        return list, false
     end
     return list, false
 end
 
 local function save_recent(uid, list)
     context.recent_cache[uid] = list
-    redis_call("SET", RECENT_KEY_PREFIX .. tostring(uid), jencode(list))
+    local encoded = jencode(list)
+    redis_call("SET", RECENT_KEY_PREFIX .. tostring(uid), encoded)
+    db_exec_async(string.format([[
+        INSERT INTO friend_recent_players (uid, recent_json)
+        VALUES (%d, '%s')
+        ON DUPLICATE KEY UPDATE recent_json = VALUES(recent_json);
+    ]], tonumber(uid) or 0, sql_escape(encoded)))
 end
 
-local function load_privacy(uid)
+load_privacy = function(uid)
     local p = context.privacy_cache[uid]
     if not p then
         p = { relation_privacy = 0, card_shows = {} }
+        local loaded = false
         local raw, r_err = redis_call("GET", PRIVACY_KEY_PREFIX .. tostring(uid))
         if type(raw) == "string" and raw ~= "" then
             local ok, decoded = pcall(jdecode, raw)
             if ok and type(decoded) == "table" then
+                loaded = true
                 p.relation_privacy = tonumber(decoded.relation_privacy) or 0
                 p.card_shows = type(decoded.card_shows) == "table" and decoded.card_shows or {}
             end
         end
-        if not r_err then
-            context.privacy_cache[uid] = p
+        if not loaded then
+            local rows, db_err = db_query(string.format(
+                "SELECT relation_privacy, card_shows_json FROM friend_relation_privacy WHERE uid = %d LIMIT 1;",
+                tonumber(uid) or 0))
+            if rows and #rows > 0 then
+                loaded = true
+                p.relation_privacy = tonumber(rows[1].relation_privacy) or 0
+                if type(rows[1].card_shows_json) == "string" and rows[1].card_shows_json ~= "" then
+                    local ok, cs = pcall(jdecode, rows[1].card_shows_json)
+                    if ok and type(cs) == "table" then
+                        p.card_shows = cs
+                    end
+                end
+                if not r_err then
+                    redis_call("SET", PRIVACY_KEY_PREFIX .. tostring(uid), jencode(p))
+                end
+            elseif r_err and db_err then
+                return p, true
+            end
         end
-        return p, r_err ~= nil
+        context.privacy_cache[uid] = p
+        return p, false
     end
     return p, false
 end
 
-local function save_privacy(uid, p)
+save_privacy = function(uid, p)
     context.privacy_cache[uid] = p
     redis_call("SET", PRIVACY_KEY_PREFIX .. tostring(uid), jencode(p))
+    db_exec_async(string.format([[
+        INSERT INTO friend_relation_privacy (uid, relation_privacy, card_shows_json)
+        VALUES (%d, %d, '%s')
+        ON DUPLICATE KEY UPDATE
+            relation_privacy = VALUES(relation_privacy),
+            card_shows_json = VALUES(card_shows_json);
+    ]],
+        tonumber(uid) or 0,
+        tonumber(p.relation_privacy) or 0,
+        sql_escape(jencode(p.card_shows or {}))))
 end
 
 local function count_user_relation_slots(uid, rel_type)
@@ -239,26 +480,34 @@ end
 
 local function clear_pair_relation_on_break(uid1, uid2)
     local pair, pkey = load_pair(uid1, uid2)
-    if (pair.relation_type or 0) > 0 or (pair.unbind_expire_time or 0) > 0 then
+    local had_rel_or_unbind = ((pair.relation_type or 0) > 0 or (pair.unbind_expire_time or 0) > 0)
+    if had_rel_or_unbind then
         pair.relation_type = 0
         pair.relation_create_time = 0
         pair.unbind_expire_time = 0
         pair.unbind_requester_uid = 0
         save_pair(pkey, pair)
     end
+    clear_card_shows_between(uid1, uid2)
     local ap1 = load_rel_applies(uid1)
-    if ap1[uid2] then
+    local had_ap1 = ap1[uid2] ~= nil
+    if had_ap1 then
         ap1[uid2] = nil
         save_rel_applies(uid1, ap1)
     end
     local ap2 = load_rel_applies(uid2)
-    if ap2[uid1] then
+    local had_ap2 = ap2[uid1] ~= nil
+    if had_ap2 then
         ap2[uid1] = nil
         save_rel_applies(uid2, ap2)
     end
+    if had_rel_or_unbind or had_ap1 or had_ap2 then
+        notify_intimacy_change(uid1, uid2, 0, pair, FriendDef.IntimacyReason.RelationChange)
+        notify_intimacy_change(uid2, uid1, 0, pair, FriendDef.IntimacyReason.RelationChange)
+    end
 end
 
-local function notify_intimacy_change(uid, target_uid, add_val, pair, reason)
+notify_intimacy_change = function(uid, target_uid, add_val, pair, reason)
     local cfg = get_friend_cfg()
     local rel_type = pair.relation_type or 0
     local rel_lv = rel_type > 0 and FriendDef.CalcRelationLevel(pair.intimacy, cfg) or 0
@@ -813,6 +1062,7 @@ function Friendmgr.UnbindRelation(data)
         pair.unbind_expire_time = 0
         pair.unbind_requester_uid = 0
         save_pair(pkey, pair)
+        clear_card_shows_between(uid, target_uid)
         notify_intimacy_change(uid, target_uid, 0, pair, FriendDef.IntimacyReason.RelationChange)
         notify_intimacy_change(target_uid, uid, 0, pair, FriendDef.IntimacyReason.RelationChange)
         return { code = ErrorCode.None, unbind_expire_time = 0 }
@@ -874,37 +1124,73 @@ function Friendmgr.GetRelationProfile(data)
         end
 
         local cfg = get_friend_cfg()
-        local rel_map = Friendmgr.GetRelations(target_uid) or {}
-        for fuid, rval in pairs(rel_map) do
-            if rval >= FriendDef.FriendRelationValue.FriendStart
-                and rval <= FriendDef.FriendRelationValue.FriendEnd then
-                local pair = load_pair(target_uid, fuid)
-                if (pair.relation_type or 0) > 0 then
-                    table.insert(query_uids, fuid)
-                    table.insert(list, {
-                        uid = fuid,
-                        nick_name = "",
-                        head_icon = 0,
-                        head_frame = 0,
-                        relation_type = pair.relation_type,
-                        relation_level = FriendDef.CalcRelationLevel(pair.intimacy, cfg),
-                        intimacy = pair.intimacy or 0,
-                        show_on_card = privacy.card_shows[tostring(fuid)] == true,
-                    })
+        local rel_map = Friendmgr.GetRelations(target_uid)
+        local candidate_uids = {}
+        local seen_uids = {}
+        if rel_map and next(rel_map) ~= nil then
+            for fuid, rval in pairs(rel_map) do
+                if rval >= FriendDef.FriendRelationValue.FriendStart
+                    and rval <= FriendDef.FriendRelationValue.FriendEnd then
+                    seen_uids[fuid] = true
+                    table.insert(candidate_uids, fuid)
+                end
+            end
+        else
+            -- Redis 冷启动且目标玩家尚未上线时，从 MySQL friend_intimacy_pairs 回源候选关系对
+            local rows = db_query(string.format(
+                "SELECT uid_a, uid_b FROM friend_intimacy_pairs WHERE (uid_a = %d OR uid_b = %d) AND relation_type > 0;",
+                tonumber(target_uid) or 0, tonumber(target_uid) or 0))
+            if rows then
+                for _, r in ipairs(rows) do
+                    local ua = tonumber(r.uid_a) or 0
+                    local ub = tonumber(r.uid_b) or 0
+                    local fuid = (ua == target_uid) and ub or ua
+                    if fuid > 0 and not seen_uids[fuid] then
+                        seen_uids[fuid] = true
+                        table.insert(candidate_uids, fuid)
+                    end
                 end
             end
         end
+
+        for _, fuid in ipairs(candidate_uids) do
+            local pair = load_pair(target_uid, fuid)
+            if (pair.relation_type or 0) > 0 then
+                table.insert(query_uids, fuid)
+                table.insert(list, {
+                    uid = fuid,
+                    nick_name = "",
+                    head_icon = 0,
+                    head_frame = 0,
+                    relation_type = pair.relation_type,
+                    relation_level = FriendDef.CalcRelationLevel(pair.intimacy, cfg),
+                    intimacy = pair.intimacy or 0,
+                    show_on_card = privacy.card_shows[tostring(fuid)] == true,
+                })
+            end
+        end
+        table.sort(list, function(a, b)
+            if (a.relation_type or 0) ~= (b.relation_type or 0) then
+                return (a.relation_type or 99) < (b.relation_type or 99)
+            end
+            return (a.intimacy or 0) > (b.intimacy or 0)
+        end)
     end
     if #query_uids > 0 then
-        local attrs = UserAttrLogic.QueryOtherUsersSimpleAttr(context, query_uids)
-        if attrs then
-            for _, item in ipairs(list) do
-                local attr = attrs[item.uid]
-                if attr then
-                    item.nick_name = attr.nick_name or ""
-                    item.head_icon = attr.head_icon or 0
-                    item.head_frame = attr.head_frame or 0
-                end
+        local attrs = UserAttrLogic.QueryOtherUsersSimpleAttr(context, query_uids) or {}
+        for _, item in ipairs(list) do
+            local attr = attrs[item.uid]
+            if not attr then
+                attr = UserAttrLogic.QueryOtherUserAttr(context, item.uid, {
+                    ProtoEnum.UserAttrType.nick_name,
+                    ProtoEnum.UserAttrType.head_icon,
+                    ProtoEnum.UserAttrType.head_frame,
+                })
+            end
+            if attr then
+                item.nick_name = attr.nick_name or ""
+                item.head_icon = attr.head_icon or 0
+                item.head_frame = attr.head_frame or 0
             end
         end
     end
