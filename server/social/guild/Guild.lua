@@ -1815,6 +1815,64 @@ function Guild.AdminAddFund(amount)
     }
 end
 
+--- 后台 GM 增加宗门经验（自动触发升级并立即落盘）
+function Guild.AdminAddExp(amount)
+    local scope <close> = lock()
+    local info = scripts.GuildModel.MutGetGuildInfoDB()
+    if not info or info.status ~= EGuildStatus.eGS_Normal then
+        return { code = ErrorCode.GuildNotExist }
+    end
+    local delta = math.max(0, math.floor(tonumber(amount) or 0))
+    local lv = info.level or 1
+    if delta > 0 and lv < 20 then
+        info.exp = (info.exp or 0) + delta
+        local leveled_up = false
+        while lv < 20 do
+            local need = GuildDef.GetGuildExpNeed(lv)
+            if need <= 0 or (info.exp or 0) < need then
+                break
+            end
+            info.exp = (info.exp or 0) - need
+            lv = lv + 1
+            info.level = lv
+            leveled_up = true
+            scripts.GuildRecord.AddRecord(EGuildRecordType.eRT_LevelUp, 0, "SYSTEM", 0, "", lv, 0)
+        end
+        if lv >= 20 then
+            info.exp = 0
+            info.exp_overflow = 0
+        end
+        if leveled_up then
+            GuildDef.SyncUnlockedBadgeFrames(info, os.time())
+        end
+    end
+    scripts.GuildModel.Save(false)
+    sync_summary_to_mgr(info)
+    return {
+        code = ErrorCode.None,
+        level = info.level or 1,
+        exp = info.exp or 0,
+    }
+end
+
+--- 后台 GM 增减宗门本周活跃度（立即落盘）
+function Guild.AdminAddActiveness(amount)
+    local scope <close> = lock()
+    local info = scripts.GuildModel.MutGetGuildInfoDB()
+    if not info or info.status ~= EGuildStatus.eGS_Normal then
+        return { code = ErrorCode.GuildNotExist }
+    end
+    check_roll_week(info, os.time())
+    local delta = math.floor(tonumber(amount) or 0)
+    info.week_activeness = math.max(0, (info.week_activeness or 0) + delta)
+    scripts.GuildModel.Save(false)
+    sync_summary_to_mgr(info)
+    return {
+        code = ErrorCode.None,
+        week_activeness = info.week_activeness or 0,
+    }
+end
+
 --- 查询玩家当前在宗门鉴宝架上的全部唯一物品 ID（供玩家登录对账解锁残留鉴宝锁）
 function Guild.GetUserAppraiseUniqIds(uid)
     local scope <close> = lock()

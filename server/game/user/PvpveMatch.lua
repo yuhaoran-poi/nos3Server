@@ -218,6 +218,44 @@ function PvpveMatch.ClearSafeBoxBagAfterSettle()
     return true
 end
 
+-- GM: 设置玩家 PVPVE 乾坤匣档位与有效期(tier: 0/1/2, days 默认 30)
+function PvpveMatch.GMSetSafeboxTier(tier, days)
+    tier = math.tointeger(tier) or 0
+    days = math.tointeger(days) or 30
+    if tier < 0 or tier > 2 then
+        return { ok = false, error = "tier must be 0, 1 or 2" }
+    end
+    if days <= 0 then
+        days = 30
+    end
+    local attr = ensure_safebox_attr()
+    if not attr then
+        return { ok = false, error = "user attr unavailable" }
+    end
+    local now_ts = moon.time()
+    attr.safebox_expire_ts = attr.safebox_expire_ts or {}
+    local expire_ts = 0
+    if tier == 0 then
+        attr.safebox_active_tier = 0
+        attr.safebox_expire_ts[1] = 0
+        attr.safebox_expire_ts[2] = 0
+    else
+        expire_ts = now_ts + days * 86400
+        attr.safebox_active_tier = tier
+        attr.safebox_expire_ts[tier] = expire_ts
+    end
+    if scripts.User and scripts.User.SetUserAttr then
+        scripts.User.SetUserAttr({
+            safebox_active_tier = attr.safebox_active_tier,
+            safebox_expire_ts = attr.safebox_expire_ts,
+        }, true)
+    end
+    mark_user_attr_dirty()
+    moon.info(string.format("GMSetSafeboxTier uid=%d tier=%d days=%d expire_ts=%d",
+        context.uid, tier, days, expire_ts))
+    return { ok = true, tier = tier, expire_ts = expire_ts }
+end
+
 function PvpveMatch.SyncSafeBoxBagFromSettle(_safebox_bag)
     -- 兼容旧调用：乾坤匣物品已在 Room.GameSettle 并入仓库/邮件，此处统一清空防重复发放
     return PvpveMatch.ClearSafeBoxBagAfterSettle()

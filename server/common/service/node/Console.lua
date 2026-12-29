@@ -1545,4 +1545,66 @@ function Console.ghost_add(uid, config_id)
     return Response(0, string.format("OK uniqid=%s", tostring(res.uniqid or 0)), string.format("%d %d", uid, config_id))
 end
 
+function Console.guild_add_exp(guild_id, amount)
+    guild_id = math.tointeger(guild_id)
+    amount = math.tointeger(amount)
+    if not guild_id or guild_id <= 0 or not amount or amount <= 0 then
+        return Response(444, "usage: guild_add_exp <guild_id> <amount>")
+    end
+    local loc, err = clusterd.call(3999, "guildmgr", "GuildMgr.GetGuildNodeAndAddr", guild_id)
+    if err or type(loc) ~= "table" or loc.code ~= 0 or not loc.guild_node or not loc.addr_guild then
+        return Response(444, "guild not loaded: " .. tostring(err or (loc and loc.code)), tostring(guild_id))
+    end
+    local res, eerr = clusterd.call(loc.guild_node, loc.addr_guild, "Guild.AdminAddExp", amount)
+    if eerr or not res or res.code ~= 0 then
+        return Response(444, "guild_add_exp failed: " .. tostring(eerr or (res and res.code)), tostring(guild_id))
+    end
+    return Response(0, string.format("OK level=%d exp=%d", res.level or 1, res.exp or 0), string.format("%d %d", guild_id, amount))
+end
+
+function Console.guild_add_activeness(guild_id, amount)
+    guild_id = math.tointeger(guild_id)
+    amount = math.tointeger(amount)
+    if not guild_id or guild_id <= 0 or not amount or amount == 0 then
+        return Response(444, "usage: guild_add_activeness <guild_id> <amount>")
+    end
+    local loc, err = clusterd.call(3999, "guildmgr", "GuildMgr.GetGuildNodeAndAddr", guild_id)
+    if err or type(loc) ~= "table" or loc.code ~= 0 or not loc.guild_node or not loc.addr_guild then
+        return Response(444, "guild not loaded: " .. tostring(err or (loc and loc.code)), tostring(guild_id))
+    end
+    local res, aerr = clusterd.call(loc.guild_node, loc.addr_guild, "Guild.AdminAddActiveness", amount)
+    if aerr or not res or res.code ~= 0 then
+        return Response(444, "guild_add_activeness failed: " .. tostring(aerr or (res and res.code)), tostring(guild_id))
+    end
+    return Response(0, string.format("OK week_activeness=%d", res.week_activeness or 0), string.format("%d %d", guild_id, amount))
+end
+
+function Console.add_role_exp(uid, add_exp, role_id)
+    uid = math.tointeger(uid)
+    add_exp = math.tointeger(add_exp)
+    role_id = math.tointeger(role_id) or 0
+    if not uid or uid <= 0 or not add_exp or add_exp <= 0 then
+        return Response(444, "usage: add_role_exp <uid> <add_exp> [role_id]")
+    end
+    local res, err = context.call_user(uid, "Role.GMAddRoleExp", role_id, add_exp)
+    if err or type(res) ~= "table" or not res.ok then
+        return Response(444, tostring(err or (res and res.error) or "Failed"), string.format("%d %d %d", uid, add_exp, role_id))
+    end
+    return Response(0, string.format("OK role=%s new_exp=%s", tostring(res.role_id or 0), tostring(res.new_exp or 0)), string.format("%d %d %d", uid, add_exp, role_id))
+end
+
+function Console.set_safebox_tier(uid, tier, days)
+    uid = math.tointeger(uid)
+    tier = math.tointeger(tier)
+    days = math.tointeger(days) or 30
+    if not uid or uid <= 0 or tier == nil or tier < 0 or tier > 2 then
+        return Response(444, "usage: set_safebox_tier <uid> <0|1|2> [days]")
+    end
+    local res, err = context.call_user(uid, "PvpveMatch.GMSetSafeboxTier", tier, days)
+    if err or type(res) ~= "table" or not res.ok then
+        return Response(444, tostring(err or (res and res.error) or "Failed"), string.format("%d %d %d", uid, tier, days))
+    end
+    return Response(0, string.format("OK tier=%d expire_ts=%d", res.tier or 0, res.expire_ts or 0), string.format("%d %d %d", uid, tier, days))
+end
+
 return Console

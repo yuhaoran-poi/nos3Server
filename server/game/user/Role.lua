@@ -1197,6 +1197,38 @@ function Role.GMSetEnergy(energy, role_id)
     moon.info(string.format("GMSetEnergy uid=%d role=%d energy=%d", context.uid, role_info.config_id, energy))
     return true
 end
+
+-- GM: 增加指定角色经验(role_id 缺省/0 取当前出战角色)
+function Role.GMAddRoleExp(role_id, add_exp)
+    add_exp = math.tointeger(add_exp) or 0
+    if add_exp <= 0 then
+        return { ok = false, error = "add_exp must be > 0" }
+    end
+    local roles = scripts.UserModel.GetRoles()
+    if not roles or not roles.role_list then
+        return { ok = false, error = "roles not loaded" }
+    end
+    local target_role_id = math.tointeger(role_id) or 0
+    if target_role_id <= 0 then
+        target_role_id = roles.battle_role_id or 0
+    end
+    if not target_role_id or target_role_id <= 0 or not roles.role_list[target_role_id] then
+        return { ok = false, error = "role not exist" }
+    end
+    local code, new_exp = Role.GameAddExp(target_role_id, add_exp)
+    if code ~= ErrorCode.None then
+        return { ok = false, error = string.format("errcode=%s", tostring(code)) }
+    end
+    local change_roles = {}
+    change_roles[target_role_id] = "GMAddRoleExp"
+    Role.SaveAndLog(change_roles)
+    if context.net_id and context.net_id ~= 0 then
+        Role.SyncRoleInfoToClient(target_role_id)
+    end
+    moon.info(string.format("GMAddRoleExp uid=%d role=%d add=%d new_exp=%d",
+        context.uid, target_role_id, add_exp, new_exp or 0))
+    return { ok = true, role_id = target_role_id, new_exp = new_exp or 0 }
+end
 -- ============ 精力系统 END ============
 
 -- 计算装备在方案 equips 中的槽位key: 法器=9 戒指=10 八卦=BaguaBase+type5(卦位); 非装备返回nil
