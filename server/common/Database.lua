@@ -535,6 +535,24 @@ function _M.RedisClearChatReportCooldownDedup(addr_db_redis, target_uid)
     redis_send(addr_db_redis, "DEL", "chat:report_cd_uids:" .. tostring(target_uid))
 end
 
+-- 自动禁言触发后将本轮举报人集合原子迁移至冷却期去重集合（清空正式计数集合，并防止原举报人冷却期内重复刷举报）
+function _M.RedisMoveChatReportToCooldownDedup(addr_db_redis, target_uid, ttl_sec)
+    if not addr_db_redis or not target_uid then
+        return
+    end
+    local src_key = "chat:report_uids:" .. tostring(target_uid)
+    local dst_key = "chat:report_cd_uids:" .. tostring(target_uid)
+    local ttl = math.max(60, tonumber(ttl_sec) or 3600)
+    local ok, err = redis_call(addr_db_redis, "RENAME", src_key, dst_key)
+    if ok == false then
+        moon.warn("RedisMoveChatReportToCooldownDedup RENAME fallback:", tostring(err))
+        redis_send(addr_db_redis, "DEL", src_key)
+        redis_send(addr_db_redis, "DEL", dst_key)
+        return
+    end
+    redis_send(addr_db_redis, "EXPIRE", dst_key, ttl)
+end
+
 -- 获取用户方法
 function _M.loaduser(addr, uid)
     local cmd = string.format([[

@@ -137,10 +137,14 @@ function ChatProxy.PBChatReqCmd(req)
     end
     --是否处于禁言状态
     if user_attr.chat_ban and (user_attr.chat_ban_time or 0) <= now_ts then
-        user_attr.chat_ban = false
         context.re_chat_cnt = 0
         context.chat_repeat_scopes = nil
         context.stranger_pm_history = nil
+        scripts.User.SetUserAttr({ chat_ban = false, chat_ban_time = 0 }, false)
+        -- proto3 会省略默认零值(false/0)，额外推送非零已过期时间戳 1 清掉客户端残留 ChatBanTime
+        if context.net_id and context.net_id ~= 0 then
+            context.S2C(context.net_id, CmdCode.PBUserAttrSyncCmd, { attr = { chat_ban_time = 1 } }, 0)
+        end
     end
     if user_attr.chat_ban then
         context.R2C(CmdCode.PBChatRspCmd, { code = ErrorCode.ChatSilence }, req)
@@ -318,8 +322,7 @@ function ChatProxy.PBChatReqCmd(req)
             next_re_chat_cnt = (scope_entry.cnt or 0) + 1
             if next_re_chat_cnt > repeat_cnt then
                 local temp_end_ts = math.max(context.gm_ban_chat_ts or 0, now_ts + ban_time)
-                user_attr.chat_ban = true
-                user_attr.chat_ban_time = temp_end_ts
+                scripts.User.SetUserAttr({ chat_ban = true, chat_ban_time = temp_end_ts }, true)
                 context.chat_repeat_scopes[scope_key] = nil
                 context.R2C(CmdCode.PBChatRspCmd, { code = ErrorCode.ChatRepeat }, req)
                 return { code = ErrorCode.ChatRepeat }
@@ -352,8 +355,7 @@ function ChatProxy.PBChatReqCmd(req)
         context.stranger_pm_history = valid_history
         if same_msg_target_cnt >= STRANGER_SAME_MSG_MAX_TARGETS then
             local temp_end_ts = math.max(context.gm_ban_chat_ts or 0, now_ts + ban_time)
-            user_attr.chat_ban = true
-            user_attr.chat_ban_time = temp_end_ts
+            scripts.User.SetUserAttr({ chat_ban = true, chat_ban_time = temp_end_ts }, true)
             context.stranger_pm_history = nil
             context.R2C(CmdCode.PBChatRspCmd, { code = ErrorCode.ChatRepeat }, req)
             return { code = ErrorCode.ChatRepeat }
@@ -594,7 +596,12 @@ function ChatProxy.GMBanChat(ban_chat_ts)
         context.re_chat_cnt = 0
         context.chat_repeat_scopes = nil
         context.stranger_pm_history = nil
-        scripts.User.SetUserAttr({ chat_ban = false, chat_ban_time = 0 }, true)
+        scripts.User.SetUserAttr({ chat_ban = false, chat_ban_time = 0 }, false)
+        -- proto3 会省略默认零值(false/0)导致客户端 CombineStruct 跳过覆盖，
+        -- 额外推送非零已过期时间戳 1 使客户端 bHasChatBanTime=true 并清掉残留的未来禁言截止时间
+        if context.net_id and context.net_id ~= 0 then
+            context.S2C(context.net_id, CmdCode.PBUserAttrSyncCmd, { attr = { chat_ban_time = 1 } }, 0)
+        end
     end
     moon.info(string.format("ChatProxy.GMBanChat uid=%s ban_chat_ts=%d now=%d",
         tostring(context.uid), ban_chat_ts, now_ts))

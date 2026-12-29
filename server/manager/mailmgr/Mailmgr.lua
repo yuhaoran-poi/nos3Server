@@ -281,13 +281,13 @@ function Mailmgr.ReportChatPlayer(data)
                 target_uid, tostring(ban_err)))
             return { code = ErrorCode.ServerInternalError }
         end
+        local cd_duration = math.max(60, auto_ban_sec)
         if context.addr_db_redis and context.addr_db_redis > 0 then
-            pcall(redisd.send, context.addr_db_redis, "SETEX", cd_key, math.max(60, auto_ban_sec), tostring(now_ts))
+            pcall(redisd.send, context.addr_db_redis, "SETEX", cd_key, cd_duration, tostring(now_ts))
         end
-        -- 同步清理正式计数集合、旧发言标记与冷却期去重集合，确保解禁后需重新发言才可再次计入
-        Database.RedisClearChatReportTarget(context.addr_db_redis, target_uid)
+        -- 将本轮举报人迁移至冷却期去重集合（清空正式计数集合，并防止原举报人在冷却期内重复刷举报），同时清理旧发言标记
+        Database.RedisMoveChatReportToCooldownDedup(context.addr_db_redis, target_uid, cd_duration)
         Database.RedisClearChatSpoke(context.addr_db_redis, target_uid)
-        Database.RedisClearChatReportCooldownDedup(context.addr_db_redis, target_uid)
     end
 
     Database.insert_chat_report_log(context.addr_db_game, {
