@@ -522,11 +522,11 @@ function ItemDef.newItemDataFromData(itemdata, itype, item_type)
         end
         if itemdata.special_info.ghost_relic and next(itemdata.special_info.ghost_relic) ~= nil then
             new_data.special_info.ghost_relic = LuaExt.const(table.copy(defaultPBGhostRelic))
-            new_data.special_info.ghost_relic.cur_durability = itemdata.special_info.ghost_relic.cur_durability
-            new_data.special_info.ghost_relic.strong_value = itemdata.special_info.ghost_relic.strong_value
-            new_data.special_info.ghost_relic.tabooword_id = itemdata.special_info.ghost_relic.tabooword_id
-            new_data.special_info.ghost_relic.light_cnt = itemdata.special_info.ghost_relic.light_cnt
-            new_data.special_info.ghost_relic.repair_strong_cnt = itemdata.special_info.ghost_relic.repair_strong_cnt
+            new_data.special_info.ghost_relic.cur_durability = itemdata.special_info.ghost_relic.cur_durability or 0
+            new_data.special_info.ghost_relic.strong_value = itemdata.special_info.ghost_relic.strong_value or 0
+            new_data.special_info.ghost_relic.tabooword_id = itemdata.special_info.ghost_relic.tabooword_id or 0
+            new_data.special_info.ghost_relic.light_cnt = itemdata.special_info.ghost_relic.light_cnt or 0
+            new_data.special_info.ghost_relic.repair_strong_cnt = itemdata.special_info.ghost_relic.repair_strong_cnt or 0
             new_data.special_info.ghost_relic.tags = table.copy(itemdata.special_info.ghost_relic.tags or {})
             new_data.special_info.ghost_relic.ability_tag = table.copy(itemdata.special_info.ghost_relic.ability_tag or {})
         end

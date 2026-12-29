@@ -1550,6 +1550,14 @@ function Room.GameSettle(settle_info)
                             }
                         end
                         item_list[item_id].count = item_list[item_id].count + itemdata.common_info.item_count
+                        if itemdata.special_info and itemdata.special_info.durab_item and itemdata.special_info.durab_item.cur_durability ~= nil then
+                            if not mod_params[item_id] then
+                                mod_params[item_id] = {}
+                            end
+                            for _ = 1, itemdata.common_info.item_count do
+                                table.insert(mod_params[item_id], { cur_durability = itemdata.special_info.durab_item.cur_durability })
+                            end
+                        end
                     end
                 end
             end
@@ -2442,8 +2450,12 @@ function Room.GameSettle(settle_info)
                 pcall(scripts.GuildProxy.OnGuildBossSettle, settle_info)
             end
         end
-        local valid_team_clear = (settle_info.chapter_id == 4001 and (settle_info.guild_boss_stay_sec or 0) >= 60)
+        local valid_match_clear = (settle_info.chapter_id == 4001 and (settle_info.guild_boss_stay_sec or 0) >= 60)
             or (settle_info.chapter_id ~= 4001 and (settle_info.is_complete or 0) == 1)
+        if valid_match_clear and scripts.GuildProxy.OnMatchClearedForDivination then
+            pcall(scripts.GuildProxy.OnMatchClearedForDivination)
+        end
+        local valid_team_clear = valid_match_clear
         if settle_info.is_team == 1 and settle_info.chapter_id ~= 5001 and valid_team_clear then
             local attr = scripts.UserModel.GetUserAttr()
             if attr and attr.guild_id and attr.guild_id > 0 then

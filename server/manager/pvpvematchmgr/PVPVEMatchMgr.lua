@@ -1177,7 +1177,7 @@ function PVPVEMatchMgr.OnPlayerExitMatch(msg)
                 end
             end
             if contains_uid and not all_out then
-                cluster.send(3999, "roommgr", "Roommgr.EarlyRetreat", { roomid = rid, uid = uid })
+                clusterd.send(3999, "roommgr", "Roommgr.EarlyRetreat", { roomid = rid, uid = uid })
             end
             if all_out then
                 m.released_rooms[rid] = true

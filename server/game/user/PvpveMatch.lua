@@ -357,6 +357,8 @@ local function unlock_members(member_uids, was_implicit)
         if mu == context.uid then
             if not context.match_id then
                 context.lock_item_role = 0
+                context.pvpve_locked = nil
+                context.pvpve_in_queue = nil
             end
             if was_implicit then
                 context.roomid = nil
@@ -400,6 +402,7 @@ function PvpveMatch.PBPvpveStartMatchReqCmd(req)
         if release_lock then
             context.lock_item_role = 0
             context.pvpve_locked = nil
+            context.pvpve_in_queue = nil
         end
         context.pvpve_starting_match = nil
         return context.S2C(context.net_id, CmdCode.PBPvpveStartMatchRspCmd, {
