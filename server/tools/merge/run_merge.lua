@@ -859,8 +859,8 @@ local function main()
         { tbl = "steamdlc", uid_col = "uid", chunk = 500 },
         { tbl = "battle_report", uid_col = "uid", chunk = 100 },
         { tbl = "battle_settle_info", uid_col = "uid", chunk = 100 },
-        { tbl = "shop_buy_log", uid_col = "buyer_uid", chunk = 200 },
-        { tbl = "user_achievements", uid_col = "uid", chunk = 200 },
+        { tbl = "shop_buy_log", uid_col = "buyer_uid", chunk = 200, omit_cols = { log_id = true } },
+        { tbl = "user_achievements", uid_col = "uid", chunk = 200, omit_cols = { id = true } },
     }
 
     -- 按源服分组 keep_uids 列表，便于用 IN (...) 分块批量读取
@@ -877,7 +877,13 @@ local function main()
         local ucol = spec.uid_col
         local read_chunk = math.min(spec.chunk or batch_size, batch_size)
         if table_exists(tgt_mysql, cfg.target.mysql.database, tname) then
-            local cols = get_table_columns(tgt_mysql, cfg.target.mysql.database, tname)
+            local all_cols = get_table_columns(tgt_mysql, cfg.target.mysql.database, tname)
+            local cols = {}
+            for _, c in ipairs(all_cols) do
+                if not (spec.omit_cols and spec.omit_cols[c]) then
+                    cols[#cols + 1] = c
+                end
+            end
             local col_select = {}
             for i, c in ipairs(cols) do col_select[i] = "`" .. c .. "`" end
             local select_cols_str = table.concat(col_select, ",")
