@@ -4994,7 +4994,76 @@ local function build_self_fallback_brief(row)
                     end
                     put_nz("tag_score", t.ext.tag_score)
                 end
+                -- 4.A 与 Room.lua 同口径汇总品质优先 Top 4 preview_items（超 512B 自动省略保底核心指标）
+                local preview_agg = {}
+                local function add_preview(raw_id, raw_cnt)
+                    local iid = math.tointeger(raw_id) or 0
+                    local icnt = math.tointeger(raw_cnt) or 0
+                    if iid > 0 and icnt > 0 then
+                        local slot = preview_agg[iid]
+                        if not slot then
+                            local q = 1
+                            local icfg = GameCfg.Item and GameCfg.Item[iid]
+                            if icfg and icfg.type2 then
+                                q = math.tointeger(icfg.type2) or 1
+                            else
+                                local ucfg = GameCfg.UniqueItem and GameCfg.UniqueItem[iid]
+                                if ucfg and ucfg.type2 then
+                                    q = math.tointeger(ucfg.type2) or 1
+                                end
+                            end
+                            preview_agg[iid] = { id = iid, cnt = icnt, q = q }
+                        else
+                            slot.cnt = slot.cnt + icnt
+                        end
+                    end
+                end
+                if type(t.BagItemList_Gained) == "table" then
+                    for _, it in ipairs(t.BagItemList_Gained) do
+                        local pb = (type(it) == "table" and it.PBItemSimpleData) or it
+                        if type(pb) == "table" then
+                            add_preview(pb.ConfigId or it.ItemId or it.item_id or it.config_id, pb.ItemCount or it.Count or it.count or it.item_count)
+                        end
+                    end
+                end
+                for _, list_key in ipairs({ "TaskBoxList", "BossBoxList", "ExtraBoxList" }) do
+                    if type(t[list_key]) == "table" then
+                        for _, box in ipairs(t[list_key]) do
+                            if type(box) == "table" then
+                                add_preview(box.ConfigId or box.config_id, box.ItemCount or box.item_count)
+                            end
+                        end
+                    end
+                end
+                if type(t.ext) == "table" and type(t.ext.booty_coins) == "table" then
+                    for k, coin in pairs(t.ext.booty_coins) do
+                        if type(coin) == "table" then
+                            add_preview(coin.coin_id or k, coin.coin_count)
+                        end
+                    end
+                end
+                local preview_sorted = {}
+                for _, slot in pairs(preview_agg) do
+                    table.insert(preview_sorted, slot)
+                end
+                table.sort(preview_sorted, function(a, b2)
+                    if a.q ~= b2.q then return a.q > b2.q end
+                    if a.cnt ~= b2.cnt then return a.cnt > b2.cnt end
+                    return a.id < b2.id
+                end)
+                local preview_items = {}
+                for idx = 1, math.min(4, #preview_sorted) do
+                    local s = preview_sorted[idx]
+                    table.insert(preview_items, { s.id, s.cnt })
+                end
+                if #preview_items > 0 then
+                    b.preview_items = preview_items
+                end
                 local bjson = json.encode(b)
+                if type(bjson) == "string" and #bjson > 512 and b.preview_items ~= nil then
+                    b.preview_items = nil
+                    bjson = json.encode(b)
+                end
                 if type(bjson) == "string" and #bjson > 0 and #bjson <= 512 then
                     Database.updatebattlereport_brief(context.addr_db_user, report_id, bjson)
                 end
