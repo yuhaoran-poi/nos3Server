@@ -7,6 +7,7 @@ local Database = common.Database
 local GradeDef = require("common.def.GradeDef")
 local BagDef = require("common.def.BagDef")
 local GhostDef = require("common.def.GhostDef")
+local SeasonDef = require("common.def.SeasonDef")
 local ProtoEnum = require("tools.ProtoEnum")
 
 -- 与 User.GetUserDetails() 保持一致的公开属性白名单, 防止离线详情泄露内部/敏感字段
@@ -97,6 +98,9 @@ end
 
 function UserAttrLogic.GetOtherOfflineSeasonAndGrade(context, quest_uid)
     local season_data = Database.loadseasonsinfo(context.addr_db_user, quest_uid)
+    if season_data then
+        SeasonDef.SanitizeSeasonPlayerData(season_data, moon.time())
+    end
     local grade_player_data = Database.loadgradeinfo(context.addr_db_user, quest_uid)
     local grade_show_infos = nil
     if grade_player_data and grade_player_data.grade_infos then

@@ -24,7 +24,16 @@ function Season.Init()
     --加载段位数据
     local Season_player_data = Season.LoadSeasonInfo()
     if Season_player_data then
+        local repaired, details = SeasonDef.SanitizeSeasonPlayerData(Season_player_data, moon.time())
         scripts.UserModel.SetSeasons(Season_player_data)
+        if repaired and details then
+            for _, info in ipairs(details) do
+                moon.warn(string.format(
+                    "[Season.Init] sanitized total_game_ts uid=%s season_id=%s %s -> %s",
+                    tostring(context.uid), tostring(info.season_id), tostring(info.old_ts), tostring(info.new_ts)))
+            end
+            scripts.UserModel.AddDirtyModule("Season")
+        end
     end
 
     local Seasons = scripts.UserModel.GetSeasons()
@@ -165,7 +174,9 @@ function Season.AddBattleNum(type_id, battle_num, complete_num, booty_value, gam
         season_data.battle_complete[type_id] = season_data.battle_complete[type_id] + complete_num
     end
     season_data.booty_value = season_data.booty_value + booty_value
-    season_data.total_game_ts = season_data.total_game_ts + game_ts
+    local valid_game_ts = (type(game_ts) == "number" and game_ts > 0 and game_ts <= SeasonDef.MAX_SINGLE_MATCH_SEC)
+        and math.floor(game_ts) or 0
+    season_data.total_game_ts = math.max(0, (season_data.total_game_ts or 0) + valid_game_ts)
     season_data.kill_monster_cnt = season_data.kill_monster_cnt + kill_monster_cnt
 
     if complete_num > 0 then
@@ -265,6 +276,16 @@ function Season.PBGetSeasonPlayerReqCmd(req)
     if not Seasons or not Seasons.season_infos then
         return context.S2C(context.net_id, CmdCode.PBGetSeasonPlayerRspCmd,
             { code = ErrorCode.ServerInternalError, error = "数据加载出错", uid = context.uid }, req.msg_context.stub_id)
+    end
+
+    local repaired, details = SeasonDef.SanitizeSeasonPlayerData(Seasons, moon.time())
+    if repaired and details then
+        for _, info in ipairs(details) do
+            moon.warn(string.format(
+                "[Season.PBGetSeasonPlayerReqCmd] sanitized total_game_ts uid=%s season_id=%s %s -> %s",
+                tostring(context.uid), tostring(info.season_id), tostring(info.old_ts), tostring(info.new_ts)))
+        end
+        scripts.UserModel.AddDirtyModule("Season")
     end
 
     local rsp = {
