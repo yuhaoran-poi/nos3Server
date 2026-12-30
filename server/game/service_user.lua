@@ -250,7 +250,6 @@ local STATE_MUTATE_ECON_CMDS = {
     PBGuildAssistUpgradeReqCmd = true,
     PBGuildAnswerInviteReqCmd = true,
     PBClaimWeekRotationTierReqCmd = true,
-    PBClaimInviteRewardReqCmd = true,
     -- PVPVE 匹配写操作（持 econ_lock 串行防双花/并发换装）
     PBPvpveStartMatchReqCmd = true,
     PBPvpveCancelMatchReqCmd = true,

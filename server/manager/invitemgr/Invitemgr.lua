@@ -92,7 +92,7 @@ local function get_cfg()
     end
     return {
         new_player_max_level = 9,
-        new_player_max_reg_days = 0,
+        new_player_max_reg_days = 7,
         max_active_slots = 5,
         weekly_cycle_limit = 30,
         cycle_box_cost = 100,
@@ -140,11 +140,13 @@ local function db_exec_async(sql)
     if not context.addr_db_game or context.addr_db_game == 0 then
         return
     end
+    context.pending_db_writes = (context.pending_db_writes or 0) + 1
     moon.async(function()
         local ok, res, err = pcall(moon.call, "lua", context.addr_db_game, sql)
         if not ok or not res or res.badresult then
             moon.error("[Invitemgr] db_exec_async err:", ok and (res and res.message or err) or res)
         end
+        context.pending_db_writes = math.max(0, (context.pending_db_writes or 1) - 1)
     end)
 end
 
@@ -541,6 +543,17 @@ function Invitemgr.RemoveInvitee(inviter_uid, invitee_uid)
         return ErrorCode.ParamInvalid, "该好友不在您的邀请列表中", nil
     end
 
+    local st, st_err = load_state(inviter_uid)
+    if not st then
+        return ErrorCode.ServerInternalError, "存储服务繁忙，请稍后重试", nil
+    end
+    local today_key = os.date("%Y%m%d", moon.time())
+    local DAILY_REMOVE_LIMIT = 5
+    local rm_cnt = (st.claimed["_meta_rm_day"] == today_key) and (tonumber(st.claimed["_meta_rm_cnt"]) or 0) or 0
+    if rm_cnt >= DAILY_REMOVE_LIMIT then
+        return ErrorCode.ParamInvalid, "今日解除绑定次数已达上限(每日最多5次)", nil
+    end
+
     local rel, rel_err = load_rel(invitee_uid)
     if rel_err then
         return ErrorCode.ServerInternalError, "存储服务繁忙，请稍后重试", nil
@@ -554,7 +567,11 @@ function Invitemgr.RemoveInvitee(inviter_uid, invitee_uid)
     active_list[invitee_uid] = nil
     save_active_list(inviter_uid, active_list)
 
-    moon.info(string.format("[Invitemgr] remove ok inviter=%d invitee=%d", inviter_uid, invitee_uid))
+    st.claimed["_meta_rm_day"] = today_key
+    st.claimed["_meta_rm_cnt"] = rm_cnt + 1
+    save_state(st)
+
+    moon.info(string.format("[Invitemgr] remove ok inviter=%d invitee=%d daily_cnt=%d", inviter_uid, invitee_uid, rm_cnt + 1))
     return ErrorCode.None, "", build_view(inviter_uid)
 end
 
@@ -785,7 +802,7 @@ function Invitemgr.TryClaimReward(uid, my_level, msg)
         end
 
         if is_claimed(rid, tuid) then
-            return ErrorCode.None, "", { already_claimed = true, view = build_view(uid) }
+            return ErrorCode.ParamInvalid, "该奖励已领取", { already_claimed = true, view = build_view(uid) }
         end
 
         table.insert(ops.keys, { reward_id = rid, target_uid = tuid })
@@ -827,46 +844,6 @@ function Invitemgr.RollbackClaim(uid, ops)
     st.cycle_boxes_opened = math.max(0, (st.cycle_boxes_opened or 0) - (ops.add_box_cnt or 0))
     save_state(st)
     return build_view(uid)
-end
-
--- 原子校验并扣减/记录领奖(由 user/InviteFriend.lua 调用)
--- ops: { keys = { {reward_id, target_uid}, ... }, add_score = 0, cost_score = 0, add_weekly = 0, add_box_cnt = 0 }
-function Invitemgr.CommitClaim(uid, ops)
-    local scope <close> = lock()
-    local cfg = get_cfg()
-    local st, st_err = load_state(uid)
-    if not st then
-        return ErrorCode.ServerInternalError, "存储服务繁忙，请稍后重试", nil
-    end
-
-    local add_weekly = ops.add_weekly or 0
-    local weekly_limit = cfg.weekly_cycle_limit or 30
-    if add_weekly > 0 and weekly_limit > 0 and (st.weekly_cycle_used or 0) + add_weekly > weekly_limit then
-        return ErrorCode.ParamInvalid, "已达本周循环领奖上限", nil
-    end
-
-    local cost_score = ops.cost_score or 0
-    if cost_score > 0 and (st.cycle_score or 0) < cost_score then
-        return ErrorCode.ParamInvalid, "循环积分不足", nil
-    end
-
-    for _, item in ipairs(ops.keys or {}) do
-        local k = tostring(item.reward_id) .. "_" .. tostring(item.target_uid or 0)
-        if st.claimed[k] then
-            return ErrorCode.ParamInvalid, "奖励已领取", nil
-        end
-    end
-
-    for _, item in ipairs(ops.keys or {}) do
-        local k = tostring(item.reward_id) .. "_" .. tostring(item.target_uid or 0)
-        st.claimed[k] = 1
-    end
-    st.weekly_cycle_used = (st.weekly_cycle_used or 0) + add_weekly
-    st.cycle_score = (st.cycle_score or 0) - cost_score + (ops.add_score or 0)
-    st.cycle_boxes_opened = (st.cycle_boxes_opened or 0) + (ops.add_box_cnt or 0)
-    save_state(st)
-
-    return ErrorCode.None, "", build_view(uid)
 end
 
 return Invitemgr
