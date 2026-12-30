@@ -1211,6 +1211,9 @@ local function settle_hall_heal(ghosts, slot, now_ts)
     if slot.incense_end_ts and slot.incense_end_ts > last_ts then
         double_sec = math.min(now_ts, slot.incense_end_ts) - last_ts
     end
+    if slot.incense_end_ts and slot.incense_end_ts > 0 and now_ts >= slot.incense_end_ts then
+        slot.incense_end_ts = 0
+    end
     local normal_sec = math.max(0, elapsed - double_sec)
     local raw_heal = math.floor((normal_sec * per_hour + double_sec * per_hour * 2) / 3600)
     if raw_heal <= 0 then
