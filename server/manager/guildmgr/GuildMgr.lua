@@ -15,16 +15,35 @@ local context = ...
 
 local lock = queue()
 local guild_summary_map = {} -- [guild_id] = PBGuildSimpleInfo table
+local init_done = false
 
 ---@class GuildMgr
 local GuildMgr = {}
 
 function GuildMgr.Init()
     guild_summary_map = Database.GuildGetAllSummaries(context.addr_db_redis) or {}
+    init_done = true
     return true
 end
 
 function GuildMgr.Start()
+    local conf = context.conf or {}
+    -- 兼容未在 main_mgr.lua 注册 guildnamemgr 的环境（需在 GuildMgr.Init 之前初始化）
+    if moon.queryservice("guildnamemgr") == 0 then
+        local addr = moon.new_service({
+            unique = true,
+            name = "guildnamemgr",
+            file = "manager/service_guildnamemgr.lua",
+            threadid = conf.threadid or 7,
+            websocket = false,
+        })
+        assert(addr and addr > 0, "[GuildMgr] auto-bootstrap guildnamemgr failed")
+        assert(moon.call("lua", addr, "Init"))
+        moon.info("[GuildMgr] auto-bootstrapped guildnamemgr addr=", addr)
+    end
+    if not init_done then
+        GuildMgr.Init()
+    end
     -- 启动协程定时刷新本周鬼王讨伐词条到 Redis
     moon.async(function()
         while true do
@@ -44,6 +63,21 @@ function GuildMgr.Start()
             moon.sleep(3000)
         end
     end)
+
+    -- 兼容未在 main_mgr.lua 注册 guildwarmgr 的环境
+    if moon.queryservice("guildwarmgr") == 0 then
+        local addr = moon.new_service({
+            unique = true,
+            name = "guildwarmgr",
+            file = "manager/service_guildwarmgr.lua",
+            threadid = conf.threadid or 7,
+            websocket = false,
+        })
+        assert(addr and addr > 0, "[GuildMgr] auto-bootstrap guildwarmgr failed")
+        assert(moon.call("lua", addr, "Init"))
+        assert(moon.call("lua", addr, "Start"))
+        moon.info("[GuildMgr] auto-bootstrapped guildwarmgr addr=", addr)
+    end
 
     return true
 end

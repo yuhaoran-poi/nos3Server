@@ -870,9 +870,9 @@
 ---@field public uids integer[]
 ---@field public mode_monster_tags PBMonsterTags
 ---@field public energy_paid_full table<integer, integer> @[精力] uid->开局实扣精力值(10=足额, 0~9=不足额实扣数; 无条目=非门票模式未扣; DS按此判定是否发放宝箱)
----@field public uid_squad_id table<integer, integer> @[PVPVE] uid->逻辑小队编号(1..6)
+---@field public uid_squad_id table<integer, integer> @[PVPVE] uid->逻辑小队编号(1..4)
 ---@field public mode_rule_id string @[PVPVE] 规则表主键 "5001_1" / "5001_2"
----@field public safebox_max_weight_map table<integer, integer> @[PVPVE] uid->乾坤匣安全箱最大负重(万分位: 100000/250000/450000，对应10/25/45斤)
+---@field public safebox_max_weight_map table<integer, integer> @[PVPVE] uid->乾坤匣安全箱最大负重(万分位: 50000/150000/320000)
 ---@field public uid_solo_flag table<integer, integer> @[PVPVE] uid->是否纯独狼进局(1=独狼享团灭豁免与+15%正分补偿)
 
 
@@ -2364,7 +2364,7 @@
 ---@class PBGradePlayerData
 ---@field public cur_season_id integer
 ---@field public grade_infos table<integer, PBGradeInfo>
----@field public pvpve_grade_infos table<integer, PBGradeInfo> @[DEPRECATED] 已与主段位 grade_infos 合一，服务端不再写入
+---@field public pvpve_grade_infos table<integer, PBGradeInfo> @PVPVE 独立段位（双场共用，物理隔离 PVE）
 
 
 ---@class PBGetGradeDataReqCmd
@@ -2382,7 +2382,7 @@
 ---@class PBGetGradeRewardReqCmd
 ---@field public uid integer
 ---@field public level_ids integer[]
----@field public mode_type integer @[DEPRECATED] 已合一主段位，服务端忽略该字段
+---@field public mode_type integer @0=PVE主线, 1=PVPVE
 
 
 ---@class PBGetGradeRewardRspCmd

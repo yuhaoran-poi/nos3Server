@@ -2372,7 +2372,7 @@ A
 3�
 
 3�"#bproto3
-�6
+�7
 pvpve_match.proto
 item.proto"�
 PBPvpveStartMatchReqCmd
@@ -2462,7 +2462,7 @@ max_weight (R	maxWeight
 usedWeight4
 is_overweight_readonly (RisOverweightReadonly-
 tiers (2.PBPvpveSafeBoxTierInfoRtiers!
-items	 (2.PBItemDataRitemsJ�%
+items	 (2.PBItemDataRitemsJ�'
   x
 
   
@@ -2931,8 +2931,9 @@ L
 
 
 	Z)*
-
-	[+
+E
+	[+"8 [DEPRECATED] 局外匣恒为空，服务端恒返回 0
+
 
 	[	
 
@@ -2940,8 +2941,8 @@ L
 
 
 	[)*
-*
-	\+" 1=过期/超重只出不进
+E
+	\+"8 [DEPRECATED] 局外匣恒为空，服务端恒返回 0
 
 
 	\	
@@ -2960,8 +2961,9 @@ L
 	]$)
 
 	],-
-
-	^+
+P
+	^+"C [DEPRECATED] 局外匣恒为空，出局自动并入仓库/邮件
+
 
 	^
 
@@ -2970,10 +2972,10 @@ L
 	^
 
 	^)*
-�
+�
 
-c k� 局外乾坤匣操作
- op_type: 1=存入(src_bag/src_pos/count), 2=取出(src_pos/count), 3=全部取回仓库, 4=切换启用档位(target_tier), 5=购买/续费档位(target_tier)
+c k� 局外乾坤匣操作
+ op_type: 1/2/3=[DEPRECATED]已停用(仅限局内放入/出局归仓), 4=切换启用档位(target_tier), 5=购买/续费档位(target_tier)
 
 
 
@@ -3005,9 +3007,9 @@ L
 
 
 f
-#
+
 
-g" "Cangku" / "Consume"
+g" [DEPRECATED]
 
 
 
@@ -3019,9 +3021,10 @@ L
 
 
 g
-
+
 
-h
+h" [DEPRECATED]
+
 
 
 h	
@@ -3032,9 +3035,10 @@ L
 
 
 h
-
+
 
-i
+i" [DEPRECATED]
+
 
 
 i	
@@ -3109,8 +3113,9 @@ L
 
 
 s)*
-
-t+
+'
+t+" [DEPRECATED] 恒返回 0
+
 
 t	
 
@@ -3118,8 +3123,9 @@ L
 
 
 t)*
-
-u+
+'
+u+" [DEPRECATED] 恒返回 0
+
 
 u	
 
@@ -3137,8 +3143,9 @@ L
 v$)
 
 v,-
-
-w+
+%
+w+" [DEPRECATED] 恒为空
+
 
 w
 

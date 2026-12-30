@@ -4605,7 +4605,7 @@ G
 *�
 
 *�"#bproto3
-�+
+�+
 common.protoghost.proto"�
 PBMessagePack
 net_id (RnetId
@@ -4676,7 +4676,7 @@ surplusCnt
 Buff_RoleExpPct	
 Buff_DeathLoss
 
-Buff_EvacLossJ�
+Buff_EvacLossJ�
   X
 
   
@@ -4831,7 +4831,7 @@ u
 	&)+
 4
 
-'("' [PVPVE] uid->逻辑小队编号(1..6)
+'("' [PVPVE] uid->逻辑小队编号(1..4)
 
 
 
@@ -4852,8 +4852,8 @@ u
 (
 
 (
-o
-)2"b [PVPVE] uid->乾坤匣安全箱最大负重(万分位: 100000/250000/450000，对应10/25/45斤)
+Z
+)2"M [PVPVE] uid->乾坤匣安全箱最大负重(万分位: 50000/150000/320000)
 
 
 )
@@ -8850,7 +8850,7 @@ B
 ,�
 
 ,�"#bproto3
-�
+�
 grade.proto"�
 PBGradeData
 grade_id (RgradeId&
@@ -8900,7 +8900,7 @@ now_sys_ts (RnowSysTs>
 error (	Rerror
 uid (Ruid+
 
-grade_data (2.PBGradeDataR	gradeDataJ�
+grade_data (2.PBGradeDataR	gradeDataJ�
   C
 
   
@@ -9041,8 +9041,8 @@ grade_data (2.PBGradeDataR	gradeDataJ�
 ! +
 
 !23
-V
-"<"I [DEPRECATED] 已与主段位 grade_infos 合一，服务端不再写入
+F
+"<"9 PVPVE 独立段位（双场共用，物理隔离 PVE）
 
 
 "
@@ -9141,8 +9141,8 @@ V
 9 
 
 9*+
-I
-:"< [DEPRECATED] 已合一主段位，服务端忽略该字段
+#
+:" 0=PVE主线, 1=PVPVE
 
 
 :

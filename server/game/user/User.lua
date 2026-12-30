@@ -4255,6 +4255,7 @@ function User.PBUseItemReqCmd(req)
     local add_roles = {}
     local update_user_attr = {}
     local use_item_role_config_id = 0 -- 精力丹实际回复的角色(成功rsp回显)
+    local grant_safebox_trial = nil
     local gift_add_items = {}
     local gift_add_coins = {}
     local item_cfg = GameCfg.Item[req.msg.use_item_id]
@@ -4324,20 +4325,21 @@ function User.PBUseItemReqCmd(req)
                 }, req.msg_context.stub_id)
             end
             use_item_role_config_id = applied_role_config_id or 0
-        elseif item_cfg.use_type == 10 then
-            -- [PVPVE] 乾坤匣体验卡: buff_type=目标档位(1=典藏25斤,2=镇魂45斤), buff_count=单张体验天数
-            local per_days = tonumber(item_cfg.buff_count) or 1
-            local target_tier = tonumber(item_cfg.buff_type) or 1
-            local err_code = scripts.PvpveMatch.GrantSafeBoxTrialDays(target_tier, per_days * req.msg.use_item_cnt)
-            if err_code ~= ErrorCode.None then
+        elseif item_cfg.use_type == 10 and (tonumber(item_cfg.buff_type) or 0) > 0 and (tonumber(item_cfg.buff_count) or 0) > 0 then
+            -- [PVPVE] 乾坤匣体验卡: buff_type=目标档位(1=典藏25斤,2=镇魂45斤), buff_count=单张体验天数（延后至 DelItems 扣道具成功后发放）
+            if context.lock_item_role == 1 or context.match_id then
                 return context.S2C(context.net_id, CmdCode.PBUseItemRspCmd, {
-                    code = err_code,
-                    error = "乾坤匣体验卡使用失败",
+                    code = ErrorCode.LockItemRole,
+                    error = "匹配或对局锁定中，不可使用乾坤匣体验卡",
                     uid = context.uid,
                     use_item_id = req.msg.use_item_id,
                     use_item_cnt = req.msg.use_item_cnt,
                 }, req.msg_context.stub_id)
             end
+            grant_safebox_trial = {
+                target_tier = tonumber(item_cfg.buff_type) or 1,
+                days = (tonumber(item_cfg.buff_count) or 1) * req.msg.use_item_cnt,
+            }
         else
             return context.S2C(context.net_id, CmdCode.PBUseItemRspCmd, {
                 code = ErrorCode.ItemTypeMismatch,
@@ -4368,6 +4370,20 @@ function User.PBUseItemReqCmd(req)
             use_item_id = req.msg.use_item_id,
             use_item_cnt = req.msg.use_item_cnt,
         }, req.msg_context.stub_id)
+    end
+
+    if grant_safebox_trial then
+        local sb_err = scripts.PvpveMatch.GrantSafeBoxTrialDays(grant_safebox_trial.target_tier, grant_safebox_trial.days)
+        if sb_err ~= ErrorCode.None then
+            scripts.Bag.RollBackWithChange(bag_change_log)
+            return context.S2C(context.net_id, CmdCode.PBUseItemRspCmd, {
+                code = sb_err,
+                error = "乾坤匣体验卡使用失败",
+                uid = context.uid,
+                use_item_id = req.msg.use_item_id,
+                use_item_cnt = req.msg.use_item_cnt,
+            }, req.msg_context.stub_id)
+        end
     end
 
     local change_roles = {}
@@ -4861,9 +4877,129 @@ function User.PBGetBattleReportSimpleReqCmd(req)
     }, req.msg_context.stub_id)
 end
 
+local BATTLE_UNSETTLED_TIMEOUT_SEC = 2400
+
+local function normalize_battle_open_cnt(raw_list)
+    local open_agg = {}
+    local open_list = {}
+    for _, c in pairs(raw_list or {}) do
+        local q = math.tointeger(c.pot_quality) or 0
+        local t = math.tointeger(c.pot_type) or 0
+        local cnt = math.tointeger(c.open_cnt) or 0
+        if t == 8 then
+            t = 3
+            q = 1
+        end
+        if t >= 1 and t <= 7 and cnt > 0 then
+            local key = t * 100 + q
+            local slot = open_agg[key]
+            if not slot then
+                slot = { pot_type = t, pot_quality = q, open_cnt = cnt }
+                open_agg[key] = slot
+                table.insert(open_list, slot)
+            else
+                slot.open_cnt = slot.open_cnt + cnt
+            end
+        end
+    end
+    return open_list
+end
+
+local function calc_battle_tag_score(mode_tags)
+    local score = 0
+    for _, tid in pairs(mode_tags or {}) do
+        local tcfg = GameCfg.AllTag and GameCfg.AllTag[tid]
+        if tcfg and tcfg.tagscore then
+            score = score + tcfg.tagscore
+        end
+    end
+    return score
+end
+
+local function calc_account_level_by_exp(account_exp)
+    local exp_val = tonumber(account_exp) or 0
+    local cfg_tbl = GameCfg.ExperienceLevel
+    if not cfg_tbl then
+        return 1
+    end
+    local max_lv = table.size(cfg_tbl)
+    local lv = 1
+    for i = 1, max_lv do
+        local conf = cfg_tbl[i]
+        if not conf or exp_val < (conf.level_exp or 0) then
+            break
+        end
+        lv = i
+    end
+    return lv
+end
+
+local function build_self_fallback_brief(row)
+    -- 3.A 历史老行（brief_data == ""）按单主键回读一次 report_data，避免误显示「撤离失败 · 0」
+    local report_id = math.tointeger(row.report_id) or 0
+    if report_id > 0 then
+        local full_row = Database.getbattlereport_by_id(context.addr_db_user, report_id)
+        if full_row and type(full_row.report_data) == "string" and full_row.report_data ~= "" then
+            local ok, t = pcall(json.decode, full_row.report_data)
+            if ok and type(t) == "table" then
+                local dur = 0
+                local st = math.tointeger(t.GameStartTime) or math.tointeger(row.start_ts) or 0
+                local et = math.tointeger(t.GameEndTime) or 0
+                if st > 0 and et > st and (et - st) < 1000000 then
+                    dur = et - st
+                end
+                local b = {
+                    result = math.tointeger(t.Result or t.result) or 0,
+                    role_id = math.tointeger(t.CharacterID or row.roleid) or 0,
+                    dur = dur,
+                    dmg = math.tointeger(t.Damage) or 0,
+                    booty_val = math.tointeger(t.TotalPrice_Booty) or 0,
+                }
+                local function put_nz(k, v)
+                    local n = math.tointeger(v) or 0
+                    if n ~= 0 then b[k] = n end
+                end
+                put_nz("boss_dmg", t.BossTakeDamage)
+                put_nz("take_dmg", t.SelfDamage)
+                put_nz("heal", t.Heal)
+                put_nz("kill", t.kill)
+                put_nz("down", t.DownCount or row.fall_down_cnt)
+                put_nz("soul", t.Soul)
+                local bjson = json.encode(b)
+                if type(bjson) == "string" and #bjson > 0 and #bjson <= 512 then
+                    Database.updatebattlereport_brief(context.addr_db_user, report_id, bjson)
+                end
+                return bjson
+            end
+        end
+    end
+    return json.encode({
+        result = 0,
+        role_id = math.tointeger(row.roleid) or 0,
+        dur = 0,
+        down = math.tointeger(row.fall_down_cnt) or 0,
+    })
+end
+
+local function strip_brief_for_wire(raw_json, is_self)
+    if type(raw_json) ~= "string" or raw_json == "" then
+        return ""
+    end
+    local ok, t = pcall(json.decode, raw_json)
+    if not ok or type(t) ~= "table" then
+        return raw_json
+    end
+    t.report_id = nil
+    t.uid = nil
+    t.role_id = nil
+    if not is_self then
+        t.preview_items = nil
+    end
+    return json.encode(t)
+end
+
 function User.PBGetBattleReportDetailReqCmd(req)
-    if not req.msg.start_idx
-        or not req.msg.end_idx then
+    if not req.msg.start_idx or not req.msg.end_idx then
         return context.S2C(context.net_id, CmdCode.PBGetBattleReportDetailRspCmd, {
             code = ErrorCode.ParamInvalid,
             error = "无效请求参数",
@@ -4871,27 +5007,368 @@ function User.PBGetBattleReportDetailReqCmd(req)
         }, req.msg_context.stub_id)
     end
 
+    -- 服务端硬限：最多查询近 20 场（索引 0~19），单页跨度 <= 10
+    local start_idx = math.tointeger(req.msg.start_idx) or 0
+    local end_idx = math.tointeger(req.msg.end_idx) or 9
+    if start_idx < 0 then start_idx = 0 end
+    if start_idx > 19 then start_idx = 19 end
+    if end_idx < start_idx then end_idx = start_idx end
+    if end_idx > 19 then end_idx = 19 end
+    if (end_idx - start_idx + 1) > 10 then
+        end_idx = start_idx + 9
+    end
+
     -- 查询目标: uid 传 0/不传 = 查自己, 传其他玩家 uid = 查该玩家(战报公开)
-    local target_uid = req.msg.uid or context.uid
+    local target_uid = math.tointeger(req.msg.uid) or context.uid
     if target_uid <= 0 then
         target_uid = context.uid
     end
 
-    local report_infos = Database.getbattlereports(context.addr_db_user, target_uid, req.msg.start_idx, req.msg.end_idx,
-        req.msg.chapter_id or 0, req.msg.difficulty or 0, req.msg.season_id or 0)
-    if not report_infos or table.size(report_infos) == 0 then
+    local rows = Database.getbattlereportlist_brief(
+        context.addr_db_user,
+        target_uid,
+        req.msg.chapter_id or 0,
+        req.msg.difficulty or 0,
+        req.msg.season_id or 0
+    )
+
+    local total_count = #rows
+    if total_count == 0 then
         return context.S2C(context.net_id, CmdCode.PBGetBattleReportDetailRspCmd, {
-            code = ErrorCode.ReportNotExist,
-            error = "战报不存在",
+            code = ErrorCode.None,
+            error = "",
             uid = target_uid,
+            list_items = {},
+            total_count = 0,
+            win_count = 0,
         }, req.msg_context.stub_id)
+    end
+
+    local win_count = 0
+    local fallback_briefs = {}
+    for _, r in ipairs(rows) do
+        local bjson = (r.brief_data and r.brief_data ~= "") and r.brief_data or ""
+        if bjson == "" then
+            local rid = math.tointeger(r.report_id) or 0
+            bjson = build_self_fallback_brief(r)
+            if rid > 0 then
+                fallback_briefs[rid] = bjson
+            end
+        end
+        if bjson ~= "" then
+            local ok_b, bt = pcall(json.decode, bjson)
+            if ok_b and type(bt) == "table" and (bt.result == 1 or bt.result == 2) then
+                win_count = win_count + 1
+            end
+        end
+    end
+
+    local now_ts = moon.time()
+    local list_items = {}
+    local slice_start = start_idx + 1
+    local slice_end = math.min(total_count, end_idx + 1)
+
+    for i = slice_start, slice_end do
+        local row = rows[i]
+        local self_uid = math.tointeger(row.uid) or target_uid
+        local report_id = math.tointeger(row.report_id) or 0
+        local match_id = math.tointeger(row.match_id) or 0
+        local squad_id = math.tointeger(row.squad_id) or 0
+        local expected_sz = math.max(1, math.tointeger(row.expected_team_size) or 1)
+        local start_ts = math.tointeger(row.start_ts) or 0
+        local self_brief = (row.brief_data and row.brief_data ~= "") and row.brief_data or (fallback_briefs[report_id] or build_self_fallback_brief(row))
+
+        local team_members = {}
+        local seen_uids = {}
+
+        if match_id == 0 then
+            -- 老数据（match_id == 0）：仅展示本人，不生成队友占位
+            local sa_map = {}
+            local ok_s, res_s = pcall(Database.RedisGetSimpleUserAttr, context.addr_db_redis, { self_uid })
+            if ok_s and type(res_s) == "table" then sa_map = res_s end
+            local sa = sa_map[self_uid] or {}
+            table.insert(team_members, {
+                uid = self_uid,
+                report_id = report_id,
+                status = 2,
+                nick_name = sa.nick_name or "",
+                head_icon = math.tointeger(sa.head_icon) or 0,
+                head_frame = math.tointeger(sa.head_frame) or 0,
+                level = calc_account_level_by_exp(sa.account_exp),
+                guild_id = math.tointeger(sa.guild_id) or 0,
+                guild_name = sa.guild_name or "",
+                guild_badge_frame_id = math.tointeger(sa.guild_badge_frame_id) or 0,
+                role_id = math.tointeger(row.roleid) or 0,
+                brief_json = "", -- 本人摘要已置于父级 self_brief_json，去重省流
+            })
+        else
+            local hash = Database.RedisGetBattleTeamHash(context.addr_db_redis, match_id, squad_id)
+            local settled_map = {}
+            local roster_list = {}
+            local is_ended = false
+
+            if hash then
+                is_ended = (hash["__ended"] == "1")
+                if hash["__roster"] and hash["__roster"] ~= "" then
+                    local ok_r, rlist = pcall(json.decode, hash["__roster"])
+                    if ok_r and type(rlist) == "table" then
+                        roster_list = rlist
+                    end
+                end
+                for k, v in pairs(hash) do
+                    if k ~= "__roster" and k ~= "__ended" then
+                        local muid = math.tointeger(k) or tonumber(k)
+                        if muid and muid > 0 and type(v) == "string" and v ~= "" then
+                            local ok_m, mt = pcall(json.decode, v)
+                            settled_map[muid] = {
+                                report_id = (ok_m and type(mt) == "table" and math.tointeger(mt.report_id)) or 0,
+                                role_id = (ok_m and type(mt) == "table" and math.tointeger(mt.role_id)) or 0,
+                                brief_json = v,
+                            }
+                        end
+                    end
+                end
+                -- 防御性补查：若 Redis Hash 命中但缺失 __roster（兼容旧回填残留），补查 SimpleUserAttr 并写回
+                if #roster_list == 0 then
+                    local need_uids = {}
+                    for muid, _ in pairs(settled_map) do
+                        table.insert(need_uids, muid)
+                    end
+                    if #need_uids > 0 then
+                        local ok_s, res_s = pcall(Database.RedisGetSimpleUserAttr, context.addr_db_redis, need_uids)
+                        if ok_s and type(res_s) == "table" then
+                            for _, muid in ipairs(need_uids) do
+                                local sa = res_s[muid] or {}
+                                table.insert(roster_list, {
+                                    uid = muid,
+                                    nick_name = sa.nick_name or "",
+                                    head_icon = math.tointeger(sa.head_icon) or 0,
+                                    head_frame = math.tointeger(sa.head_frame) or 0,
+                                    level = calc_account_level_by_exp(sa.account_exp),
+                                    guild_id = math.tointeger(sa.guild_id) or 0,
+                                    guild_name = sa.guild_name or "",
+                                    guild_badge_frame_id = math.tointeger(sa.guild_badge_frame_id) or 0,
+                                    role_id = settled_map[muid] and settled_map[muid].role_id or 0,
+                                })
+                            end
+                            if #roster_list > 0 then
+                                Database.RedisSetBattleTeamRoster(context.addr_db_redis, match_id, squad_id, json.encode(roster_list), 600)
+                            end
+                        end
+                    end
+                end
+            else
+                -- Redis 未命中：按 (match_id, squad_id) 走 idx_match_squad 点查（最多 4 行）并回填 TTL 600s
+                local db_rows = Database.getbattlereports_by_match_squad(context.addr_db_user, match_id, squad_id)
+                local need_simple_uids = {}
+                for _, dr in ipairs(db_rows) do
+                    local muid = math.tointeger(dr.uid) or 0
+                    if muid > 0 then
+                        local mb = (dr.brief_data and dr.brief_data ~= "") and dr.brief_data or build_self_fallback_brief(dr)
+                        settled_map[muid] = {
+                            report_id = math.tointeger(dr.report_id) or 0,
+                            role_id = math.tointeger(dr.roleid) or 0,
+                            brief_json = mb,
+                        }
+                        table.insert(need_simple_uids, muid)
+                        Database.RedisSetBattleTeamMember(context.addr_db_redis, match_id, squad_id, muid, mb, 600)
+                    end
+                end
+                if #need_simple_uids > 0 then
+                    local ok_s, res_s = pcall(Database.RedisGetSimpleUserAttr, context.addr_db_redis, need_simple_uids)
+                    if ok_s and type(res_s) == "table" then
+                        for _, muid in ipairs(need_simple_uids) do
+                            local sa = res_s[muid] or {}
+                            table.insert(roster_list, {
+                                uid = muid,
+                                nick_name = sa.nick_name or "",
+                                head_icon = math.tointeger(sa.head_icon) or 0,
+                                head_frame = math.tointeger(sa.head_frame) or 0,
+                                level = calc_account_level_by_exp(sa.account_exp),
+                                guild_id = math.tointeger(sa.guild_id) or 0,
+                                guild_name = sa.guild_name or "",
+                                guild_badge_frame_id = math.tointeger(sa.guild_badge_frame_id) or 0,
+                                role_id = settled_map[muid] and settled_map[muid].role_id or 0,
+                            })
+                        end
+                    end
+                end
+                if #roster_list > 0 then
+                    Database.RedisSetBattleTeamRoster(context.addr_db_redis, match_id, squad_id, json.encode(roster_list), 600)
+                end
+                if (now_ts - start_ts) > BATTLE_UNSETTLED_TIMEOUT_SEC or #db_rows >= expected_sz then
+                    is_ended = true
+                    Database.RedisMarkBattleTeamEnded(context.addr_db_redis, match_id, squad_id, 600)
+                end
+            end
+
+            -- 确保本人一定在已结算集合内
+            if not settled_map[self_uid] then
+                settled_map[self_uid] = {
+                    report_id = report_id,
+                    role_id = math.tointeger(row.roleid) or 0,
+                    brief_json = self_brief,
+                }
+            end
+
+            for _, rm in ipairs(roster_list) do
+                local muid = math.tointeger(rm.uid) or 0
+                if muid > 0 and not seen_uids[muid] then
+                    seen_uids[muid] = true
+                    local sinfo = settled_map[muid]
+                    local status = 0
+                    if sinfo then
+                        status = 2
+                    elseif is_ended or (now_ts - start_ts) > BATTLE_UNSETTLED_TIMEOUT_SEC then
+                        status = 1
+                    end
+                    table.insert(team_members, {
+                        uid = muid,
+                        report_id = sinfo and sinfo.report_id or 0,
+                        status = status,
+                        nick_name = rm.nick_name or "",
+                        head_icon = math.tointeger(rm.head_icon) or 0,
+                        head_frame = math.tointeger(rm.head_frame) or 0,
+                        level = math.tointeger(rm.level) or 1,
+                        guild_id = math.tointeger(rm.guild_id) or 0,
+                        guild_name = rm.guild_name or "",
+                        guild_badge_frame_id = math.tointeger(rm.guild_badge_frame_id) or 0,
+                        role_id = (sinfo and sinfo.role_id and sinfo.role_id > 0) and sinfo.role_id or (math.tointeger(rm.role_id) or 0),
+                        brief_json = (sinfo and muid ~= self_uid) and strip_brief_for_wire(sinfo.brief_json, false) or "",
+                    })
+                end
+            end
+
+            -- 若 roster 缺失某已结算成员（含本人兜底），补齐进列表
+            for muid, sinfo in pairs(settled_map) do
+                if not seen_uids[muid] then
+                    seen_uids[muid] = true
+                    table.insert(team_members, {
+                        uid = muid,
+                        report_id = sinfo.report_id or 0,
+                        status = 2,
+                        nick_name = "",
+                        head_icon = 0,
+                        head_frame = 0,
+                        level = 1,
+                        guild_id = 0,
+                        guild_name = "",
+                        guild_badge_frame_id = 0,
+                        role_id = sinfo.role_id or 0,
+                        brief_json = (muid ~= self_uid) and strip_brief_for_wire(sinfo.brief_json, false) or "",
+                    })
+                end
+            end
+        end
+
+        table.insert(list_items, {
+            report_id = report_id,
+            match_id = match_id,
+            squad_id = squad_id,
+            expected_team_size = expected_sz,
+            chapter_id = math.tointeger(row.chapter_id) or 0,
+            difficulty = math.tointeger(row.difficulty) or 0,
+            season_id = math.tointeger(row.season_id) or 0,
+            start_ts = start_ts,
+            self_brief_json = strip_brief_for_wire(self_brief, true),
+            team_members = team_members,
+        })
     end
 
     return context.S2C(context.net_id, CmdCode.PBGetBattleReportDetailRspCmd, {
         code = ErrorCode.None,
         error = "获取战报成功",
         uid = target_uid,
-        battle_report_infos = report_infos,
+        battle_report_infos = {},
+        list_items = list_items,
+        total_count = total_count,
+        win_count = win_count,
+    }, req.msg_context.stub_id)
+end
+
+-- 按 report_id 单主键懒加载完整战报详情（支持秒切已结算队友、老数据回退 settle_info、他人视角剥离乾坤匣）
+local byid_rate_window = {} -- 单玩家内存防刷限流：1 秒内最多 5 次
+function User.PBGetBattleReportByIdReqCmd(req)
+    local req_uid = math.tointeger(context.uid) or 0
+    if req_uid > 0 then
+        local now_sec = moon.time()
+        local w = byid_rate_window[req_uid]
+        if not w or w.sec ~= now_sec then
+            byid_rate_window[req_uid] = { sec = now_sec, cnt = 1 }
+        else
+            w.cnt = w.cnt + 1
+            if w.cnt > 5 then
+                return context.S2C(context.net_id, CmdCode.PBGetBattleReportByIdRspCmd, {
+                    code = ErrorCode.ParamInvalid,
+                    error = "操作过于频繁，请稍后再试",
+                    report_id = math.tointeger(req.msg.report_id) or 0,
+                }, req.msg_context.stub_id)
+            end
+        end
+    end
+    local report_id = math.tointeger(req.msg.report_id) or 0
+    if report_id <= 0 then
+        return context.S2C(context.net_id, CmdCode.PBGetBattleReportByIdRspCmd, {
+            code = ErrorCode.ParamInvalid,
+            error = "无效战报ID",
+            report_id = report_id,
+        }, req.msg_context.stub_id)
+    end
+
+    local row = Database.getbattlereport_by_id(context.addr_db_user, report_id)
+    if not row or not row.report_data then
+        return context.S2C(context.net_id, CmdCode.PBGetBattleReportByIdRspCmd, {
+            code = ErrorCode.ReportNotExist,
+            error = "战报不存在",
+            report_id = report_id,
+        }, req.msg_context.stub_id)
+    end
+
+    local owner_uid = math.tointeger(row.uid) or 0
+    local final_json = row.report_data
+    local ok_d, tbl = pcall(json.decode, row.report_data)
+    if ok_d and type(tbl) == "table" then
+        -- 老数据无 ext 子对象时，单主键回退读取 battle_settle_info 合成（不含 durability_capped）
+        if tbl.ext == nil then
+            local si = Database.getsettleinfo_by_id(context.addr_db_user, report_id)
+            if si then
+                local mtags = si.mode_tags or {}
+                tbl.ext = {
+                    total_open_cnt = normalize_battle_open_cnt(si.total_open_cnt),
+                    pull_up_cnt = math.tointeger(si.pull_up_cnt) or 0,
+                    mode_tags = mtags,
+                    tag_score = calc_battle_tag_score(mtags),
+                    ghost_king_kills = si.ghost_king_kills or {},
+                    guild_boss_team_dmg = math.tointeger(si.guild_boss_team_dmg) or 0,
+                    guild_boss_score = math.tointeger(si.guild_boss_score) or 0,
+                    guild_boss_break_cnt = math.tointeger(si.guild_boss_break_cnt) or 0,
+                    guild_boss_stay_sec = math.tointeger(si.guild_boss_stay_sec) or 0,
+                    pvp_kills = math.tointeger(si.pvp_kills) or 0,
+                    pvp_assists = math.tointeger(si.pvp_assists) or 0,
+                    pvp_yangqi_breaks = math.tointeger(si.pvp_yangqi_breaks) or 0,
+                    loot_value_from_pvp = math.tointeger(si.loot_value_from_pvp) or 0,
+                    safebox_bag = si.safebox_bag,
+                    booty_coins = si.booty_coins or {},
+                }
+            end
+        end
+
+        -- 隐私保护：查看他人战报时严格剥离乾坤匣数据
+        if context.uid ~= owner_uid and type(tbl.ext) == "table" and tbl.ext.safebox_bag ~= nil then
+            tbl.ext.safebox_bag = nil
+        end
+
+        local ok_e, re_encoded = pcall(json.encode, tbl)
+        if ok_e and type(re_encoded) == "string" then
+            final_json = re_encoded
+        end
+    end
+
+    return context.S2C(context.net_id, CmdCode.PBGetBattleReportByIdRspCmd, {
+        code = ErrorCode.None,
+        error = "获取战报成功",
+        report_id = report_id,
+        report_data = final_json,
     }, req.msg_context.stub_id)
 end
 

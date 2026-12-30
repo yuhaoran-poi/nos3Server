@@ -57,11 +57,11 @@ local enPBGuildRightBit = {
 ---@class enPBGuildBuildingType
 local enPBGuildBuildingType = {
     eGB_None = 0,
-    eGB_MainHall = 1, -- 山门大殿 (1..100)
-    eGB_Library = 2, -- 藏经阁   (1..20)
-    eGB_Treasure = 3, -- 百宝阁   (1..20)
-    eGB_DemonTower = 4, -- 镇妖台   (1..20)
-    eGB_SpiritAltar = 5, -- 灵脉祭坛 (1..20)
+    eGB_MainHall = 1, -- 山门大殿 (1..20)
+    eGB_Treasure = 2, -- 百宝阁   (1..20)
+    eGB_JuyiHall = 3, -- 聚义堂   (1..20)
+    eGB_AppraisePavilion = 4, -- 鉴宝斋   (1..20)
+    eGB_DivinationPavilion = 5, -- 灵签阁   (1..20)
 }
 
 ---@class enPBGuildDonateType

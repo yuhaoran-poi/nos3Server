@@ -2426,10 +2426,185 @@ function Room.GameSettle(settle_info)
         if seasons and seasons.cur_season_id then
             cur_season_id = seasons.cur_season_id
         end
-        -- 保存详细战报
+
+        local final_report_data = settle_info.settle_data
+        local brief_json = ""
+        local match_id = math.tointeger(settle_info.battle_match_id) or 0
+        local squad_id = math.tointeger(settle_info.battle_squad_id) or 0
+        local expected_team_size = math.max(1, math.tointeger(settle_info.battle_expected_team_size) or 1)
+        do
+            -- 难度分与竞速榜 Rank.lua::OnGhostKingSettle 严格同口径：Σ AllTag[tag_id].tagscore
+            local tag_score = 0
+            local mode_tags = settle_info.mode_tags or {}
+            for _, tid in pairs(mode_tags) do
+                local tcfg = GameCfg.AllTag and GameCfg.AllTag[tid]
+                if tcfg and tcfg.tagscore then
+                    tag_score = tag_score + tcfg.tagscore
+                end
+            end
+
+            -- 容器归一：8=抽屉（固定白色）合并至 3=柜子 白列（pot_quality=1）
+            local open_agg = {}
+            local open_list = {}
+            for _, c in pairs(settle_info.total_open_cnt or {}) do
+                local q = math.tointeger(c.pot_quality) or 0
+                local t = math.tointeger(c.pot_type) or 0
+                local cnt = math.tointeger(c.open_cnt) or 0
+                if t == 8 then
+                    t = 3
+                    q = 1
+                end
+                if t >= 1 and t <= 7 and cnt > 0 then
+                    local key = t * 100 + q
+                    local slot = open_agg[key]
+                    if not slot then
+                        slot = { pot_type = t, pot_quality = q, open_cnt = cnt }
+                        open_agg[key] = slot
+                        table.insert(open_list, slot)
+                    else
+                        slot.open_cnt = slot.open_cnt + cnt
+                    end
+                end
+            end
+
+            local ok_dec, report_tbl = pcall(json.decode, settle_info.settle_data)
+            if ok_dec and type(report_tbl) == "table" then
+                local ext = {
+                    total_open_cnt = open_list,
+                    pull_up_cnt = math.tointeger(settle_info.pull_up_cnt) or 0,
+                    mode_tags = mode_tags,
+                    tag_score = tag_score,
+                    ghost_king_kills = settle_info.ghost_king_kills or {},
+                    guild_boss_team_dmg = math.tointeger(settle_info.guild_boss_team_dmg) or 0,
+                    guild_boss_score = math.tointeger(settle_info.guild_boss_score) or 0,
+                    guild_boss_break_cnt = math.tointeger(settle_info.guild_boss_break_cnt) or 0,
+                    guild_boss_stay_sec = math.tointeger(settle_info.guild_boss_stay_sec) or 0,
+                    pvp_kills = math.tointeger(settle_info.pvp_kills) or 0,
+                    pvp_assists = math.tointeger(settle_info.pvp_assists) or 0,
+                    pvp_yangqi_breaks = math.tointeger(settle_info.pvp_yangqi_breaks) or 0,
+                    loot_value_from_pvp = math.tointeger(settle_info.loot_value_from_pvp) or 0,
+                    squad_rank = math.tointeger(settle_info.squad_rank) or 0,
+                    durability_capped = math.tointeger(settle_info.durability_capped) or 0,
+                    safebox_bag = settle_info.safebox_bag,
+                    booty_coins = settle_info.booty_coins or {},
+                }
+                report_tbl.ext = ext
+                local ok_enc, encoded_report = pcall(json.encode, report_tbl)
+                if ok_enc and type(encoded_report) == "string" then
+                    final_report_data = encoded_report
+                end
+            else
+                report_tbl = {}
+            end
+
+            local result_code = math.tointeger(report_tbl.Result or report_tbl.result)
+            if result_code == nil then
+                if (settle_info.is_complete or 0) == 1 then
+                    result_code = 1
+                elseif (settle_info.is_retreat or 0) == 1 then
+                    result_code = 2
+                else
+                    result_code = 0
+                end
+            end
+
+            -- 2.A 汇总 BagItemList_Gained + reward_boxs + booty_coins，按品质 DESC / 数量 DESC 取 Top 4
+            local preview_agg = {}
+            local function add_preview(raw_id, raw_cnt)
+                local iid = math.tointeger(raw_id) or 0
+                local icnt = math.tointeger(raw_cnt) or 0
+                if iid > 0 and icnt > 0 then
+                    local slot = preview_agg[iid]
+                    if not slot then
+                        local q = 1
+                        local icfg = GameCfg.Item and GameCfg.Item[iid]
+                        if icfg and icfg.type2 then
+                            q = math.tointeger(icfg.type2) or 1
+                        else
+                            local ucfg = GameCfg.UniqueItem and GameCfg.UniqueItem[iid]
+                            if ucfg and ucfg.type2 then
+                                q = math.tointeger(ucfg.type2) or 1
+                            end
+                        end
+                        preview_agg[iid] = { id = iid, cnt = icnt, q = q }
+                    else
+                        slot.cnt = slot.cnt + icnt
+                    end
+                end
+            end
+            if type(report_tbl.BagItemList_Gained) == "table" then
+                for _, it in ipairs(report_tbl.BagItemList_Gained) do
+                    local pb = it.PBItemSimpleData or it
+                    add_preview(pb.ConfigId or it.ItemId or it.item_id or it.config_id, pb.ItemCount or it.Count or it.count or it.item_count)
+                end
+            end
+            for _, box in pairs(settle_info.reward_boxs or {}) do
+                add_preview(box.config_id or box.ConfigId, box.item_count or box.ItemCount)
+            end
+            for k, coin in pairs(settle_info.booty_coins or {}) do
+                if type(coin) == "table" then
+                    add_preview(coin.coin_id or k, coin.coin_count)
+                end
+            end
+            local preview_sorted = {}
+            for _, slot in pairs(preview_agg) do
+                table.insert(preview_sorted, slot)
+            end
+            table.sort(preview_sorted, function(a, b)
+                if a.q ~= b.q then return a.q > b.q end
+                if a.cnt ~= b.cnt then return a.cnt > b.cnt end
+                return a.id < b.id
+            end)
+            local preview_items = {}
+            for idx = 1, math.min(4, #preview_sorted) do
+                local s = preview_sorted[idx]
+                table.insert(preview_items, { s.id, s.cnt })
+            end
+
+            -- 精简 brief_data：省略 0 值可选字段与重复 id（父结构已带 report_id/uid/role_id），preview_items 用紧凑二元数组 [[id,cnt],...]
+            local brief = {
+                result = result_code,
+                dur = math.tointeger(safe_game_ts) or 0,
+                dmg = math.tointeger(settle_info.damage_value or report_tbl.Damage) or 0,
+                booty_val = math.tointeger(settle_info.booty_value or report_tbl.TotalPrice_Booty) or 0,
+            }
+            local function put_nz(k, v)
+                local n = math.tointeger(v) or 0
+                if n ~= 0 then brief[k] = n end
+            end
+            put_nz("report_id", report_id) -- Redis 分队 Hash 读取队友 report_id 用，下发时由 User.lua 剥离去重
+            put_nz("role_id", cur_role_id or report_tbl.CharacterID)
+            put_nz("boss_dmg", report_tbl.BossTakeDamage)
+            put_nz("take_dmg", report_tbl.SelfDamage)
+            put_nz("heal", settle_info.healing_value or report_tbl.Heal)
+            put_nz("kill", report_tbl.kill or kill_monster_cnt)
+            put_nz("down", settle_info.fall_down_cnt or report_tbl.DownCount)
+            put_nz("pull", settle_info.pull_up_cnt)
+            put_nz("soul", report_tbl.Soul)
+            put_nz("pvp_k", settle_info.pvp_kills)
+            put_nz("pvp_a", settle_info.pvp_assists)
+            put_nz("pvp_brk", settle_info.pvp_yangqi_breaks)
+            put_nz("pvp_loot", settle_info.loot_value_from_pvp)
+            put_nz("gb_score", settle_info.guild_boss_score)
+            put_nz("gb_brk", settle_info.guild_boss_break_cnt)
+            put_nz("gb_stay", settle_info.guild_boss_stay_sec)
+            put_nz("tag_cnt", #mode_tags)
+            put_nz("tag_score", tag_score)
+            if #preview_items > 0 then
+                brief.preview_items = preview_items
+            end
+            brief_json = json.encode(brief)
+            if #brief_json > 512 then
+                brief.preview_items = nil
+                brief_json = json.encode(brief)
+            end
+        end
+
+        -- 保存详细战报（含新增 4 窄列与 Redis 分队缓存并行写入）
         clusterd.send(3999, "battlereportmgr", "BattleReportmgr.SaveDetailReport", context.uid, report_id,
-            settle_info.start_game_ts, settle_info.settle_data, cur_role_id, settle_info.fall_down_cnt or 0,
-            settle_info.chapter_id or 0, settle_info.difficulty or 0, cur_season_id)
+            settle_info.start_game_ts, final_report_data, cur_role_id, settle_info.fall_down_cnt or 0,
+            settle_info.chapter_id or 0, settle_info.difficulty or 0, cur_season_id,
+            match_id, squad_id, expected_team_size, brief_json)
     end
     if settle_info.settle_simple_data and report_id > 0 then
         local get_fields = {}

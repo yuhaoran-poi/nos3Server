@@ -44,6 +44,62 @@ local Trademgr = {
     wait_recycle_trades = {}, -- 等待回收商品id列表
 }
 
+local function is_valid_market(market)
+    if type(market) ~= "table" or table.size(market) < 5 then
+        return false
+    end
+    for i = 1, 5 do
+        local v = market[i]
+        if type(v) ~= "number" or math.tointeger(v) == nil then
+            return false
+        end
+    end
+    return true
+end
+
+local function collect_trade_records(id_set, tag)
+    local record_list = {}
+    local conditions_list = {}
+    local attempted_ids = {}
+    local missing_record, missing_conf, invalid_market = 0, 0, 0
+    for config_id, _ in pairs(id_set) do
+        local item_conf = GameCfg.Item[config_id]
+        local record_data = Trademgr.trade_record_infos[config_id]
+        if not record_data then
+            missing_record = missing_record + 1
+        elseif not item_conf then
+            missing_conf = missing_conf + 1
+        elseif not is_valid_market(item_conf.market) then
+            invalid_market = invalid_market + 1
+        else
+            table.insert(record_list, record_data)
+            table.insert(conditions_list, {
+                math.tointeger(item_conf.market[1]),
+                math.tointeger(item_conf.market[2]),
+                math.tointeger(item_conf.market[3]),
+                math.tointeger(item_conf.market[4]),
+                math.tointeger(item_conf.market[5]),
+            })
+            attempted_ids[config_id] = 1
+        end
+    end
+    if missing_record > 0 or missing_conf > 0 or invalid_market > 0 then
+        moon.warn(string.format(
+            "%s dropped invalid trade_record ids: missing_record=%d missing_conf=%d invalid_market=%d",
+            tag, missing_record, missing_conf, invalid_market))
+    end
+    return record_list, conditions_list, attempted_ids
+end
+
+local function requeue_trade_record_ids(src_ids)
+    local count = 0
+    for config_id, _ in pairs(src_ids) do
+        Trademgr.change_record_ids[config_id] = 1
+        count = count + 1
+    end
+    return count
+end
+
 function Trademgr.Init()
     -- -- 新增定时器轮询
     moon.async(function()
@@ -141,7 +197,7 @@ function Trademgr.Start()
 
             local item_conf = GameCfg.Item[new_record_data.trade_config_id]
             if item_conf
-                and table.size(item_conf.market) >= 5
+                and is_valid_market(item_conf.market)
                 and (trade_record.condition1 ~= item_conf.market[1]
                     or trade_record.condition2 ~= item_conf.market[2]
                     or trade_record.condition3 ~= item_conf.market[3]
@@ -317,26 +373,26 @@ function Trademgr.Start()
             end
         end
     end
-    local record_list = {}
-    local conditions_list = {}
-    for config_id, _ in pairs(need_mod_record) do
-        local item_conf = GameCfg.Item[config_id]
-        local record_data = Trademgr.trade_record_infos[config_id]
-        if record_data and item_conf and table.size(item_conf.market) >= 5
-            and item_conf.market[1] and item_conf.market[2] and item_conf.market[3]
-            and item_conf.market[4] and item_conf.market[5] then
-            table.insert(record_list, record_data)
-            table.insert(conditions_list, {
-                item_conf.market[1], item_conf.market[2],
-                item_conf.market[3], item_conf.market[4], item_conf.market[5],
-            })
-        end
-    end
+    local record_list, conditions_list, attempted_ids = collect_trade_records(need_mod_record, "Trademgr.Start")
     if #record_list > 0 then
         if moon.DEBUG and moon.DEBUG() then
             moon.debug("Trademgr.Start updatetraderecordlist", "pending_count", #record_list)
         end
-        Database.updatetraderecordlist(context.addr_db_game, record_list, conditions_list)
+        local ok_call, ok_write, failed_ids = pcall(
+            Database.updatetraderecordlist, context.addr_db_game, record_list, conditions_list)
+        if not ok_call then
+            local requeued = requeue_trade_record_ids(attempted_ids)
+            moon.error(string.format(
+                "Trademgr.Start updatetraderecordlist exception: attempted=%d requeued=%d",
+                #record_list, requeued))
+        elseif not ok_write then
+            local to_requeue = (type(failed_ids) == "table" and next(failed_ids) ~= nil)
+                and failed_ids or attempted_ids
+            local requeued = requeue_trade_record_ids(to_requeue)
+            moon.warn(string.format(
+                "Trademgr.Start updatetraderecordlist failed: attempted=%d requeued=%d",
+                #record_list, requeued))
+        end
     end
 
     Trademgr.load_finish = true
@@ -389,9 +445,9 @@ function Trademgr.UpdateSaleNum(record_data, now_ts)
     record_data.update_ts = now_ts
 end
 
-function Trademgr.ChangeTradeRecord(product_simple_data)
+function Trademgr.ChangeTradeRecord(product_simple_data, defer_total_mark)
     if not Trademgr.trade_record_infos[product_simple_data.config_id] then
-        return
+        return false
     end
     local record_data = Trademgr.trade_record_infos[product_simple_data.config_id]
     if not record_data.price_to_num[product_simple_data.trade_data.single_price] then
@@ -399,13 +455,21 @@ function Trademgr.ChangeTradeRecord(product_simple_data)
             json.pretty_encode(product_simple_data)))
         moon.error(string.format("Trademgr.ChangeTradeRecord price not exist record_data.price_to_num=%s",
             json.pretty_encode(record_data.price_to_num)))
-        return
+        return false
     end
     local price_data = record_data.price_to_num[product_simple_data.trade_data.single_price]
+    local removed_positive = false
     for idx, cur_trade_id in pairs(price_data.trade_id_list) do
         if cur_trade_id == product_simple_data.trade_id then
-            price_data.now_num = price_data.now_num - product_simple_data.trade_data.now_num
+            local remove_num = product_simple_data.trade_data.now_num
+            price_data.now_num = price_data.now_num - remove_num
             table.remove(price_data.trade_id_list, idx)
+            if remove_num > 0 then
+                removed_positive = true
+                if not defer_total_mark then
+                    Trademgr.change_record_ids[record_data.trade_config_id] = 1
+                end
+            end
             break
         end
     end
@@ -431,6 +495,7 @@ function Trademgr.ChangeTradeRecord(product_simple_data)
         end
         Trademgr.change_record_ids[record_data.trade_config_id] = 1
     end
+    return removed_positive
 end
 
 function Trademgr.CheckEndts()
@@ -510,33 +575,45 @@ end
 function Trademgr.UpdateChangeTradeRecords()
     local scope <close> = lock_trade_data()
 
-    if table.size(Trademgr.change_record_ids) <= 0 then
+    if next(Trademgr.change_record_ids) == nil then
         return
     end
 
-    -- 方案1:批量收集,一次发 50 条,避免逐条 SQL 占用连接
-    local record_list = {}
-    local conditions_list = {}
-    for config_id, _ in pairs(Trademgr.change_record_ids) do
-        local item_conf = GameCfg.Item[config_id]
-        local record_data = Trademgr.trade_record_infos[config_id]
-        if record_data and item_conf and table.size(item_conf.market) >= 5
-            and item_conf.market[1] and item_conf.market[2] and item_conf.market[3]
-            and item_conf.market[4] and item_conf.market[5] then
-            table.insert(record_list, record_data)
-            table.insert(conditions_list, {
-                item_conf.market[1], item_conf.market[2],
-                item_conf.market[3], item_conf.market[4], item_conf.market[5],
-            })
-        end
+    -- 先在原集合上完整收集，避免收集阶段抛错提前丢失标记；
+    -- 仅在准备调用数据库前切换集合，确保写库挂起期间新产生的脏标不被清空。
+    local record_list, conditions_list, attempted_ids = collect_trade_records(
+        Trademgr.change_record_ids, "Trademgr.UpdateChangeTradeRecords")
+    if #record_list == 0 then
+        Trademgr.change_record_ids = {}
+        return
     end
-    if #record_list > 0 then
-        if moon.DEBUG and moon.DEBUG() then
-            moon.debug("Trademgr.UpdateChangeTradeRecords updatetraderecordlist", "pending_count", #record_list)
-        end
-        Database.updatetraderecordlist(context.addr_db_game, record_list, conditions_list)
+
+    if moon.DEBUG and moon.DEBUG() then
+        moon.debug("Trademgr.UpdateChangeTradeRecords updatetraderecordlist", "pending_count", #record_list)
     end
+
     Trademgr.change_record_ids = {}
+
+    local ok_call, ok_write, failed_ids = pcall(
+        Database.updatetraderecordlist, context.addr_db_game, record_list, conditions_list)
+    if ok_call and ok_write then
+        return
+    end
+
+    local to_requeue
+    local fail_kind
+    if not ok_call then
+        to_requeue = attempted_ids
+        fail_kind = "flush_exception"
+    else
+        to_requeue = (type(failed_ids) == "table" and next(failed_ids) ~= nil)
+            and failed_ids or attempted_ids
+        fail_kind = "batch_write_failed"
+    end
+    local requeued = requeue_trade_record_ids(to_requeue)
+    moon.warn(string.format(
+        "Trademgr.UpdateChangeTradeRecords %s: attempted=%d requeued=%d",
+        fail_kind, #record_list, requeued))
 end
 
 function Trademgr.TakeDownProduct()
@@ -1164,7 +1241,7 @@ function Trademgr.GmTakeOffProduct(trade_id)
         if product_simple_data.seller_uid ~= GM_UID then
             return ErrorCode.TradeProductNotSeller
         end
-        Trademgr.ChangeTradeRecord(product_simple_data)
+        local removed_positive = Trademgr.ChangeTradeRecord(product_simple_data, true)
         Trademgr.product_list[trade_id] = nil
         Trademgr.product_endts[trade_id] = nil
         -- 从redis中删除商品
@@ -1179,6 +1256,9 @@ function Trademgr.GmTakeOffProduct(trade_id)
             if ret ~= 1 then
                 moon.error(string.format("GmTakeOffProduct err = %s", json.pretty_encode(trade_product)))
                 return ErrorCode.TradeProductNotExist
+            end
+            if removed_positive then
+                Trademgr.change_record_ids[product_simple_data.config_id] = 1
             end
             return ErrorCode.None
         end

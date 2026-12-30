@@ -23,12 +23,11 @@ local context = {
     uid_match = {},        -- uid -> match_id
     match_addr_dsnode = {},-- match_id -> { nid, addr_dsnode }
     recent_encounters = {},-- uid -> { recent match opponent uid lists (max 3) }
-    -- 4 个运行期熔断开关
+    -- 3 个运行期熔断开关（pvpve_max_alive_ai 已移至 UE5 DS 侧配置，不再保留死字段）
     runtime_cfg = {
         pvpve_enabled = true,
         pvpve_max_concurrent_matches = 64,
         pvpve_match_rate_limit = 5,
-        pvpve_max_alive_ai = 24,
     },
     launch_ts_window = {}, -- 最近1分钟成局时间戳（限流）
 }
