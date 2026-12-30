@@ -1069,11 +1069,6 @@ function GuildProxy.PBGuildSetElderReqCmd(req)
     return r2c("PBGuildSetElderRspCmd", res or { code = ErrorCode.ServerInternalError }, req)
 end
 
-function GuildProxy.PBGuildSetRightsReqCmd(req)
-    local res = call_guild("Guild.SetRights", context.uid, req.msg.target_uid, req.msg.rights_mask)
-    return r2c("PBGuildSetRightsRspCmd", res or { code = ErrorCode.ServerInternalError }, req)
-end
-
 function GuildProxy.PBGuildTransferReqCmd(req)
     local res = call_guild("Guild.Transfer", context.uid, req.msg.target_uid)
     return r2c("PBGuildTransferRspCmd", res or { code = ErrorCode.ServerInternalError }, req)
@@ -1610,7 +1605,7 @@ function GuildProxy.PBGuildShopGetListReqCmd(req)
                 real_price = real_price,
                 bought_cnt = tbl[id] or 0,
                 max_quota = max_quota,
-                unlocked = (row.enabled == 1) and (id ~= 1201 and id ~= 1202) and (treasure_lv >= (row.unlock_building_lv or 1)),
+                unlocked = (row.enabled == 1) and (treasure_lv >= (row.unlock_building_lv or 1)),
             }
         end
     end
@@ -1634,10 +1629,6 @@ function GuildProxy.PBGuildShopBuyReqCmd(req)
     local row = GameCfg.GuildShopConfig and GameCfg.GuildShopConfig[cfg_id]
     if not row or row.enabled ~= 1 then
         return r2c("PBGuildShopBuyRspCmd", { code = ErrorCode.GuildShopNotEnabled }, req)
-    end
-    -- V12.6 (3.Custom): 外观商品 1201/1202 当前仅展示预览、暂未上架，禁止购买
-    if cfg_id == 1201 or cfg_id == 1202 then
-        return r2c("PBGuildShopBuyRspCmd", { code = ErrorCode.OperationNotPermit, error = "外观商品暂未上架" }, req)
     end
     local meta = call_guild("Guild.GetShopMeta")
     if meta and meta.code and meta.code ~= ErrorCode.None then
