@@ -4980,6 +4980,20 @@ local function build_self_fallback_brief(row)
                 put_nz("kill", t.kill)
                 put_nz("down", t.DownCount or row.fall_down_cnt)
                 put_nz("soul", t.Soul)
+                if type(t.ext) == "table" then
+                    put_nz("pull", t.ext.pull_up_cnt)
+                    put_nz("pvp_k", t.ext.pvp_kills)
+                    put_nz("pvp_a", t.ext.pvp_assists)
+                    put_nz("pvp_brk", t.ext.pvp_yangqi_breaks)
+                    put_nz("pvp_loot", t.ext.loot_value_from_pvp)
+                    put_nz("gb_score", t.ext.guild_boss_score)
+                    put_nz("gb_brk", t.ext.guild_boss_break_cnt)
+                    put_nz("gb_stay", t.ext.guild_boss_stay_sec)
+                    if type(t.ext.mode_tags) == "table" then
+                        put_nz("tag_cnt", #t.ext.mode_tags)
+                    end
+                    put_nz("tag_score", t.ext.tag_score)
+                end
                 local bjson = json.encode(b)
                 if type(bjson) == "string" and #bjson > 0 and #bjson <= 512 then
                     Database.updatebattlereport_brief(context.addr_db_user, report_id, bjson)
