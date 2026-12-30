@@ -1044,6 +1044,17 @@ function Ghost.GetNewModeTags(cur_chapter_cfg)
 end
 
 function Ghost.PBRefreshMonsterTagsReqCmd(req)
+    -- 旧版敌方怪物词条刷新接口已下线，保留协议壳防崩
+    return context.S2C(context.net_id, CmdCode.PBRefreshMonsterTagsRspCmd,
+        {
+            code = ErrorCode.ParamInvalid,
+            error = "该旧版功能已下线",
+            uid = context.uid,
+            mode_difficulty_id = req.msg.mode_difficulty_id,
+        }, req.msg_context.stub_id)
+end
+
+local function old_PBRefreshMonsterTags_disabled_noop(req)
     if not req.msg.mode_difficulty_id then
         return context.S2C(context.net_id, CmdCode.PBRefreshMonsterTagsRspCmd,
             {
@@ -1177,7 +1188,7 @@ local function weighted_pick(weight_map)
 end
 
 local function get_skill_book_meta(book_item_id)
-    if not book_item_id or book_item_id < 95011 or book_item_id > 95257 then
+    if not book_item_id or book_item_id < 95011 or book_item_id > 95227 then
         return nil, nil
     end
     if not GameCfg.Item or not GameCfg.Item[book_item_id] then
@@ -1185,7 +1196,7 @@ local function get_skill_book_meta(book_item_id)
     end
     local attr_group = math.floor((book_item_id - 95000) / 10)
     local tier = book_item_id % 10
-    if attr_group < 1 or attr_group > 25 or tier < 1 or tier > 7 then
+    if attr_group < 1 or attr_group > 22 or tier < 1 or tier > 7 then
         return nil, nil
     end
     return attr_group, tier
@@ -1291,7 +1302,7 @@ function Ghost.UnlockGhostSkin(skin_id, sync_now)
         table.insert(img.skin_id_list, skin_id)
     end
     if sync_now then
-        Ghost.SyncAndSave({}, { scfg.belong }, false)
+        Ghost.SaveAndLog({ image = { [scfg.belong] = "UnlockSkin" } })
     end
     return true
 end
@@ -1579,7 +1590,7 @@ local function roll_init_passives(rule)
     for _ = 1, count do
         local book_tier = (rule and rule.quality_weights and weighted_pick(rule.quality_weights)) or 2
         local candidates = {}
-        for attr_group = 1, 25 do
+        for attr_group = 1, 22 do
             local bid = 95000 + attr_group * 10 + book_tier
             if GameCfg.Item and GameCfg.Item[bid] and not used_books[bid] then
                 table.insert(candidates, { book_item_id = bid, attr_group = attr_group, tier = book_tier })
@@ -1701,7 +1712,7 @@ function Ghost.GmAddGhost(ghost_config_id)
     end
     ghosts.ghost_list[g.uniqid] = g
     ensure_default_ghost_image(ghosts, g.config_id)
-    Ghost.SyncAndSave({ g.uniqid }, { g.config_id }, false)
+    Ghost.SyncAndSave({ g.uniqid }, {}, false)
     return { ok = true, uniqid = g.uniqid, config_id = g.config_id }
 end
 
@@ -1709,6 +1720,11 @@ function Ghost.CreateSealedGhostItem(ghost_config_id, opts)
     local g, err = Ghost.RollNewGhost(ghost_config_id, opts)
     if err ~= ErrorCode.None or not g then
         return nil, nil, err
+    end
+    local ghosts_model = scripts.UserModel and scripts.UserModel.GetGhosts and scripts.UserModel.GetGhosts()
+    if ghosts_model and (not ghosts_model.ghost_image_list or not ghosts_model.ghost_image_list[ghost_config_id]) then
+        ensure_default_ghost_image(ghosts_model, ghost_config_id)
+        Ghost.SaveGhostsNow()
     end
     local gcfg = GameCfg.GhostInfo[ghost_config_id]
     local rule = GameCfg.GhostTierRule[gcfg.tier or 1]
@@ -1724,7 +1740,10 @@ function Ghost.CreateSealedGhostItem(ghost_config_id, opts)
     item_data.common_info.item_count = 1
     item_data.common_info.item_type = ucfg.type1 or 0
     item_data.common_info.trade_cnt = g.trade_cnt or 0
-    item_data.special_info.sealed_ghost = snapshot_from_ghost(g)
+    local snap = snapshot_from_ghost(g)
+    -- 仓库封灵魂瓮不带业务死锁标记(防变异瓮无法交易/提品/融合/分解), 解封入背包时再自动加锁
+    snap.is_locked = false
+    item_data.special_info.sealed_ghost = snap
     return item_data, g, ErrorCode.None
 end
 
@@ -1766,6 +1785,9 @@ function Ghost.UnsealFromUrn(item_data)
     local new_uniqid = (snap.uniqid and snap.uniqid > 0 and not ghosts.ghost_list[snap.uniqid])
         and snap.uniqid or common.UniqueId.next()
     local g = ghost_from_snapshot(snap, new_uniqid)
+    if g.is_variant and not snap.is_locked then
+        g.is_locked = true
+    end
     if item_data.common_info and type(item_data.common_info.trade_cnt) == "number" then
         g.trade_cnt = math.min(g.trade_cnt or 0, math.max(0, item_data.common_info.trade_cnt))
     end
@@ -2343,6 +2365,11 @@ function Ghost.PBGhostLearnSkillBookReqCmd(req)
         }, stub_id)
     end
     normalize_ghost(g)
+    if g.pet_state == GhostDef.PetState.Gallery then
+        return context.S2C(context.net_id, CmdCode.PBGhostLearnSkillBookRspCmd, {
+            code = ErrorCode.GhostInGallery, error = "养灵殿温养中灵宠不可学习技能书，请先移出",
+        }, stub_id)
+    end
     local book_id = req.msg.book_item_id or 0
     local attr_group, book_tier = get_skill_book_meta(book_id)
     if not attr_group then
@@ -2862,12 +2889,14 @@ function Ghost.PBGhostGalleryOpReqCmd(req)
         local tier = (gcfg and gcfg.tier) or 1
         local rule = GameCfg.GhostTierRule and GameCfg.GhostTierRule[tier]
         local dur_idx = (tier_idx and tier_idx >= 1 and tier_idx <= 3) and tier_idx or 1
-        -- 1. 精魄(Coin32): GhostTierRule.patrol_base_coin * CommonConfig[262].items[dur_idx] / 100
+        -- 1. 精魄(Coin32): GhostTierRule.patrol_base_coin * GhostUpLv.recycle_factor_pct * CommonConfig[262].items[dur_idx] / 10000
         local mult_cfg = GameCfg.CommonConfig and GameCfg.CommonConfig[262]
         local default_mult = ({ 100, 160, 350 })[dur_idx] or 100
         local mult_pct = (mult_cfg and mult_cfg.items and mult_cfg.items[dur_idx]) or default_mult
+        local uplv = get_uplv_cfg(tier, (g and g.quality) or 1)
+        local qual_pct = (uplv and uplv.recycle_factor_pct) or 100
         local base_coin = (rule and rule.patrol_base_coin) or 8
-        local coin_amt = math.max(1, math.floor((base_coin * mult_pct + 50) / 100))
+        local coin_amt = math.max(1, math.floor((base_coin * qual_pct * mult_pct + 5000) / 10000))
         out_rewards[32] = (out_rewards[32] or 0) + coin_amt
         -- 2. 随机被动技能书残页(45701..45707): CommonConfig[256+tier], 数量 CommonConfig[263]
         local page_pool_cfg = GameCfg.CommonConfig and GameCfg.CommonConfig[256 + tier]
@@ -3011,6 +3040,10 @@ function Ghost.PBGhostGalleryOpReqCmd(req)
                 table.insert(updated_ghosts, ghosts.ghost_list[slot.ghost_uniqid])
             end
         else
+            local g = ghosts.ghost_list[slot.ghost_uniqid]
+            if g and (g.life or 0) >= (g.max_life or 1000) then
+                return reply(ErrorCode.ParamInvalid, "灵宠阴寿已满，无需温养")
+            end
             slot.mode = GhostDef.HallMode.Heal
             slot.start_ts = now_ts
             slot.last_settle_ts = now_ts
@@ -3023,6 +3056,10 @@ function Ghost.PBGhostGalleryOpReqCmd(req)
             return reply(ErrorCode.GhostHallStateConflict, "夜游中不可点聚阴香")
         end
         if slot.daily_incense == 1 then return reply(ErrorCode.GhostHallIncenseUsed, "今日已点聚阴香") end
+        local g_check = ghosts.ghost_list[slot.ghost_uniqid]
+        if g_check and (g_check.life or 0) >= (g_check.max_life or 1000) then
+            return reply(ErrorCode.ParamInvalid, "灵宠阴寿已满，无需点燃聚阴香")
+        end
         local cost_cfg = GameCfg.CommonConfig and GameCfg.CommonConfig[126]
         local cost_items = {}
         local cost_coins = {}
@@ -3341,9 +3378,9 @@ function Ghost.PBGhostMergeBookReqCmd(req)
         end
     end
 
-    -- 目标高一阶随机技能书(25组任选)
+    -- 目标高一阶随机技能书(22组任选)
     local next_tier = target_tier + 1
-    local new_book_id = 95000 + math.random(1, 25) * 10 + next_tier
+    local new_book_id = 95000 + math.random(1, 22) * 10 + next_tier
     if not GameCfg.Item or not GameCfg.Item[new_book_id] then
         return context.S2C(context.net_id, CmdCode.PBGhostMergeBookRspCmd, { code = ErrorCode.ConfigError, error = "目标技能书不存在" }, stub_id)
     end
