@@ -2549,8 +2549,6 @@ function Room.GameSettle(settle_info)
                     pvp_assists = math.tointeger(settle_info.pvp_assists) or 0,
                     pvp_yangqi_breaks = math.tointeger(settle_info.pvp_yangqi_breaks) or 0,
                     loot_value_from_pvp = math.tointeger(settle_info.loot_value_from_pvp) or 0,
-                    squad_rank = math.tointeger(settle_info.squad_rank) or 0,
-                    durability_capped = math.tointeger(settle_info.durability_capped) or 0,
                     safebox_bag = settle_info.safebox_bag,
                     booty_coins = settle_info.booty_coins or {},
                 }
