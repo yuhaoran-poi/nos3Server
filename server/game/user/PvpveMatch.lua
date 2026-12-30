@@ -135,12 +135,19 @@ local function resolve_safebox_state(now_ts)
         attr.safebox_active_tier = 0
         dirty = true
     end
-    -- 自动校验到期：若当前激活档位已过期，自动回退 T0（局外乾坤匣出局即清空，无超重残留）
+    -- 自动校验到期：若当前激活档位已过期，按 2->1->0 顺序回退至最高未过期档位（局外乾坤匣出局即清空，无超重残留）
     if active_tier > 0 then
         local exp = tonumber(expire_map[active_tier]) or 0
         if exp <= now then
-            active_tier = 0
-            attr.safebox_active_tier = 0
+            local fallback_tier = 0
+            for t = 2, 1, -1 do
+                if (tonumber(expire_map[t]) or 0) > now then
+                    fallback_tier = t
+                    break
+                end
+            end
+            active_tier = fallback_tier
+            attr.safebox_active_tier = fallback_tier
             dirty = true
         end
     end
@@ -309,18 +316,39 @@ function PvpveMatch.PrepareSquadMember(req)
     if context.match_id then
         return { code = ErrorCode.PvpveAlreadyInQueue, error = "队员已在 PVPVE 对局中" }
     end
-    if context.lock_item_role == 1 then
+    if context.lock_item_role == 1 or context.pvpve_starting_match or context.pvpve_member_preparing then
         return { code = ErrorCode.LockItemRole, error = "队员装备已锁定" }
     end
+    context.pvpve_member_preparing = true
+    context.pvpve_member_preparing_ts = moon.time()
+    context.pvpve_offline_cancelled = nil
     local gw_ok, gw_active = pcall(clusterd.call, 3999, "guildwarmgr", "QueryActiveMatchByUid", context.uid)
+    if context.exiting or context.pvpve_offline_cancelled then
+        context.pvpve_member_preparing = nil
+        context.pvpve_member_preparing_ts = nil
+        return { code = ErrorCode.ServerInternalError, error = "exiting" }
+    end
     if gw_ok and gw_active and (gw_active.match_id or 0) > 0 then
+        context.pvpve_member_preparing = nil
+        context.pvpve_member_preparing_ts = nil
         return { code = ErrorCode.PvpveAlreadyInQueue, error = "队员正在宗门战中" }
     end
     local rule_cfg = PvpveLogic.GetRuleCfg(req.chapter or PvpveLogic.CHAPTER_ID, req.difficulty or 1)
     if not rule_cfg then
+        context.pvpve_member_preparing = nil
+        context.pvpve_member_preparing_ts = nil
         return { code = ErrorCode.ParamInvalid, error = "无效的 PVPVE 场次参数" }
     end
     local locked_ok, inner_res = run_with_econ_lock(function()
+        if context.exiting or context.pvpve_offline_cancelled then
+            return { code = ErrorCode.ServerInternalError, error = "exiting" }
+        end
+        if context.match_id then
+            return { code = ErrorCode.PvpveAlreadyInQueue, error = "队员已在 PVPVE 对局中" }
+        end
+        if context.lock_item_role == 1 or context.pvpve_starting_match then
+            return { code = ErrorCode.LockItemRole, error = "队员装备已锁定" }
+        end
         local ok, err_code, err_msg, equip_val, user_attr = validate_local_entry(rule_cfg)
         if not ok then
             return { code = err_code, error = err_msg }
@@ -328,12 +356,17 @@ function PvpveMatch.PrepareSquadMember(req)
         context.lock_item_role = 1
         context.pvpve_locked = true
         context.pvpve_in_queue = true
+        context.pvpve_member_preparing_ts = moon.time()
         return {
             code = ErrorCode.None,
             error = "",
             player = build_local_player_entry(equip_val, user_attr),
         }
     end)
+    if not locked_ok or (inner_res and inner_res.code ~= ErrorCode.None) then
+        context.pvpve_member_preparing = nil
+        context.pvpve_member_preparing_ts = nil
+    end
     if not locked_ok then
         return { code = ErrorCode.ServerInternalError, error = "队员正在操作背包，请稍后重试" }
     end
@@ -341,6 +374,8 @@ function PvpveMatch.PrepareSquadMember(req)
 end
 
 function PvpveMatch.UnlockSquadMember()
+    context.pvpve_member_preparing = nil
+    context.pvpve_member_preparing_ts = nil
     if not context.match_id then
         context.lock_item_role = 0
         context.pvpve_locked = nil
@@ -621,7 +656,8 @@ function PvpveMatch.PBPvpveStartMatchReqCmd(req)
 end
 
 function PvpveMatch.PBPvpveCancelMatchReqCmd(req)
-    if context.pvpve_starting_match or context.pvpve_pending_start then
+    local member_prep_active = context.pvpve_member_preparing_ts and (moon.time() - context.pvpve_member_preparing_ts) < 15
+    if context.pvpve_starting_match or context.pvpve_pending_start or member_prep_active then
         return context.S2C(context.net_id, CmdCode.PBPvpveCancelMatchRspCmd, {
             code = ErrorCode.LockItemRole, error = "正在校验战备并入队，请稍后再试",
         }, req.msg_context.stub_id)
@@ -814,10 +850,12 @@ end
 
 function PvpveMatch.Offline()
     -- 房主在 PBPvpveStartMatchReqCmd 途中掉线（含首段 QueryActiveMatchByUid yield 或已锁房/预锁队员），立即兜底解锁与释放房间
-    if context.pvpve_pending_start or context.pvpve_starting_match then
+    if context.pvpve_pending_start or context.pvpve_starting_match or context.pvpve_member_preparing then
         local ps = context.pvpve_pending_start
         context.pvpve_pending_start = nil
         context.pvpve_starting_match = nil
+        context.pvpve_member_preparing = nil
+        context.pvpve_member_preparing_ts = nil
         context.pvpve_offline_cancelled = true
         if ps then
             if ps.roomid and ps.roomid > 0 then
@@ -944,11 +982,15 @@ function PvpveMatch.OnPvpveMatchStateSync(sync_msg)
     if sync_msg then
         local sync_mid = sync_msg.match_id or 0
         if sync_msg.state == 1 or sync_msg.state == 2 then
+            context.pvpve_member_preparing = nil
+            context.pvpve_member_preparing_ts = nil
             context.pvpve_in_queue = true
             context.lock_item_role = 1
             context.pvpve_locked = true
         elseif (sync_msg.state == 3 or sync_msg.state == 4) and sync_mid > 0 then
             -- Bind context.match_id early during DS allocation/entering so AGONES_ALLOC_FAIL / DS_CONNECT_TIMEOUT cleanly unlock!
+            context.pvpve_member_preparing = nil
+            context.pvpve_member_preparing_ts = nil
             context.match_id = sync_mid
             context.pvpve_in_queue = nil
             context.lock_item_role = 1
@@ -963,8 +1005,11 @@ function PvpveMatch.OnPvpveMatchStateSync(sync_msg)
             if not is_matching_end and sync_mid > 0 and context.match_id ~= sync_mid then
                 moon.warn(string.format("[PVPVE] Ignored stale match state sync uid=%d sync_mid=%d cur_mid=%s in_queue=%s",
                     context.uid, sync_mid, tostring(context.match_id), tostring(context.pvpve_in_queue)))
+                return
             end
             if is_matching_end then
+                context.pvpve_member_preparing = nil
+                context.pvpve_member_preparing_ts = nil
                 local was_in_match = (context.match_id ~= nil)
                 context.match_id = nil
                 context.pvpve_in_queue = nil
@@ -1114,7 +1159,11 @@ function PvpveMatch.PBPvpveSafeBoxOpReqCmd(req)
             local days = tonumber(tcfg.duration_days) or 30
             local old_exp = tonumber((attr.safebox_expire_ts or {})[target]) or 0
             attr.safebox_expire_ts[target] = math.max(now, old_exp) + days * 86400
-            attr.safebox_active_tier = target
+            local cur_active = math.tointeger(attr.safebox_active_tier) or 0
+            local cur_exp = (cur_active > 0) and (tonumber((attr.safebox_expire_ts or {})[cur_active]) or 0) or 0
+            if target > cur_active or (cur_active > 0 and cur_exp <= now) then
+                attr.safebox_active_tier = target
+            end
             mark_user_attr_dirty()
             if scripts.UserModel and scripts.UserModel.Save then
                 scripts.UserModel.Save(true)

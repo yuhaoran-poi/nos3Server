@@ -118,19 +118,21 @@ local function call_user_cmd(uid, cmd, ...)
     return res, err
 end
 
-local function sync_ticket_state(tk, state, countdown_sec, match_id, squad_id, reason, queue_hint)
+local function sync_ticket_state(tk, state, countdown_sec, match_id, squad_id, reason, queue_hint, exclude_uids)
     local wait_sec = math.max(0, moon.time() - (tk.enqueue_ts or moon.time()))
     for _, p in ipairs(tk.players or {}) do
-        send_user_cmd(p.uid, "PvpveMatch.OnPvpveMatchStateSync", {
-            state = state,
-            pool_id = tk.pool_id or "",
-            wait_sec = wait_sec,
-            countdown_sec = countdown_sec or 0,
-            match_id = match_id or 0,
-            squad_id = squad_id or 0,
-            reason = reason or "",
-            queue_hint = queue_hint or "",
-        })
+        if not (exclude_uids and exclude_uids[p.uid]) then
+            send_user_cmd(p.uid, "PvpveMatch.OnPvpveMatchStateSync", {
+                state = state,
+                pool_id = tk.pool_id or "",
+                wait_sec = wait_sec,
+                countdown_sec = countdown_sec or 0,
+                match_id = match_id or 0,
+                squad_id = squad_id or 0,
+                reason = reason or "",
+                queue_hint = queue_hint or "",
+            })
+        end
     end
 end
 
@@ -640,7 +642,7 @@ local function check_waitds_matches()
                 end
             end
             for _, tk in ipairs(m.all_tickets or {}) do
-                sync_ticket_state(tk, 5, 0, mid, 0, "MAX_DURATION_TIMEOUT", "战场超时异常结束，门票已自动退回")
+                sync_ticket_state(tk, 5, 0, mid, 0, "MAX_DURATION_TIMEOUT", "战场超时异常结束，门票已自动退回", m.exited_uids)
             end
             release_match_resources(mid, "max_duration_timeout")
         end
@@ -1279,7 +1281,10 @@ function PVPVEMatchMgr.OnPlayerExitMatch(msg)
                 end
             end
             if contains_uid and not all_out then
-                clusterd.send(3999, "roommgr", "Roommgr.EarlyRetreat", { roomid = rid, uid = uid })
+                local addr_rm = moon.queryservice("roommgr")
+                if addr_rm and addr_rm ~= 0 then
+                    moon.send("lua", addr_rm, "Roommgr.EarlyRetreat", { roomid = rid, uid = uid })
+                end
             end
             if all_out then
                 m.released_rooms[rid] = true
