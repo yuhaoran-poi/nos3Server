@@ -1055,7 +1055,11 @@ function Friendmgr.DealRelationApply(data)
     end
 
     if not is_friend_pair(uid, quest_uid) then
-        return { code = ErrorCode.ParamInvalid, error = "双方已不是好友" }
+        applies[quest_uid] = nil
+        save_rel_applies(uid, applies)
+        local stale_pair = load_pair(uid, quest_uid) or { intimacy = 0, relation_type = 0 }
+        notify_intimacy_change(uid, quest_uid, 0, stale_pair, FriendDef.IntimacyReason.RelationChange)
+        return { code = ErrorCode.ParamInvalid, error = "双方已不是好友，已自动清除失效申请" }
     end
     local cfg = get_friend_cfg()
     local limit = FriendDef.GetRelationLimit(rel_type, cfg)
@@ -1071,7 +1075,10 @@ function Friendmgr.DealRelationApply(data)
         return { code = ErrorCode.ServerInternalError, error = "存储服务繁忙，请稍后重试" }
     end
     if (pair.relation_type or 0) > 0 then
-        return { code = ErrorCode.ParamInvalid, error = "双方已存在亲密关系" }
+        applies[quest_uid] = nil
+        save_rel_applies(uid, applies)
+        notify_intimacy_change(uid, quest_uid, 0, pair, FriendDef.IntimacyReason.RelationChange)
+        return { code = ErrorCode.ParamInvalid, error = "双方已存在亲密关系，已自动清除重复申请" }
     end
     applies[quest_uid] = nil
     save_rel_applies(uid, applies)
