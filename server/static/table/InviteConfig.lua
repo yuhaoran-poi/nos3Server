@@ -8,5 +8,5 @@
 ---@field public full_tier_level integer @好友满档等级
 ---@field public cycle_box_rewards table @循环古董礼盒奖励
 return {
-[1] = { id=1,new_player_max_level=9,new_player_max_reg_days=0,max_active_slots=5,weekly_cycle_limit=30,cycle_box_cost=100,full_tier_level=40,cycle_box_rewards={[354019]=2,[354045]=1} }
+[1] = { id=1,new_player_max_level=9,new_player_max_reg_days=7,max_active_slots=5,weekly_cycle_limit=30,cycle_box_cost=100,full_tier_level=40,cycle_box_rewards={[354019]=2,[354045]=1} }
 }
