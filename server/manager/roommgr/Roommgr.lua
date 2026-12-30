@@ -4015,6 +4015,18 @@ function Roommgr.GMRemoveBanGameMode(game_mode_id)
     return true
 end
 
+function Roommgr.GMGetBanGameModes()
+    local list = {}
+    for mode_id, banned in pairs(context.ban_game_modes or {}) do
+        if banned then
+            local num = tonumber(mode_id)
+            table.insert(list, num or mode_id)
+        end
+    end
+    table.sort(list, function(a, b) return tonumber(a) < tonumber(b) end)
+    return list
+end
+
 -- PVPVE: 入队锁定大厅房间（未建房单排自动创建 1 人隐式私有房, state=2）
 function Roommgr.PvpveLockRoomForMatch(req)
     local uid = req.uid

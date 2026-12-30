@@ -969,6 +969,15 @@ function Console.remove_game_mode_ban(game_mode_id)
 	return Response(0, "OK")
 end
 
+function Console.get_game_mode_bans()
+	local res, err = clusterd.call(3999, "roommgr", "Roommgr.GMGetBanGameModes")
+	if err then
+		return Response(444, err)
+	end
+
+	return json.encode({ code = 0, banned_modes = res or {} })
+end
+
 function Console.set_trade_ban(uid, ban_end_ts)
 	ban_end_ts = moon.time() + tonumber(ban_end_ts)
 	local res, err = clusterd.call(3999, "trademgr", "Trademgr.GMTradeSetBan", uid, ban_end_ts)
