@@ -612,16 +612,6 @@ function GuildProxy.SaveExtNow()
     GuildProxy.TimingSave()
 end
 
-function GuildProxy.GetGuildSkillData()
-    ensure_ext_tables()
-    return guild_ext.skill_data
-end
-
-function GuildProxy.GetBossAttemptsToday()
-    check_resets()
-    return (guild_ext and guild_ext.boss_attempts_today) or 0
-end
-
 -- ============================================================================
 -- 服务端推送回调 (由 Guild.lua 通过 Usermgr.SendToUser 触发)
 -- ============================================================================

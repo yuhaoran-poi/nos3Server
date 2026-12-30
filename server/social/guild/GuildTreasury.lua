@@ -68,18 +68,4 @@ function GuildTreasury.EnsureDailyDonateCategory(info, now_ts)
     return next_cat, true
 end
 
---- 入账宗门资金（V12.6 已废弃 reserve_fund，满级后统一继续入账 info.fund）
----@param info table
----@param amount integer
----@return integer added_fund
----@return integer added_reserve
-function GuildTreasury.AddFund(info, amount)
-    local add = math.max(0, math.floor(amount or 0))
-    if add == 0 then
-        return 0, 0
-    end
-    info.fund = (info.fund or 0) + add
-    return add, 0
-end
-
 return GuildTreasury

@@ -256,14 +256,6 @@ function GuildDef.GetBuildingCfg(building_id, lv)
     return tbl[building_id * 1000 + lv]
 end
 
---- V11.2: 取消所有建筑建造倒计时（满额即刻生效）
----@param building_id integer
----@param lv integer
----@return integer
-function GuildDef.GetBuildingDurationSec(building_id, lv)
-    return 0
-end
-
 --- V11.2: 获取宗门等级升级所需经验 (贡献 1:1 转化, Lv.1~20 累计 ~178万)
 ---@param guild_lv integer
 ---@return integer
