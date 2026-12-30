@@ -34,6 +34,31 @@ local function r2c(cmd_name, payload, req)
     context.S2C(context.net_id, CmdCode[cmd_name], payload, stub_id)
 end
 
+local function with_war_op_lock(op_key, rsp_name, req, fn)
+    context.guild_war_op_locks = context.guild_war_op_locks or {}
+    local uid = context.uid or 0
+    local lock_key = tostring(uid) .. ":" .. tostring(op_key)
+    if context.guild_war_op_locks[lock_key] then
+        return r2c(rsp_name, {
+            code = ErrorCode.ServerBusy or ErrorCode.OperationNotPermit,
+            error = "操作过于频繁，请稍后再试",
+            remain_chips = 0,
+        }, req)
+    end
+    context.guild_war_op_locks[lock_key] = true
+    local ok, ret = xpcall(fn, debug.traceback)
+    context.guild_war_op_locks[lock_key] = nil
+    if not ok then
+        moon.error(string.format("[GuildWarProxy] lock=%s error: %s", lock_key, tostring(ret)))
+        return r2c(rsp_name, {
+            code = ErrorCode.ServerInternalError,
+            error = "服务异常",
+            remain_chips = 0,
+        }, req)
+    end
+    return ret
+end
+
 local function get_guild_addr(guild_id)
     if not guild_id or guild_id == 0 then
         return nil, nil
@@ -232,21 +257,23 @@ function GuildWarProxy.PBGuildWarJoinBattleReqCmd(req)
 end
 
 function GuildWarProxy.PBGuildWarBuyDeployReqCmd(req)
-    local deploy_id = (req.msg and req.msg.deploy_id) or 0
-    local cfg = GuildWarDeployConfig and GuildWarDeployConfig[deploy_id]
-    if not cfg then
+    return with_war_op_lock("buy_deploy", "PBGuildWarBuyDeployRspCmd", req, function()
+        local deploy_id = (req.msg and req.msg.deploy_id) or 0
+        local cfg = GuildWarDeployConfig and GuildWarDeployConfig[deploy_id]
+        if not cfg then
+            return r2c("PBGuildWarBuyDeployRspCmd", {
+                code = 1,
+                error = "无效的部署物 ID",
+                remain_chips = 0,
+            }, req)
+        end
+        -- 实际战斗内扣减灵筹与校验灵脉祭坛/Bit5由 ANOS_GM_GuildWar 权威执行
         return r2c("PBGuildWarBuyDeployRspCmd", {
-            code = 1,
-            error = "无效的部署物 ID",
+            code = ErrorCode.None,
+            error = "",
             remain_chips = 0,
         }, req)
-    end
-    -- 实际战斗内扣减灵筹与校验灵脉祭坛/Bit5由 ANOS_GM_GuildWar 权威执行
-    return r2c("PBGuildWarBuyDeployRspCmd", {
-        code = ErrorCode.None,
-        error = "",
-        remain_chips = 0,
-    }, req)
+    end)
 end
 
 function GuildWarProxy.PBGuildWarCommandPingReqCmd(req)
