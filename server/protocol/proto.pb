@@ -2164,7 +2164,7 @@ unlock_idx (R	unlockIdx"
 error (	Rerror
 uid (Ruid(
 	god_block (2.PBGodBlockRgodBlockbproto3
-¥N
+ÌV
 
 user.protocommon.proto
 item.proto	bag.proto
@@ -2507,7 +2507,39 @@ open_count (R	openCount"¶
 battle_report_infos (25.PBGetBattleReportSimpleRspCmd.BattleReportInfosEntryRbattleReportInfosD
 BattleReportInfosEntry
 key (Rkey
-value (	Rvalue:8"Ã
+value (	Rvalue:8"ò
+PBBattleTeamMemberBrief
+uid (Ruid
+	report_id (RreportId
+status (Rstatus
+	nick_name (	RnickName
+	head_icon (RheadIcon
+
+head_frame (R	headFrame
+level (Rlevel
+guild_id (RguildId
+
+guild_name	 (	R	guildName/
+guild_badge_frame_id
+ (RguildBadgeFrameId
+role_id (RroleId
+
+brief_json (	R	briefJson"õ
+PBBattleReportListItem
+	report_id (RreportId
+match_id (RmatchId
+squad_id (RsquadId,
+expected_team_size (RexpectedTeamSize
+
+chapter_id (R	chapterId
+
+difficulty (R
+difficulty
+	season_id (RseasonId
+start_ts (RstartTs&
+self_brief_json	 (	RselfBriefJson;
+team_members
+ (2.PBBattleTeamMemberBriefRteamMembers"Ã
 PBGetBattleReportDetailReqCmd
 uid (Ruid
 	start_idx (RstartIdx
@@ -2517,15 +2549,28 @@ chapter_id (R	chapterId
 
 difficulty (R
 difficulty
-	season_id (RseasonId"ˆ
+	season_id (RseasonId"þ
 PBGetBattleReportDetailRspCmd
 code (Rcode
 error (	Rerror
 uid (Ruide
-battle_report_infos (25.PBGetBattleReportDetailRspCmd.BattleReportInfosEntryRbattleReportInfosD
+battle_report_infos (25.PBGetBattleReportDetailRspCmd.BattleReportInfosEntryRbattleReportInfos6
+
+list_items (2.PBBattleReportListItemR	listItems
+total_count (R
+totalCount
+	win_count (RwinCountD
 BattleReportInfosEntry
 key (Rkey
-value (	Rvalue:8"e
+value (	Rvalue:8":
+PBGetBattleReportByIdReqCmd
+	report_id (RreportId"…
+PBGetBattleReportByIdRspCmd
+code (Rcode
+error (	Rerror
+	report_id (RreportId
+report_data (	R
+reportData"e
 PBClientStrongRepairReqCmd
 uid (Ruid#
 repair_uniqid (RrepairUniqid

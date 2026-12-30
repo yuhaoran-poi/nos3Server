@@ -4788,19 +4788,209 @@ function _M.RedisDelBattleReportSimple(addr_db_redis, report_id)
     redis_send(addr_db_redis, "HDEL", BATTLE_REPORT_SIMPLE_INFO, report_id)
 end
 
+-- 历史战绩 V2 分队 Redis 缓存：battle_team:{match_id}:{squad_id}
+local BATTLE_TEAM_KEY_PREFIX = "battle_team:"
+local BATTLE_TEAM_TTL_ACTIVE = 7200
+local BATTLE_TEAM_TTL_BACKFILL = 600
+
+local function sql_escape_str(s)
+    if type(s) ~= "string" then
+        return ""
+    end
+    return (s:gsub("\\", "\\\\"):gsub("'", "\\'"):gsub("\0", ""):gsub("\r", "\\r"):gsub("\n", "\\n"):gsub("\26", "\\Z"))
+end
+
+function _M.GetBattleTeamKey(match_id, squad_id)
+    return string.format("%s%d:%d", BATTLE_TEAM_KEY_PREFIX, math.tointeger(match_id) or 0, math.tointeger(squad_id) or 0)
+end
+
+function _M.RedisSetBattleTeamRoster(addr_db_redis, match_id, squad_id, roster_json, ttl)
+    if not addr_db_redis or addr_db_redis == 0 or not match_id or match_id <= 0 then
+        return
+    end
+    local key = _M.GetBattleTeamKey(match_id, squad_id or 0)
+    redis_send(addr_db_redis, "HSET", key, "__roster", roster_json or "[]")
+    redis_send(addr_db_redis, "EXPIRE", key, math.max(60, math.tointeger(ttl) or BATTLE_TEAM_TTL_ACTIVE))
+end
+
+function _M.RedisSetBattleTeamMember(addr_db_redis, match_id, squad_id, uid, brief_json, ttl)
+    if not addr_db_redis or addr_db_redis == 0 or not match_id or match_id <= 0 or not uid or uid <= 0 then
+        return
+    end
+    local key = _M.GetBattleTeamKey(match_id, squad_id or 0)
+    redis_send(addr_db_redis, "HSET", key, tostring(uid), brief_json or "{}")
+    redis_send(addr_db_redis, "EXPIRE", key, math.max(60, math.tointeger(ttl) or BATTLE_TEAM_TTL_ACTIVE))
+end
+
+function _M.RedisMarkBattleTeamEnded(addr_db_redis, match_id, squad_id, ttl)
+    if not addr_db_redis or addr_db_redis == 0 or not match_id or match_id <= 0 then
+        return
+    end
+    local key = _M.GetBattleTeamKey(match_id, squad_id or 0)
+    redis_send(addr_db_redis, "HSET", key, "__ended", "1")
+    redis_send(addr_db_redis, "EXPIRE", key, math.max(60, math.tointeger(ttl) or BATTLE_TEAM_TTL_ACTIVE))
+end
+
+function _M.RedisGetBattleTeamHash(addr_db_redis, match_id, squad_id)
+    if not addr_db_redis or addr_db_redis == 0 or not match_id or match_id <= 0 then
+        return nil
+    end
+    local key = _M.GetBattleTeamKey(match_id, squad_id or 0)
+    local res, err = redis_call(addr_db_redis, "HGETALL", key)
+    if err then
+        moon.warn("RedisGetBattleTeamHash failed:", key, tostring(err))
+        return nil
+    end
+    if not res or #res == 0 then
+        return nil
+    end
+    local map = {}
+    for i = 1, #res, 2 do
+        local k = res[i]
+        local v = res[i + 1]
+        if k ~= nil and v ~= nil then
+            map[tostring(k)] = v
+        end
+    end
+    return map
+end
+
 function _M.addbattlereport(addr, report_id, uid, start_ts, report_data, cur_role_id, fall_down_cnt, chapter_id,
-                            difficulty, season_id)
+                            difficulty, season_id, match_id, squad_id, expected_team_size, brief_data)
     assert(report_id and uid and start_ts and report_data and cur_role_id and fall_down_cnt and chapter_id and difficulty)
 
     -- base64 编码后入库(与 battle_settle_info 一致): 规避战报 JSON 含单引号导致 SQL 语法错误
     local datavalue = crypt.base64encode(report_data)
+    local brief_escaped = sql_escape_str(brief_data or "")
     -- 注意: 列名为 roleid(与线上表结构一致), 不是 cur_role_id
     local cmd = string.format([[
-        INSERT INTO mgame.battle_report (report_id, uid, start_ts, report_data, roleid, fall_down_cnt, chapter_id, difficulty, season_id)
-        VALUES (%d, %d, %d, '%s', %d, %d, %d, %d, %d);
-    ]], report_id, uid, start_ts, datavalue, cur_role_id, fall_down_cnt, chapter_id, difficulty, season_id or 0)
+        INSERT INTO mgame.battle_report (report_id, uid, start_ts, report_data, roleid, fall_down_cnt, chapter_id, difficulty, season_id, match_id, squad_id, expected_team_size, brief_data)
+        VALUES (%d, %d, %d, '%s', %d, %d, %d, %d, %d, %d, %d, %d, '%s');
+    ]], report_id, uid, start_ts, datavalue, cur_role_id, fall_down_cnt, chapter_id, difficulty, season_id or 0,
+        math.tointeger(match_id) or 0, math.tointeger(squad_id) or 0, math.tointeger(expected_team_size) or 1, brief_escaped)
 
     return moon.send("lua", addr, cmd)
+end
+
+-- 历史战绩 V2 老数据异步回填窄列 brief_data（仅当原值为空且 JSON <= 512B 时单行更新，非阻塞）
+function _M.updatebattlereport_brief(addr, report_id, brief_data)
+    local rid = math.tointeger(report_id) or 0
+    if not addr or addr == 0 or rid <= 0 or type(brief_data) ~= "string" or #brief_data == 0 or #brief_data > 512 then
+        return
+    end
+    local brief_escaped = sql_escape_str(brief_data)
+    local cmd = string.format([[
+        UPDATE mgame.battle_report
+        SET brief_data = '%s'
+        WHERE report_id = %d AND brief_data = '';
+    ]], brief_escaped, rid)
+    return moon.send("lua", addr, cmd)
+end
+
+-- 历史战绩 V2 列表窄列查询（严禁 SELECT report_data，固定取近 20 场以同时算出 total_count/win_count）
+function _M.getbattlereportlist_brief(addr, uid, chapter_id, difficulty, season_id)
+    local chapter_min, chapter_max = 0, 0
+    if chapter_id and chapter_id > 0 then
+        chapter_min = math.floor((chapter_id - 1) / 1000) * 1000 + 1
+        chapter_max = chapter_min + 999
+    end
+
+    local cmd = string.format([[
+        SELECT report_id, uid, start_ts, roleid, fall_down_cnt, chapter_id, difficulty, season_id, match_id, squad_id, expected_team_size, brief_data
+        FROM mgame.battle_report
+        WHERE uid = %d
+          AND (%d = 0 OR chapter_id BETWEEN %d AND %d)
+          AND (%d = 0 OR difficulty = %d)
+          AND (%d = 0 OR season_id = %d)
+        ORDER BY start_ts DESC, report_id DESC
+        LIMIT 20;]],
+        uid,
+        chapter_min, chapter_min, chapter_max,
+        difficulty or 0, difficulty or 0,
+        season_id or 0, season_id or 0)
+    local res, err = moon.call("lua", addr, cmd)
+    if err then
+        moon.error("getbattlereportlist_brief failed:", uid, tostring(err))
+        return {}
+    end
+    return res or {}
+end
+
+-- Redis 未命中时按 (match_id, squad_id) 走 idx_match_squad 回查（最多 4 行，禁止 SELECT report_data）
+function _M.getbattlereports_by_match_squad(addr, match_id, squad_id)
+    if not match_id or match_id <= 0 then
+        return {}
+    end
+    local cmd = string.format([[
+        SELECT report_id, uid, start_ts, roleid, brief_data
+        FROM mgame.battle_report
+        WHERE match_id = %d AND squad_id = %d
+        LIMIT 4;]],
+        math.tointeger(match_id) or 0, math.tointeger(squad_id) or 0)
+    local res, err = moon.call("lua", addr, cmd)
+    if err then
+        moon.error("getbattlereports_by_match_squad failed:", match_id, squad_id, tostring(err))
+        return {}
+    end
+    return res or {}
+end
+
+-- 按 report_id 单主键懒加载完整战报 JSON（兼容历史明文 JSON 与 base64 编码）
+function _M.getbattlereport_by_id(addr, report_id)
+    local cmd = string.format([[
+        SELECT report_id, uid, start_ts, chapter_id, difficulty, match_id, squad_id, report_data
+        FROM mgame.battle_report
+        WHERE report_id = %d
+        LIMIT 1;]],
+        math.tointeger(report_id) or 0)
+    local res, err = moon.call("lua", addr, cmd)
+    if err or not res or #res == 0 then
+        if err then
+            moon.error("getbattlereport_by_id failed:", report_id, tostring(err))
+        end
+        return nil
+    end
+    local row = res[1]
+    local raw = row.report_data
+    if raw and raw:sub(1, 1) ~= "{" then
+        local ok, decoded = pcall(crypt.base64decode, raw)
+        if ok and decoded then
+            raw = decoded
+        else
+            moon.warn("getbattlereport_by_id base64decode failed, report_id:", row.report_id, "uid:", row.uid, decoded)
+        end
+    end
+    row.report_data = raw
+    return row
+end
+
+-- 老数据缺少 report_data.ext 时按 report_id 单主键回退查 battle_settle_info
+function _M.getsettleinfo_by_id(addr, report_id)
+    local cmd = string.format([[
+        SELECT settle_info
+        FROM mgame.battle_settle_info
+        WHERE report_id = %d
+        LIMIT 1;]],
+        math.tointeger(report_id) or 0)
+    local res, err = moon.call("lua", addr, cmd)
+    if err or not res or #res == 0 then
+        return nil
+    end
+    local raw = res[1].settle_info
+    if not raw or raw == "" then
+        return nil
+    end
+    if raw:sub(1, 1) ~= "{" then
+        local ok_b, decoded = pcall(crypt.base64decode, raw)
+        if ok_b and decoded then
+            raw = decoded
+        end
+    end
+    local ok_j, tbl = pcall(jdecode, raw)
+    if ok_j and type(tbl) == "table" then
+        return tbl
+    end
+    return nil
 end
 
 -- chapter_id: 千段区间筛选, 传 1-1000 内任意值查 1-1000, 传 1001-2000 内任意值查 1001-2000, 以此类推; 0 = 不筛选

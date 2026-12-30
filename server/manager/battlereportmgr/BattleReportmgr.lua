@@ -46,8 +46,21 @@ function BattleReportmgr.DeleteSimpleReport(report_id)
     Database.RedisDelBattleReportSimple(context.addr_db_redis, report_id)
 end
 
-function BattleReportmgr.SaveDetailReport(uid, report_id, start_ts, report_data, cur_role_id, fall_down_cnt, chapter_id, difficulty, season_id)
-    Database.addbattlereport(context.addr_db_game, report_id, uid, start_ts, report_data, cur_role_id, fall_down_cnt, chapter_id, difficulty, season_id)
+function BattleReportmgr.SaveTeamRoster(match_id, squad_id, roster_json)
+    Database.RedisSetBattleTeamRoster(context.addr_db_redis, match_id, squad_id, roster_json, 7200)
+end
+
+function BattleReportmgr.MarkTeamEnded(match_id, squad_id)
+    Database.RedisMarkBattleTeamEnded(context.addr_db_redis, match_id, squad_id, 7200)
+end
+
+function BattleReportmgr.SaveDetailReport(uid, report_id, start_ts, report_data, cur_role_id, fall_down_cnt, chapter_id,
+                                          difficulty, season_id, match_id, squad_id, expected_team_size, brief_data)
+    Database.addbattlereport(context.addr_db_game, report_id, uid, start_ts, report_data, cur_role_id, fall_down_cnt,
+        chapter_id, difficulty, season_id, match_id, squad_id, expected_team_size, brief_data)
+    if match_id and match_id > 0 and brief_data and brief_data ~= "" then
+        Database.RedisSetBattleTeamMember(context.addr_db_redis, match_id, squad_id or 0, uid, brief_data, 7200)
+    end
 end
 
 function BattleReportmgr.SaveTotalSettleInfo(uid, report_id, start_ts, settle_info)

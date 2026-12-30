@@ -495,7 +495,39 @@ message PBGetBattleReportSimpleRspCmd
 	map<int64, string>	battle_report_infos	= 4;
 }
 
-// 按开始时间倒序查询自己的详细战报
+// 历史战绩队伍成员摘要（账户头像/头像框/宗门徽章框 + 轻量状态）
+message PBBattleTeamMemberBrief
+{
+	int64  uid                  = 1;
+	int64  report_id            = 2;	// 未结算时为 0
+	int32  status               = 3;	// 0=对局中, 1=已掉线, 2=已结算
+	string nick_name            = 4;
+	int32  head_icon            = 5;
+	int32  head_frame           = 6;
+	int32  level                = 7;
+	int64  guild_id             = 8;
+	string guild_name           = 9;
+	int32  guild_badge_frame_id = 10;
+	int32  role_id              = 11;
+	string brief_json           = 12;	// 仅 status==2 时非空
+}
+
+// 历史战绩列表单条摘要（严禁携带大 report_data）
+message PBBattleReportListItem
+{
+	int64  report_id          = 1;
+	int64  match_id           = 2;
+	int32  squad_id           = 3;
+	int32  expected_team_size = 4;
+	int32  chapter_id         = 5;
+	int32  difficulty         = 6;
+	int32  season_id          = 7;
+	int64  start_ts           = 8;
+	string self_brief_json    = 9;
+	repeated PBBattleTeamMemberBrief team_members = 10;
+}
+
+// 按开始时间倒序查询战报列表（uid=0/不传=自己，>0=查他人；服务端硬限 end_idx<20、跨度<=10）
 message PBGetBattleReportDetailReqCmd
 {
 	int64 uid	= 1;
@@ -509,9 +541,26 @@ message PBGetBattleReportDetailReqCmd
 message PBGetBattleReportDetailRspCmd
 {
 	int32   code    = 1; // 服务器验证返回,0成功,其他失败
-    string  error   = 2; // 错误信息
+	string  error   = 2; // 错误信息
 	int64 uid	= 3;
-	map<int64, string>	battle_report_infos	= 4;
+	map<int64, string>	battle_report_infos	= 4; // 历史兼容保留字段（新列表查询不再塞大JSON）
+	repeated PBBattleReportListItem list_items = 5;
+	int32   total_count = 6; // 筛选条件下近20场总条数
+	int32   win_count   = 7; // 筛选条件下近20场胜/撤场次
+}
+
+// 按 report_id 单主键懒加载完整战报详情（支持秒切已结算队友视角）
+message PBGetBattleReportByIdReqCmd
+{
+	int64 report_id = 1;
+}
+
+message PBGetBattleReportByIdRspCmd
+{
+	int32  code        = 1; // 服务器验证返回,0成功,其他失败
+	string error       = 2; // 错误信息
+	int64  report_id   = 3;
+	string report_data = 4; // 完整战报JSON（含 ext；req_uid != owner_uid 时剥离 ext.safebox_bag）
 }
 
 // 客户端请求--坚固值维修
