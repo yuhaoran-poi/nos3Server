@@ -463,16 +463,41 @@ save_privacy = function(uid, p)
 end
 
 local function count_user_relation_slots(uid, rel_type)
+    local candidate_uids = {}
+    local seen_uids = {}
     local relations = Friendmgr.GetRelations(uid)
-    if not relations then return 0 end
-    local cnt = 0
-    for fuid, rval in pairs(relations) do
-        if rval >= FriendDef.FriendRelationValue.FriendStart
-            and rval <= FriendDef.FriendRelationValue.FriendEnd then
-            local pair = load_pair(uid, fuid)
-            if (pair.relation_type or 0) == rel_type then
-                cnt = cnt + 1
+    if relations and next(relations) ~= nil then
+        for fuid, rval in pairs(relations) do
+            if rval >= FriendDef.FriendRelationValue.FriendStart
+                and rval <= FriendDef.FriendRelationValue.FriendEnd then
+                seen_uids[fuid] = true
+                table.insert(candidate_uids, fuid)
             end
+        end
+    else
+        -- Redis 冷启动且目标玩家尚未上线时，从 MySQL friend_intimacy_pairs 回源候选关系对并经 load_pair 懒清理过期解除
+        local num_uid = tonumber(uid) or 0
+        local rows = db_query(string.format(
+            "SELECT uid_a, uid_b FROM friend_intimacy_pairs WHERE (uid_a = %d OR uid_b = %d) AND relation_type = %d;",
+            num_uid, num_uid, tonumber(rel_type) or 0))
+        if rows then
+            for _, r in ipairs(rows) do
+                local ua = tonumber(r.uid_a) or 0
+                local ub = tonumber(r.uid_b) or 0
+                local fuid = (ua == num_uid) and ub or ua
+                if fuid > 0 and not seen_uids[fuid] then
+                    seen_uids[fuid] = true
+                    table.insert(candidate_uids, fuid)
+                end
+            end
+        end
+    end
+
+    local cnt = 0
+    for _, fuid in ipairs(candidate_uids) do
+        local pair = load_pair(uid, fuid)
+        if (pair.relation_type or 0) == rel_type then
+            cnt = cnt + 1
         end
     end
     return cnt

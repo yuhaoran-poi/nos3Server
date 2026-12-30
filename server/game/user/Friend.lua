@@ -324,11 +324,12 @@ function Friend.OnIntimacyChanged(sync_data)
     if type(sync_data) ~= "table" then
         return
     end
-    context.S2C(context.net_id, CmdCode["PBFriendIntimacyChangeSyncCmd"], sync_data, 0)
+    -- 先推送权威全量/局部好友状态，再发轻量亲密变更事件，确保客户端回调广播时已持有最新数据
     local friends = scripts.UserModel.GetFriends()
     if friends then
         Friend.SyncFriends(friends, true, false, false, {})
     end
+    context.S2C(context.net_id, CmdCode["PBFriendIntimacyChangeSyncCmd"], sync_data, 0)
 end
 
 function Friend.DelFriend(friends, del_uid)
@@ -1138,6 +1139,8 @@ function Friend.PBFriendDailyGiftReqCmd(req)
     }, req.msg_context.stub_id)
 end
 
+local sending_gift_locks = {}
+
 -- 赠送亲密道具
 function Friend.PBFriendSendGiftReqCmd(req)
     local target_uid = math.tointeger(req.msg.target_uid) or 0
@@ -1165,45 +1168,60 @@ function Friend.PBFriendSendGiftReqCmd(req)
             req.msg_context.stub_id)
     end
 
-    local bag_change_log = {}
-    local cost_items = { [item_id] = count }
-    local err_check = scripts.Bag.CheckItemsEnough(BagDef.BagType.Cangku, cost_items, {})
-    if err_check ~= ErrorCode.None then
+    local lock_uid = context.uid
+    if sending_gift_locks[lock_uid] then
         return context.S2C(context.net_id, CmdCode.PBFriendSendGiftRspCmd,
-            { code = err_check, error = "亲密礼物道具不足", uid = context.uid, target_uid = target_uid, item_id = item_id, count = count },
+            { code = ErrorCode.ParamInvalid, error = "操作过于频繁，请稍后重试", uid = lock_uid, target_uid = target_uid, item_id = item_id, count = count },
             req.msg_context.stub_id)
     end
-    local err_del = scripts.Bag.DelItems(BagDef.BagType.Cangku, cost_items, {}, bag_change_log)
-    if err_del ~= ErrorCode.None then
-        scripts.Bag.RollBackWithChange(bag_change_log)
-        return context.S2C(context.net_id, CmdCode.PBFriendSendGiftRspCmd,
-            { code = err_del, error = "扣除亲密礼物失败", uid = context.uid, target_uid = target_uid, item_id = item_id, count = count },
-            req.msg_context.stub_id)
-    end
+    sending_gift_locks[lock_uid] = true
 
-    local add_intimacy = unit_val * count
-    local res, err = clusterd.call(3999, "friendmgr", "Friendmgr.SendItemGift", {
-        uid = context.uid,
-        target_uid = target_uid,
-        add_intimacy = add_intimacy,
-    })
-    if err or not res or (res.code and res.code ~= ErrorCode.None) then
-        scripts.Bag.RollBackWithChange(bag_change_log)
-        return context.S2C(context.net_id, CmdCode.PBFriendSendGiftRspCmd,
-            { code = (res and res.code) or ErrorCode.ServerInternalError, error = (res and res.error) or "服务异常", uid = context.uid, target_uid = target_uid, item_id = item_id, count = count },
-            req.msg_context.stub_id)
+    local rsp_payload
+    local ok, pcall_err = pcall(function()
+        local bag_change_log = {}
+        local cost_items = { [item_id] = count }
+        local err_check = scripts.Bag.CheckItemsEnough(BagDef.BagType.Cangku, cost_items, {})
+        if err_check ~= ErrorCode.None then
+            rsp_payload = { code = err_check, error = "亲密礼物道具不足", uid = lock_uid, target_uid = target_uid, item_id = item_id, count = count }
+            return
+        end
+        local err_del = scripts.Bag.DelItems(BagDef.BagType.Cangku, cost_items, {}, bag_change_log)
+        if err_del ~= ErrorCode.None then
+            scripts.Bag.RollBackWithChange(bag_change_log)
+            rsp_payload = { code = err_del, error = "扣除亲密礼物失败", uid = lock_uid, target_uid = target_uid, item_id = item_id, count = count }
+            return
+        end
+
+        local add_intimacy = unit_val * count
+        local res, rpc_err = clusterd.call(3999, "friendmgr", "Friendmgr.SendItemGift", {
+            uid = lock_uid,
+            target_uid = target_uid,
+            add_intimacy = add_intimacy,
+        })
+        if rpc_err or not res or (res.code and res.code ~= ErrorCode.None) then
+            scripts.Bag.RollBackWithChange(bag_change_log)
+            rsp_payload = { code = (res and res.code) or ErrorCode.ServerInternalError, error = (res and res.error) or "服务异常", uid = lock_uid, target_uid = target_uid, item_id = item_id, count = count }
+            return
+        end
+        scripts.Bag.SaveAndLog(bag_change_log, (ItemDef.ChangeReason and ItemDef.ChangeReason.UseItem) or 0, target_uid)
+        rsp_payload = {
+            code = res.code or ErrorCode.None,
+            error = res.error or "",
+            uid = lock_uid,
+            target_uid = target_uid,
+            item_id = item_id,
+            count = count,
+            add_intimacy = res.add_intimacy or 0,
+            new_intimacy = res.new_intimacy or 0,
+        }
+    end)
+    sending_gift_locks[lock_uid] = nil
+
+    if not ok then
+        moon.error(string.format("Friend.PBFriendSendGiftReqCmd err uid=%s target=%s err=%s", tostring(lock_uid), tostring(target_uid), tostring(pcall_err)))
+        rsp_payload = { code = ErrorCode.ServerInternalError, error = "服务异常", uid = lock_uid, target_uid = target_uid, item_id = item_id, count = count }
     end
-    scripts.Bag.SaveAndLog(bag_change_log, (ItemDef.ChangeReason and ItemDef.ChangeReason.UseItem) or 0, target_uid)
-    return context.S2C(context.net_id, CmdCode.PBFriendSendGiftRspCmd, {
-        code = res.code or ErrorCode.None,
-        error = res.error or "",
-        uid = context.uid,
-        target_uid = target_uid,
-        item_id = item_id,
-        count = count,
-        add_intimacy = res.add_intimacy or 0,
-        new_intimacy = res.new_intimacy or 0,
-    }, req.msg_context.stub_id)
+    return context.S2C(context.net_id, CmdCode.PBFriendSendGiftRspCmd, rsp_payload, req.msg_context.stub_id)
 end
 
 -- 申请建立亲密关系
