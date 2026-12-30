@@ -948,7 +948,28 @@ function Friendmgr.ApplyRelation(data)
         return { code = ErrorCode.ParamInvalid, error = "对方的该关系槽位已满" }
     end
 
-    local applies = load_rel_applies(target_uid)
+    local my_applies, my_ap_err = load_rel_applies(uid)
+    if my_ap_err then
+        return { code = ErrorCode.ServerInternalError, error = "存储服务繁忙，请稍后重试" }
+    end
+    if my_applies[target_uid] then
+        return { code = ErrorCode.ParamInvalid, error = "对方已向您发送结缘申请，请前往【收到的申请】处理" }
+    end
+
+    local applies, ap_err = load_rel_applies(target_uid)
+    if ap_err then
+        return { code = ErrorCode.ServerInternalError, error = "存储服务繁忙，请稍后重试" }
+    end
+    if applies[uid] then
+        return { code = ErrorCode.ParamInvalid, error = "已向该好友发送过结缘申请，请等待对方处理" }
+    end
+    local ap_cnt = 0
+    for _ in pairs(applies) do
+        ap_cnt = ap_cnt + 1
+    end
+    if ap_cnt >= 50 then
+        return { code = ErrorCode.ParamInvalid, error = "对方待处理的结缘申请已满，请稍后再试" }
+    end
     applies[uid] = {
         uid = uid,
         relation_type = rel_type,
@@ -979,10 +1000,14 @@ function Friendmgr.DealRelationApply(data)
         return { code = ErrorCode.ParamInvalid, error = "亲密关系申请不存在或已过期" }
     end
     local rel_type = req_entry.relation_type or 0
-    applies[quest_uid] = nil
-    save_rel_applies(uid, applies)
 
     if deal_type == 2 then
+        applies[quest_uid] = nil
+        save_rel_applies(uid, applies)
+        local pair = load_pair(uid, quest_uid)
+        if pair then
+            notify_intimacy_change(uid, quest_uid, 0, pair, FriendDef.IntimacyReason.RelationChange)
+        end
         return { code = ErrorCode.None, relation_type = 0 }
     end
 
@@ -1005,14 +1030,16 @@ function Friendmgr.DealRelationApply(data)
     if (pair.relation_type or 0) > 0 then
         return { code = ErrorCode.ParamInvalid, error = "双方已存在亲密关系" }
     end
+    applies[quest_uid] = nil
+    save_rel_applies(uid, applies)
     pair.relation_type = rel_type
     pair.relation_create_time = moon.time()
     pair.unbind_expire_time = 0
     pair.unbind_requester_uid = 0
     save_pair(pkey, pair)
 
-    -- 若为道侣，默认开启双方名片展示
-    if rel_type == FriendDef.RelationType.DaoLv then
+    -- 同意任意合法关系（道侣/金兰/挚友）后，默认开启双方名片展示
+    if FriendDef.IsValidRelationType(rel_type) then
         local p1 = load_privacy(uid)
         p1.card_shows[tostring(quest_uid)] = true
         save_privacy(uid, p1)
@@ -1068,6 +1095,10 @@ function Friendmgr.UnbindRelation(data)
         return { code = ErrorCode.None, unbind_expire_time = 0 }
     end
 
+    if (pair.unbind_requester_uid or 0) == uid and (pair.unbind_expire_time or 0) > moon.time() then
+        return { code = ErrorCode.ParamInvalid, error = "已发起解除申请，正在冷静期内" }
+    end
+
     local cfg = get_friend_cfg()
     local wait_sec = cfg.relation_unbind_wait_sec or 86400
     pair.unbind_requester_uid = uid
@@ -1095,12 +1126,23 @@ function Friendmgr.SetRelationShow(data)
         return { code = ErrorCode.None, relation_privacy = p.relation_privacy, target_uid = 0, show_on_card = false }
     elseif set_type == 2 then
         local target_uid = tonumber(data.target_uid) or 0
-        if target_uid <= 0 then
+        if target_uid <= 0 or target_uid == uid then
             return { code = ErrorCode.ParamInvalid, error = "目标玩家无效" }
         end
-        p.card_shows[tostring(target_uid)] = (data.show_on_card == true)
+        if not is_friend_pair(uid, target_uid) then
+            return { code = ErrorCode.ParamInvalid, error = "对方不是您的好友" }
+        end
+        local pair, _, r_err = load_pair(uid, target_uid)
+        if r_err then
+            return { code = ErrorCode.ServerInternalError, error = "存储服务繁忙，请稍后重试" }
+        end
+        if (pair.relation_type or 0) <= 0 then
+            return { code = ErrorCode.ParamInvalid, error = "双方当前无亲密关系" }
+        end
+        local show_flag = (data.show_on_card == true)
+        p.card_shows[tostring(target_uid)] = show_flag and true or nil
         save_privacy(uid, p)
-        return { code = ErrorCode.None, relation_privacy = p.relation_privacy, target_uid = target_uid, show_on_card = (data.show_on_card == true) }
+        return { code = ErrorCode.None, relation_privacy = p.relation_privacy, target_uid = target_uid, show_on_card = show_flag }
     end
     return { code = ErrorCode.ParamInvalid, error = "设置类型无效" }
 end
@@ -1155,7 +1197,8 @@ function Friendmgr.GetRelationProfile(data)
 
         for _, fuid in ipairs(candidate_uids) do
             local pair = load_pair(target_uid, fuid)
-            if (pair.relation_type or 0) > 0 then
+            local is_shown = (privacy.card_shows[tostring(fuid)] == true)
+            if (pair.relation_type or 0) > 0 and (is_self or is_shown) then
                 table.insert(query_uids, fuid)
                 table.insert(list, {
                     uid = fuid,
@@ -1165,7 +1208,7 @@ function Friendmgr.GetRelationProfile(data)
                     relation_type = pair.relation_type,
                     relation_level = FriendDef.CalcRelationLevel(pair.intimacy, cfg),
                     intimacy = pair.intimacy or 0,
-                    show_on_card = privacy.card_shows[tostring(fuid)] == true,
+                    show_on_card = is_shown,
                 })
             end
         end

@@ -506,9 +506,11 @@ function Friend.AddBlack(friends, black_uid)
         return ErrorCode.FriendInBlackList
     end
 
+    local was_friend = false
     for _, group_data in pairs(friends.friend_groups) do
         if group_data.group_friends[black_uid] then
-            return ErrorCode.FriendInFriendList
+            was_friend = true
+            break
         end
     end
 
@@ -517,7 +519,14 @@ function Friend.AddBlack(friends, black_uid)
     }
     local user_attr = UserAttrLogic.QueryOtherUserAttr(context, black_uid, query_field)
     if not user_attr or user_attr[ProtoEnum.UserAttrType.uid] ~= black_uid then
-        return ErrorCode.UserNotExist
+        return ErrorCode.UserNotExist, false
+    end
+
+    if was_friend then
+        local del_err = Friend.DelFriend(friends, black_uid)
+        if del_err ~= ErrorCode.None then
+            return del_err, false
+        end
     end
 
     local newblack = FriendDef.newFriendData()
@@ -534,7 +543,7 @@ function Friend.AddBlack(friends, black_uid)
         scripts.ChatProxy.SyncBlacksToGate()
     end
 
-    return ErrorCode.None
+    return ErrorCode.None, was_friend
 end
 
 function Friend.DelBlack(friends, black_uid)
@@ -827,7 +836,7 @@ function Friend.PBFriendAddBlackReqCmd(req)
         uid = context.uid,
         black_uid = req.msg.black_uid or 0,
     }
-    local ret_code = Friend.AddBlack(friends, req.msg.black_uid)
+    local ret_code, was_friend = Friend.AddBlack(friends, req.msg.black_uid)
     if ret_code ~= ErrorCode.None then
         rsp_msg.code = ret_code
         rsp_msg.error = "添加黑名单失败"
@@ -836,7 +845,7 @@ function Friend.PBFriendAddBlackReqCmd(req)
 
     -- Friend.SaveFriendsNow()
     scripts.UserModel.AddDirtyModule("Friend")
-    Friend.SyncFriends(friends, false, false, true, {})
+    Friend.SyncFriends(friends, was_friend == true, false, true, {})
 
     return context.S2C(context.net_id, CmdCode["PBFriendAddBlackRspCmd"], rsp_msg, req.msg_context.stub_id)
 end
@@ -1247,13 +1256,6 @@ function Friend.PBFriendDealRelationApplyReqCmd(req)
         return context.S2C(context.net_id, CmdCode.PBFriendDealRelationApplyRspCmd,
             { code = ErrorCode.ServerInternalError, error = "服务异常", uid = context.uid, quest_uid = quest_uid, deal_type = deal_type },
             req.msg_context.stub_id)
-    end
-    if res.code == ErrorCode.None and deal_type == 2 then
-        -- 同意(deal_type==1)时 Friendmgr.DealRelationApply 已通过 notify_intimacy_change 双向推送，此处仅在拒绝(deal_type==2)时刷新本端待处理申请列表
-        local friends = scripts.UserModel.GetFriends()
-        if friends then
-            Friend.SyncFriends(friends, true, false, false, {})
-        end
     end
     return context.S2C(context.net_id, CmdCode.PBFriendDealRelationApplyRspCmd, {
         code = res.code or ErrorCode.None,
