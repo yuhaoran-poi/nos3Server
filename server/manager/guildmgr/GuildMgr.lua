@@ -245,7 +245,8 @@ end
 ---@param guild_name string
 ---@param badge_char string
 ---@return table
-function GuildMgr.CreateGuild(creator_uid, guild_name, badge_char)
+function GuildMgr.CreateGuild(creator_uid, guild_name, badge_char, opts)
+    opts = type(opts) == "table" and opts or {}
     local badge_ok, badge_reason = WordFilter.ValidateBadgeChar(badge_char)
     if not badge_ok then
         return {
@@ -283,7 +284,7 @@ function GuildMgr.CreateGuild(creator_uid, guild_name, badge_char)
     local show_uid = name_res.show_uid
 
     local res, err = cluster.call(min_node, "agent", "Agent.CreateGuild",
-        guild_id, show_uid, guild_name, badge_char, creator_uid)
+        guild_id, show_uid, guild_name, badge_char, creator_uid, opts)
     if not res or res.code ~= ErrorCode.None then
         -- 逆向回滚唯一名与玩家绑定
         moon.call("lua", addr_namemgr, "GuildNameMgr.Release", guild_id)
@@ -323,14 +324,19 @@ function GuildMgr.CreateGuild(creator_uid, guild_name, badge_char)
     }
 end
 
---- 搜索/推荐宗门列表（分页）
+--- 搜索/推荐宗门列表（分页 + 排序 + 招新模式筛选）
 ---@param keyword? string
 ---@param page? integer
 ---@param page_size? integer
+---@param sort_by? integer 0=默认(等级+周活跃) 1=周活跃降序 2=人数降序
+---@param join_mode_filter? integer -1/nil=全部 0=需审批 1=自由加入 2=关闭招新
 ---@return table
-function GuildMgr.SearchGuilds(keyword, page, page_size)
+function GuildMgr.SearchGuilds(keyword, page, page_size, sort_by, join_mode_filter)
     page = math.max(1, tonumber(page) or 1)
     page_size = math.max(1, math.min(50, tonumber(page_size) or 20))
+    sort_by = tonumber(sort_by) or 0
+    local jm_filter = tonumber(join_mode_filter)
+    if jm_filter == nil then jm_filter = -1 end
     keyword = (type(keyword) == "string") and keyword:match("^%s*(.-)%s*$") or ""
     local lower_kw = string.lower(keyword)
     local kw_num = tonumber(keyword)
@@ -338,13 +344,16 @@ function GuildMgr.SearchGuilds(keyword, page, page_size)
     local matched = {}
     for _, summary in pairs(guild_summary_map) do
         if summary and summary.status == 1 then
+            local mode_ok = (jm_filter < 0) or ((summary.join_mode or 0) == jm_filter)
             local ok = false
-            if keyword == "" then
-                ok = true
-            elseif kw_num and summary.show_uid == kw_num then
-                ok = true
-            elseif summary.name and string.find(string.lower(summary.name), lower_kw, 1, true) then
-                ok = true
+            if mode_ok then
+                if keyword == "" then
+                    ok = true
+                elseif kw_num and summary.show_uid == kw_num then
+                    ok = true
+                elseif summary.name and string.find(string.lower(summary.name), lower_kw, 1, true) then
+                    ok = true
+                end
             end
             if ok then
                 matched[#matched + 1] = summary
@@ -353,6 +362,15 @@ function GuildMgr.SearchGuilds(keyword, page, page_size)
     end
 
     table.sort(matched, function(a, b)
+        if sort_by == 1 then
+            if (a.week_activeness or 0) ~= (b.week_activeness or 0) then
+                return (a.week_activeness or 0) > (b.week_activeness or 0)
+            end
+        elseif sort_by == 2 then
+            if (a.member_count or 0) ~= (b.member_count or 0) then
+                return (a.member_count or 0) > (b.member_count or 0)
+            end
+        end
         if (a.level or 1) ~= (b.level or 1) then
             return (a.level or 1) > (b.level or 1)
         end

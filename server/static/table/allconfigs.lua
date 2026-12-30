@@ -53,7 +53,6 @@ return {
     ["GodList"] = "GodList.lua",
     ["GodSlot"] = "GodSlot.lua",
     ["GuildBossAffixConfig"] = "GuildBossAffixConfig.lua",
-    ["GuildBossMilestoneConfig"] = "GuildBossMilestoneConfig.lua",
     ["GuildBossRotationConfig"] = "GuildBossRotationConfig.lua",
     ["GuildBossStageConfig"] = "GuildBossStageConfig.lua",
     ["GuildBuildingConfig"] = "GuildBuildingConfig.lua",

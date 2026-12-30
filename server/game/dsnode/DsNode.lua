@@ -7,6 +7,8 @@ local Database = common.Database
 local clusterd = require("cluster")
 local serverconf = require("serverconf")
 local json = require "json"
+local crypt = require("crypt")
+local protocol = common.protocol
 local UserAttrLogic = require("common.logic.UserAttrLogic")
 local PvpveLogic = require("common.logic.PvpveLogic")
 
@@ -198,6 +200,13 @@ function DsNode.Exit(msg)
         clusterd.send(3999, "citymgr", "Citymgr.SetCityDestroy", context.dsid)
     end
 
+    if context.dsid and context.dsid > 10000 and context.battle_squad_members and not context.battle_teams_ended then
+        context.battle_teams_ended = true
+        for sq_id, _ in pairs(context.battle_squad_members) do
+            clusterd.send(3999, "battlereportmgr", "BattleReportmgr.MarkTeamEnded", context.dsid, sq_id)
+        end
+    end
+
     moon.quit()
     return true
 end
@@ -384,6 +393,105 @@ function DsNode.PBGetDsUserRolesReqCmd(req)
     end
 end
 
+local function calc_battle_account_level(account_exp)
+    local exp_val = tonumber(account_exp) or 0
+    local cfg_tbl = GameCfg.ExperienceLevel
+    if not cfg_tbl then
+        return 1
+    end
+    local max_lv = table.size(cfg_tbl)
+    local lv = 1
+    for i = 1, max_lv do
+        local conf = cfg_tbl[i]
+        if not conf or exp_val < (conf.level_exp or 0) then
+            break
+        end
+        lv = i
+    end
+    return lv
+end
+
+local function save_battle_team_rosters(match_id, room_str)
+    if not match_id or match_id <= 0 or not room_str or room_str == "" then
+        return
+    end
+    local ok_b, pbdata = pcall(crypt.base64decode, room_str)
+    if not ok_b or not pbdata then
+        return
+    end
+    local ok_d, ds_data = pcall(protocol.decodewithname, "PBDsCreateData", pbdata)
+    if not ok_d or type(ds_data) ~= "table" or not ds_data.uids or #ds_data.uids == 0 then
+        return
+    end
+
+    local is_pvpve = PvpveLogic.IsPvpveDsId(match_id)
+    local uid_squad_map = ds_data.uid_squad_id or {}
+    context.battle_squad_map = {}
+    context.battle_squad_members = {}
+
+    local all_uids = {}
+    for _, raw_uid in ipairs(ds_data.uids) do
+        local uid = math.tointeger(raw_uid) or tonumber(raw_uid) or 0
+        if uid > 0 then
+            table.insert(all_uids, uid)
+            local sq_id
+            if is_pvpve then
+                sq_id = math.tointeger(uid_squad_map[uid] or uid_squad_map[tostring(uid)]) or 1
+            elseif #ds_data.uids <= 1 then
+                sq_id = 0
+            else
+                sq_id = 1
+            end
+            context.battle_squad_map[uid] = sq_id
+            if not context.battle_squad_members[sq_id] then
+                context.battle_squad_members[sq_id] = {}
+            end
+            table.insert(context.battle_squad_members[sq_id], uid)
+        end
+    end
+
+    if #all_uids == 0 then
+        return
+    end
+
+    local simple_attrs = {}
+    local ok_s, res_s = pcall(Database.RedisGetSimpleUserAttr, context.addr_db_redis, all_uids)
+    if ok_s and type(res_s) == "table" then
+        simple_attrs = res_s
+    end
+
+    for sq_id, members in pairs(context.battle_squad_members) do
+        local roster = {}
+        for _, uid in ipairs(members) do
+            local sa = simple_attrs[uid] or {}
+            table.insert(roster, {
+                uid = uid,
+                nick_name = sa.nick_name or "",
+                head_icon = math.tointeger(sa.head_icon) or 0,
+                head_frame = math.tointeger(sa.head_frame) or 0,
+                level = calc_battle_account_level(sa.account_exp),
+                guild_id = math.tointeger(sa.guild_id) or 0,
+                guild_name = sa.guild_name or "",
+                guild_badge_frame_id = math.tointeger(sa.guild_badge_frame_id) or 0,
+                role_id = math.tointeger(sa.cur_show_role or sa.cur_model_role) or 0,
+            })
+        end
+        clusterd.send(3999, "battlereportmgr", "BattleReportmgr.SaveTeamRoster", match_id, sq_id, json.encode(roster))
+    end
+end
+
+local function inject_battle_team_meta(roomid, uid, settle_tbl)
+    if type(settle_tbl) ~= "table" then
+        return
+    end
+    local sq_id = (context.battle_squad_map and context.battle_squad_map[uid]) or 0
+    local members = context.battle_squad_members and context.battle_squad_members[sq_id]
+    local team_sz = (members and #members > 0) and #members or 1
+    settle_tbl.battle_match_id = math.tointeger(roomid) or 0
+    settle_tbl.battle_squad_id = math.tointeger(sq_id) or 0
+    settle_tbl.battle_expected_team_size = team_sz
+end
+
 function DsNode.PBGetDsCreateDataReqCmd(req)
     if not req.msg.roomid then
         local ret = {
@@ -413,6 +521,7 @@ function DsNode.PBGetDsCreateDataReqCmd(req)
         moon.warn(string.format("err = %s", json.pretty_encode(err)))
     end
     if not err and res and res.code == ErrorCode.None then
+        pcall(save_battle_team_rosters, req.msg.roomid, res.room_str)
         local ret = {
             code = res.code,
             error = res.error,
@@ -664,7 +773,7 @@ function DsNode.PBDsNotifyPlayerExitReqCmd(req)
                     for _, uq in ipairs(candidate_uqs) do
                         local key = tostring(uq)
                         local prev = context.pvpve_claimed_uqs[key]
-                        if prev and prev ~= req.msg.uid then
+                        if prev ~= nil then
                             moon.error(string.format("[AntiCheat][DSNODE_LOCAL_DUP_BLOCKED] room=%d uniqid=%s prev=%d cur=%d",
                                 req.msg.roomid, key, prev, req.msg.uid))
                             rejected_set[key] = true
@@ -673,11 +782,13 @@ function DsNode.PBDsNotifyPlayerExitReqCmd(req)
                         end
                     end
                     local claim_res = nil
+                    local claim_token = string.format("exit_%d_%d_%d", req.msg.roomid, req.msg.uid, moon.now())
                     for attempt = 1, 2 do
                         local ok_c, res_c, err_c = pcall(clusterd.call, 3999, "pvpvematchmgr", "PVPVEMatchMgr.ClaimExtractUniqids", {
                             match_id = req.msg.roomid,
                             uid = req.msg.uid,
                             uniqids = candidate_uqs,
+                            claim_token = claim_token,
                         })
                         if ok_c and type(res_c) == "table" then
                             claim_res = res_c
@@ -716,6 +827,7 @@ function DsNode.PBDsNotifyPlayerExitReqCmd(req)
                     end
                 end
             end
+            inject_battle_team_meta(req.msg.roomid, req.msg.uid, req.msg.player_settle)
             moon.warn(string.format("PBDsNotifyPlayerExitReqCmd settle uid = %d, player_settle = %s", req.msg.uid, json.pretty_encode(req.msg.player_settle)))
             Database.BattleListPushRight(context.addr_db_redis, Database.GetBattleSettleKey(), req.msg.uid,
                 req.msg.player_settle)
@@ -807,7 +919,7 @@ function DsNode.PBDsNotifyPlayEndReqCmd(req)
                         for _, uq in ipairs(candidate_uqs) do
                             local key = tostring(uq)
                             local prev = context.pvpve_claimed_uqs[key]
-                            if prev and prev ~= uid then
+                            if prev ~= nil then
                                 moon.error(string.format("[AntiCheat][DSNODE_LOCAL_DUP_BLOCKED] room=%d uniqid=%s prev=%d cur=%d",
                                     req.msg.roomid, key, prev, uid))
                                 rejected_set[key] = true
@@ -816,11 +928,13 @@ function DsNode.PBDsNotifyPlayEndReqCmd(req)
                             end
                         end
                         local claim_res = nil
+                        local claim_token = string.format("playend_%d_%d_%d", req.msg.roomid, uid, moon.now())
                         for attempt = 1, 2 do
                             local ok_c, res_c, err_c = pcall(clusterd.call, 3999, "pvpvematchmgr", "PVPVEMatchMgr.ClaimExtractUniqids", {
                                 match_id = req.msg.roomid,
                                 uid = uid,
                                 uniqids = candidate_uqs,
+                                claim_token = claim_token,
                             })
                             if ok_c and type(res_c) == "table" then
                                 claim_res = res_c
@@ -859,6 +973,7 @@ function DsNode.PBDsNotifyPlayEndReqCmd(req)
                         end
                     end
                 end
+                inject_battle_team_meta(req.msg.roomid, uid, settle_info)
                 Database.BattleListPushRight(context.addr_db_redis, Database.GetBattleSettleKey(), uid, settle_info)
             end
         end
@@ -895,6 +1010,12 @@ function DsNode.PBDsNotifyPlayEndReqCmd(req)
     else
         clusterd.send(3999, "roommgr", "Roommgr.PlayEnd",
             { roomid = req.msg.roomid, nid = moon.env("NODE"), addr_dsnode = context.addr_dsnode })
+    end
+    if context.battle_squad_members and not context.battle_teams_ended then
+        context.battle_teams_ended = true
+        for sq_id, _ in pairs(context.battle_squad_members) do
+            clusterd.send(3999, "battlereportmgr", "BattleReportmgr.MarkTeamEnded", req.msg.roomid, sq_id)
+        end
     end
     context.is_end = true
 
@@ -1098,7 +1219,7 @@ function DsNode.PBDsNotifyRemainItemsReqCmd(req)
             for _, uq in ipairs(ret_uqs) do
                 local key = tostring(uq)
                 local prev = context.pvpve_claimed_uqs[key]
-                if prev and prev ~= req.msg.belong_uid then
+                if prev ~= nil then
                     moon.error(string.format("[AntiCheat][DSNODE_LOCAL_DUP_BLOCKED] room=%d uniqid=%s prev=%d cur=%d",
                         req.msg.roomid, key, prev, req.msg.belong_uid))
                     rejected_set[key] = true
@@ -1107,11 +1228,13 @@ function DsNode.PBDsNotifyRemainItemsReqCmd(req)
                 end
             end
             local claim_res = nil
+            local claim_token = string.format("remain_%d_%d_%d", req.msg.roomid, req.msg.belong_uid, moon.now())
             for attempt = 1, 2 do
                 local ok_c, res_c, err_c = pcall(clusterd.call, 3999, "pvpvematchmgr", "PVPVEMatchMgr.ClaimExtractUniqids", {
                     match_id = req.msg.roomid,
                     uid = req.msg.belong_uid,
                     uniqids = ret_uqs,
+                    claim_token = claim_token,
                 })
                 if ok_c and type(res_c) == "table" then
                     claim_res = res_c
@@ -1374,47 +1497,6 @@ function DsNode.PBDsTestGameSettleReqCmd(req)
         settle_str = "",
     }
     return context.S2D(context.net_id, CmdCode.PBDsTestGameSettleRspCmd, ret, req.msg_context.stub_id)
-end
-
--- DS获取玩家11条宗门永久技能快照
-function DsNode.PBGetDsUserGuildSkillReqCmd(req)
-    local dsid = (req.msg and req.msg.dsid) or 0
-    local quest_uid = (req.msg and req.msg.quest_uid) or 0
-    if quest_uid == 0 then
-        return context.S2D(context.net_id, CmdCode.PBGetDsUserGuildSkillRspCmd, {
-            code = ErrorCode.CityVerifyFailed,
-            error = "param error",
-            dsid = dsid,
-            quest_uid = quest_uid,
-        }, req.msg_context.stub_id)
-    end
-    if PvpveLogic.IsPvpveDsId(context.dsid) then
-        -- PVPVE 不带入宗门技能加成
-        return context.S2D(context.net_id, CmdCode.PBGetDsUserGuildSkillRspCmd, {
-            code = ErrorCode.None,
-            error = "",
-            dsid = dsid,
-            quest_uid = quest_uid,
-            skill_data = { skill_levels = {} },
-        }, req.msg_context.stub_id)
-    end
-    local skill_data, err = context.call_user(quest_uid, "GuildProxy.GetGuildSkillData")
-    if not skill_data then
-        return context.S2D(context.net_id, CmdCode.PBGetDsUserGuildSkillRspCmd, {
-            code = ErrorCode.None,
-            error = tostring(err or ""),
-            dsid = dsid,
-            quest_uid = quest_uid,
-            skill_data = { skill_levels = {} },
-        }, req.msg_context.stub_id)
-    end
-    return context.S2D(context.net_id, CmdCode.PBGetDsUserGuildSkillRspCmd, {
-        code = ErrorCode.None,
-        error = "",
-        dsid = dsid,
-        quest_uid = quest_uid,
-        skill_data = skill_data,
-    }, req.msg_context.stub_id)
 end
 
 -- DS获取宗门讨伐当周双词条与镇妖台/灵脉祭坛建筑加成

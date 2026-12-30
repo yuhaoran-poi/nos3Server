@@ -870,9 +870,9 @@
 ---@field public uids integer[]
 ---@field public mode_monster_tags PBMonsterTags
 ---@field public energy_paid_full table<integer, integer> @[精力] uid->开局实扣精力值(10=足额, 0~9=不足额实扣数; 无条目=非门票模式未扣; DS按此判定是否发放宝箱)
----@field public uid_squad_id table<integer, integer> @[PVPVE] uid->逻辑小队编号(1..4)
+---@field public uid_squad_id table<integer, integer> @[PVPVE] uid->逻辑小队编号(1..6)
 ---@field public mode_rule_id string @[PVPVE] 规则表主键 "5001_1" / "5001_2"
----@field public safebox_max_weight_map table<integer, integer> @[PVPVE] uid->乾坤匣安全箱最大负重(万分位: 50000/150000/320000)
+---@field public safebox_max_weight_map table<integer, integer> @[PVPVE] uid->乾坤匣安全箱最大负重(万分位: 100000/250000/450000，对应10/25/45斤)
 ---@field public uid_solo_flag table<integer, integer> @[PVPVE] uid->是否纯独狼进局(1=独狼享团灭豁免与+15%正分补偿)
 
 
@@ -987,7 +987,7 @@
 ---@field public is_solo_entry integer @[PVPVE] 是否纯独狼进局(1=是)
 ---@field public durability_capped integer @[PVPVE] 单局耐久损耗是否触发封顶(1=是)
 ---@field public pvp_net_booty_value integer @[PVPVE] 净带出战利品估值（剔除原带入装备与道具栏）
----@field public safebox_bag PBBag @[PVPVE] 结算后独立回写局外乾坤匣物品（不混入BootyItems防双倍刷物）
+---@field public safebox_bag PBBag @[PVPVE] 结算乾坤匣物品清单（结算时已并入仓库/邮件并清空局外匣，不混入BootyItems防双倍刷物）
 
 
 ---@class PBEnterCityReqCmd
@@ -1254,19 +1254,6 @@
 ---@field public code integer
 ---@field public error string
 ---@field public ticket_id integer
-
-
----@class PBGetDsUserGuildSkillReqCmd
----@field public dsid integer
----@field public quest_uid integer
-
-
----@class PBGetDsUserGuildSkillRspCmd
----@field public code integer
----@field public error string
----@field public dsid integer
----@field public quest_uid integer
----@field public skill_data PBUserGuildSkillData
 
 
 ---@class PBGetDsGuildBossBuffReqCmd
@@ -2377,7 +2364,7 @@
 ---@class PBGradePlayerData
 ---@field public cur_season_id integer
 ---@field public grade_infos table<integer, PBGradeInfo>
----@field public pvpve_grade_infos table<integer, PBGradeInfo> @PVPVE 独立段位（双场共用，物理隔离 PVE）
+---@field public pvpve_grade_infos table<integer, PBGradeInfo> @[DEPRECATED] 已与主段位 grade_infos 合一，服务端不再写入
 
 
 ---@class PBGetGradeDataReqCmd
@@ -2395,7 +2382,7 @@
 ---@class PBGetGradeRewardReqCmd
 ---@field public uid integer
 ---@field public level_ids integer[]
----@field public mode_type integer @0=PVE主线, 1=PVPVE
+---@field public mode_type integer @[DEPRECATED] 已合一主段位，服务端忽略该字段
 
 
 ---@class PBGetGradeRewardRspCmd
@@ -2618,6 +2605,8 @@
 ---@field public stipend_settle_day_id integer @V12.0: 06:00供奉分档与公库预扣结算day_id
 ---@field public badge_frame_expire table<integer, integer> @V12.0: 限时宗印框(101/102)到期unix时间戳
 ---@field public war_tier integer @二期三宗战场赛区阶位
+---@field public vice_president_rights integer @V12.6: 副宗主统一默认权限掩码(Bit0..4)
+---@field public elder_rights integer @V12.6: 长老统一默认权限掩码(Bit0..4)
 
 
 ---@class PBUserGuildSkillData
@@ -2711,6 +2700,23 @@
 ---@field public bag_item_list PBItemData[]
 
 
+---@class PBGuildCreateGuildReqCmd
+---@field public name string
+---@field public badge_char string
+---@field public badge_frame_id integer
+---@field public join_mode integer
+---@field public min_level integer
+---@field public recruit_notice string
+
+
+---@class PBGuildSearchReqCmd
+---@field public keyword string
+---@field public page integer
+---@field public page_size integer
+---@field public sort_by integer
+---@field public join_mode_filter integer
+
+
 ---@class PBGuildGetDetailRspCmd
 ---@field public code integer
 ---@field public error string
@@ -2749,6 +2755,8 @@
 ---@field public yesterday_supply_score integer @V12.0: 昨日供奉积分
 ---@field public yesterday_supply_grade integer @V12.0: 昨日供奉等第(0..3)
 ---@field public today_supply_score integer @V12.0: 今日已累计明日供奉积分
+---@field public vice_president_rights integer @V12.6: 副宗主统一默认权限掩码
+---@field public elder_rights integer @V12.6: 长老统一默认权限掩码
 
 
 ---@class PBGuildUpgradeBuildingRspCmd
@@ -2795,15 +2803,6 @@
 ---@field public upgrade_end_ts integer @V9.0: 建造结束时间(0=完成)
 ---@field public upgrade_total_sec integer @V9.0: 建造总耗时
 ---@field public assist_cnt integer @V9.0: 当前助力人数
-
-
----@class PBGuildAssistUpgradeRspCmd
----@field public code integer
----@field public error string
----@field public new_upgrade_end_ts integer
----@field public assist_cnt integer
----@field public finished boolean
----@field public new_level integer
 
 
 ---@class PBGuildClaimSupplyRspCmd
@@ -3719,18 +3718,18 @@
 ---@field public error string
 ---@field public active_tier integer
 ---@field public max_weight integer
----@field public used_weight integer
----@field public is_overweight_readonly integer @1=过期/超重只出不进
+---@field public used_weight integer @[DEPRECATED] 局外匣恒为空，服务端恒返回 0
+---@field public is_overweight_readonly integer @[DEPRECATED] 局外匣恒为空，服务端恒返回 0
 ---@field public tiers PBPvpveSafeBoxTierInfo[]
----@field public items PBItemData[]
+---@field public items PBItemData[] @[DEPRECATED] 局外匣恒为空，出局自动并入仓库/邮件
 
 
 ---@class PBPvpveSafeBoxOpReqCmd
 ---@field public uid integer
 ---@field public op_type integer
----@field public src_bag string @"Cangku" / "Consume"
----@field public src_pos integer
----@field public count integer
+---@field public src_bag string @[DEPRECATED]
+---@field public src_pos integer @[DEPRECATED]
+---@field public count integer @[DEPRECATED]
 ---@field public target_tier integer
 
 
@@ -3740,10 +3739,10 @@
 ---@field public op_type integer
 ---@field public active_tier integer
 ---@field public max_weight integer
----@field public used_weight integer
----@field public is_overweight_readonly integer
+---@field public used_weight integer @[DEPRECATED] 恒返回 0
+---@field public is_overweight_readonly integer @[DEPRECATED] 恒返回 0
 ---@field public tiers PBPvpveSafeBoxTierInfo[]
----@field public items PBItemData[]
+---@field public items PBItemData[] @[DEPRECATED] 恒为空
 
 
 ---@class RankItemData
@@ -5697,6 +5696,34 @@
 ---@field public battle_report_infos table<integer, string>
 
 
+---@class PBBattleTeamMemberBrief
+---@field public uid integer
+---@field public report_id integer @未结算时为 0
+---@field public status integer @0=对局中, 1=已掉线, 2=已结算
+---@field public nick_name string
+---@field public head_icon integer
+---@field public head_frame integer
+---@field public level integer
+---@field public guild_id integer
+---@field public guild_name string
+---@field public guild_badge_frame_id integer
+---@field public role_id integer
+---@field public brief_json string @仅 status==2 时非空
+
+
+---@class PBBattleReportListItem
+---@field public report_id integer
+---@field public match_id integer
+---@field public squad_id integer
+---@field public expected_team_size integer
+---@field public chapter_id integer
+---@field public difficulty integer
+---@field public season_id integer
+---@field public start_ts integer
+---@field public self_brief_json string
+---@field public team_members PBBattleTeamMemberBrief[]
+
+
 ---@class PBGetBattleReportDetailReqCmd
 ---@field public uid integer
 ---@field public start_idx integer
@@ -5710,7 +5737,21 @@
 ---@field public code integer @服务器验证返回,0成功,其他失败
 ---@field public error string @错误信息
 ---@field public uid integer
----@field public battle_report_infos table<integer, string>
+---@field public battle_report_infos table<integer, string> @历史兼容保留字段（新列表查询不再塞大JSON）
+---@field public list_items PBBattleReportListItem[]
+---@field public total_count integer @筛选条件下近20场总条数
+---@field public win_count integer @筛选条件下近20场胜/撤场次
+
+
+---@class PBGetBattleReportByIdReqCmd
+---@field public report_id integer
+
+
+---@class PBGetBattleReportByIdRspCmd
+---@field public code integer @服务器验证返回,0成功,其他失败
+---@field public error string @错误信息
+---@field public report_id integer
+---@field public report_data string @完整战报JSON（含 ext；req_uid != owner_uid 时剥离 ext.safebox_bag）
 
 
 ---@class PBClientStrongRepairReqCmd
@@ -5992,7 +6033,6 @@
 ---@field GodList GodList_cfg[]
 ---@field GodSlot GodSlot_cfg[]
 ---@field GuildBossAffixConfig GuildBossAffixConfig_cfg[]
----@field GuildBossMilestoneConfig GuildBossMilestoneConfig_cfg[]
 ---@field GuildBossRotationConfig GuildBossRotationConfig_cfg[]
 ---@field GuildBossStageConfig GuildBossStageConfig_cfg[]
 ---@field GuildBuildingConfig GuildBuildingConfig_cfg[]

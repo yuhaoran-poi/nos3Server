@@ -2164,7 +2164,7 @@ unlock_idx (R	unlockIdx"
 error (	Rerror
 uid (Ruid(
 	god_block (2.PBGodBlockRgodBlockbproto3
-•N
+ÃV
 
 user.protocommon.proto
 item.proto	bag.proto
@@ -2507,7 +2507,39 @@ open_count (R	openCount"∂
 battle_report_infos (25.PBGetBattleReportSimpleRspCmd.BattleReportInfosEntryRbattleReportInfosD
 BattleReportInfosEntry
 key (Rkey
-value (	Rvalue:8"√
+value (	Rvalue:8"Ú
+PBBattleTeamMemberBrief
+uid (Ruid
+	report_id (RreportId
+status (Rstatus
+	nick_name (	RnickName
+	head_icon (RheadIcon
+
+head_frame (R	headFrame
+level (Rlevel
+guild_id (RguildId
+
+guild_name	 (	R	guildName/
+guild_badge_frame_id
+ (RguildBadgeFrameId
+role_id (RroleId
+
+brief_json (	R	briefJson"ı
+PBBattleReportListItem
+	report_id (RreportId
+match_id (RmatchId
+squad_id (RsquadId,
+expected_team_size (RexpectedTeamSize
+
+chapter_id (R	chapterId
+
+difficulty (R
+difficulty
+	season_id (RseasonId
+start_ts (RstartTs&
+self_brief_json	 (	RselfBriefJson;
+team_members
+ (2.PBBattleTeamMemberBriefRteamMembers"√
 PBGetBattleReportDetailReqCmd
 uid (Ruid
 	start_idx (RstartIdx
@@ -2517,15 +2549,28 @@ chapter_id (R	chapterId
 
 difficulty (R
 difficulty
-	season_id (RseasonId"à
+	season_id (RseasonId"˛
 PBGetBattleReportDetailRspCmd
 code (Rcode
 error (	Rerror
 uid (Ruide
-battle_report_infos (25.PBGetBattleReportDetailRspCmd.BattleReportInfosEntryRbattleReportInfosD
+battle_report_infos (25.PBGetBattleReportDetailRspCmd.BattleReportInfosEntryRbattleReportInfos6
+
+list_items (2.PBBattleReportListItemR	listItems
+total_count (R
+totalCount
+	win_count (RwinCountD
 BattleReportInfosEntry
 key (Rkey
-value (	Rvalue:8"e
+value (	Rvalue:8":
+PBGetBattleReportByIdReqCmd
+	report_id (RreportId"Ö
+PBGetBattleReportByIdRspCmd
+code (Rcode
+error (	Rerror
+	report_id (RreportId
+report_data (	R
+reportData"e
 PBClientStrongRepairReqCmd
 uid (Ruid#
 repair_uniqid (RrepairUniqid
@@ -2544,840 +2589,12 @@ difficulty
 error (	Rerror!
 test_bag (2.PBBagRtestBag(
 	test_item (2.PBItemDataRtestItembproto3
-‚≥
-guild.proto
-item.proto"±
-PBGuildSimpleInfo
-guild_id (RguildId
-show_uid (RshowUid
-name (	Rname
-
-badge_char (	R	badgeChar
-level (Rlevel!
-member_count (RmemberCount(
-member_max_count (RmemberMaxCount!
-online_count (RonlineCount'
-week_activeness	 (RweekActiveness&
-week_active_num
- (RweekActiveNum%
-president_name (	RpresidentName
-status (Rstatus
-notice (	Rnotice
-	join_mode (RjoinMode
-	min_level (RminLevel$
-badge_frame_id (RbadgeFrameId%
-recruit_notice (	RrecruitNotice"ü
-PBGuildAppraiseShelfItem
-shelf_id (RshelfId
-	owner_uid (RownerUid
-
-owner_name (	R	ownerName
-item_cfg_id (R	itemCfgId 
-item_uniq_id (R
-itemUniqId
-
-remain_num (R	remainNum
-prepaid_fee (R
-prepaidFee
-status (Rstatus
-is_fake	 (RisFake
-helper_name
- (	R
-helperName
-final_price (R
-finalPrice 
-fake_cut_pct (R
-fakeCutPct
-put_ts (RputTs"L
-PBGuildAppraiseOwnerHelpCnt
-	owner_uid (RownerUid
-cnt (Rcnt"u
-PBGuildAppraiseHelpUserDB
-	total_cnt (RtotalCnt;
-
-owner_cnts (2.PBGuildAppraiseOwnerHelpCntR	ownerCnts"ﬂ
-PBGuildDivinationBoardRow
-uid (Ruid
-name (	Rname
-
-fortune_id (R	fortuneId#
-incense_likes (RincenseLikes*
-peace_incense_cnt (RpeaceIncenseCnt
-acted (Racted
-linked (Rlinked"X
-PBGuildDivinationInteractUserDB
-count (Rcount
-target_uids (R
-targetUids"ü
-PBGuildSupplyDaySnapshot
-day_id (RdayId'
-yesterday_score (RyesterdayScore
-grade (Rgrade
-base_lingbi (R
-baseLingbi
-
-base_boxes (R	baseBoxes!
-stipend_tier (RstipendTier%
-stipend_lingbi (RstipendLingbi#
-stipend_boxes (RstipendBoxes"ã
-PBGuildBagAntiqueView
-item_cfg_id (R	itemCfgId 
-item_uniq_id (R
-itemUniqId
-bag_pos (RbagPos&
-real_antique_id (RrealAntiqueId
-quality (Rquality
-
-remain_num (R	remainNum
-	est_price (RestPrice
-base_fee (RbaseFee"À
-PBGuildMemberData
-uid (Ruid
-nickname (	Rnickname#
-account_level (RaccountLevel
-duty_id (RdutyId
-duty_rights (R
-dutyRights&
-duty_appoint_ts (RdutyAppointTs
-join_ts (RjoinTs"
-last_login_ts (RlastLoginTs
-online	 (Ronline'
-week_contribute
- (RweekContribute(
-daily_expel_used (RdailyExpelUsed*
-daily_expel_reset (RdailyExpelReset)
-total_contribute (RtotalContribute
-	head_icon (RheadIcon
-
-head_frame (R	headFrame
-boss_day_id (R	bossDayId1
-boss_best_score_today (RbossBestScoreToday.
-boss_attempts_today (RbossAttemptsToday/
-boss_tier1_this_week (RbossTier1ThisWeek,
-supply_score_today (RsupplyScoreToday-
-supply_score_day_id (RsupplyScoreDayId4
-yesterday_supply_score (RyesterdaySupplyScore4
-yesterday_supply_grade (RyesterdaySupplyGradeI
-pending_supply_days (2.PBGuildSupplyDaySnapshotRpendingSupplyDays"ù
-PBGuildApplyInfo
-uid (Ruid
-nickname (	Rnickname#
-account_level (RaccountLevel
-apply_ts (RapplyTs
-	expire_ts (RexpireTs"¶
-PBGuildInviteInfo
-guild_id (RguildId
-show_uid (RshowUid
-
-guild_name (	R	guildName
-
-badge_char (	R	badgeChar
-guild_level (R
-guildLevel
-inviter_uid (R
-inviterUid!
-inviter_name (	RinviterName
-	invite_ts (RinviteTs
-	expire_ts	 (RexpireTs"Ä
-PBGuildRemovedRestoreInfo
-uid (Ruid
-nickname (	Rnickname
-
-removed_ts (R	removedTs
-	expire_ts (RexpireTs*
-prev_week_contrib (RprevWeekContrib+
-prev_week_boss_dmg (RprevWeekBossDmg 
-prev_week_id (R
-prevWeekId"o
-PBGuildTransferPending
-
-target_uid (R	targetUid
-start_ts (RstartTs
-	expire_ts (RexpireTs"ﬂ
-PBGuildBossWeekState
-week_id (RweekId"
-elem_affix_id (RelemAffixId$
-combo_affix_id (RcomboAffixId*
-guild_week_breaks (RguildWeekBreaks(
-guild_week_score (RguildWeekScoreM
-week_join_uids (2'.PBGuildBossWeekState.WeekJoinUidsEntryRweekJoinUids?
-WeekJoinUidsEntry
-key (Rkey
-value (Rvalue:8"£
-PBGuildShopItemView
-cfg_id (RcfgId
-
-real_price (R	realPrice
-
-bought_cnt (R	boughtCnt
-	max_quota (RmaxQuota
-unlocked (Runlocked"⁄
-PBGuildInfoDB
-guild_id (RguildId
-show_uid (RshowUid
-name (	Rname
-
-badge_char (	R	badgeChar
-level (Rlevel
-exp (Rexp
-fund (Rfund#
-president_uid (RpresidentUid
-build_ts	 (RbuildTs
-status
- (Rstatus
-week_id (RweekId'
-week_activeness (RweekActivenessL
-week_active_uids (2".PBGuildInfoDB.WeekActiveUidsEntryRweekActiveUids5
-members (2.PBGuildInfoDB.MembersEntryRmembers0
-
-apply_list (2.PBGuildApplyInfoR	applyList=
-restore_list (2.PBGuildRemovedRestoreInfoRrestoreList1
-last_badge_modify_day (RlastBadgeModifyDay1
-last_transfer_week_id (RlastTransferWeekIdB
-pending_transfer (2.PBGuildTransferPendingRpendingTransfer!
-exp_overflow (RexpOverflow
-notice (	Rnotice;
-	buildings (2.PBGuildInfoDB.BuildingsEntryR	buildings2
-	boss_week (2.PBGuildBossWeekStateRbossWeek!
-reserve_fund (RreserveFund0
-priority_building_id (RpriorityBuildingId$
-member_max_num (RmemberMaxNum
-	join_mode (RjoinMode
-	min_level (RminLevel$
-badge_frame_id (RbadgeFrameId2
-unlocked_badge_frames (RunlockedBadgeFrames2
-upgrading_building_id (RupgradingBuildingId$
-upgrade_end_ts  (RupgradeEndTs*
-upgrade_total_sec! (RupgradeTotalSec.
-upgrade_assist_uids" (RupgradeAssistUids-
-daily_donate_cat_id# (RdailyDonateCatId-
-daily_donate_day_id$ (RdailyDonateDayId,
-donate_cycle_order% (RdonateCycleOrder%
-recruit_notice& (	RrecruitNotice.
-supply_stipend_tier' (RsupplyStipendTier*
-divination_day_id( (RdivinationDayId8
-divination_resonance_pts) (RdivinationResonancePtsH
-appraise_shelf* (2!.PBGuildInfoDB.AppraiseShelfEntryRappraiseShelf*
-appraise_help_day+ (RappraiseHelpDayO
-appraise_help_cnt, (2#.PBGuildInfoDB.AppraiseHelpCntEntryRappraiseHelpCntN
-divination_board- (2#.PBGuildInfoDB.DivinationBoardEntryRdivinationBoardZ
-divination_interacts. (2'.PBGuildInfoDB.DivinationInteractsEntryRdivinationInteracts1
-stipend_settle_day_id/ (RstipendSettleDayIdR
-badge_frame_expire0 (2$.PBGuildInfoDB.BadgeFrameExpireEntryRbadgeFrameExpire
-war_tier1 (RwarTierA
-WeekActiveUidsEntry
-key (Rkey
-value (Rvalue:8N
-MembersEntry
-key (Rkey(
-value (2.PBGuildMemberDataRvalue:8<
-BuildingsEntry
-key (Rkey
-value (Rvalue:8[
-AppraiseShelfEntry
-key (Rkey/
-value (2.PBGuildAppraiseShelfItemRvalue:8^
-AppraiseHelpCntEntry
-key (Rkey0
-value (2.PBGuildAppraiseHelpUserDBRvalue:8^
-DivinationBoardEntry
-key (Rkey0
-value (2.PBGuildDivinationBoardRowRvalue:8h
-DivinationInteractsEntry
-key (Rkey6
-value (2 .PBGuildDivinationInteractUserDBRvalue:8C
-BadgeFrameExpireEntry
-key (Rkey
-value (Rvalue:8"°
-PBUserGuildSkillDataI
-skill_levels (2&.PBUserGuildSkillData.SkillLevelsEntryRskillLevels>
-SkillLevelsEntry
-key (Rkey
-value (Rvalue:8"ä
-PBGuildDailyMissionItem
-
-mission_id (R	missionId
-	cur_value (RcurValue
-
-target_val (R	targetVal
-state (Rstate"œ
-PBUserGuildExtDB
-uid (Ruid4
-
-skill_data (2.PBUserGuildSkillDataR	skillData-
-last_daily_reset_ts (RlastDailyResetTs$
-donate_mat_cnt (RdonateMatCnt&
-donate_coin_cnt (RdonateCoinCnt,
-boss_entered_today (RbossEnteredToday1
-boss_best_score_today (RbossBestScoreToday.
-join_cooldown_until (RjoinCooldownUntil 
-week_bind_id	 (R
-weekBindId+
-week_bind_guild_id
- (RweekBindGuildId,
-invites (2.PBGuildInviteInfoRinvites?
-daily_missions (2.PBGuildDailyMissionItemRdailyMissions*
-daily_reroll_used (RdailyRerollUsed.
-boss_milestone_mask (RbossMilestoneMask/
-last_weekly_reset_ts (RlastWeeklyResetTsI
-shop_daily_buy (2#.PBUserGuildExtDB.ShopDailyBuyEntryRshopDailyBuyL
-shop_weekly_buy (2$.PBUserGuildExtDB.ShopWeeklyBuyEntryRshopWeeklyBuyO
-shop_forever_buy (2%.PBUserGuildExtDB.ShopForeverBuyEntryRshopForeverBuy.
-boss_attempts_today (RbossAttemptsToday5
-boss_claimed_tier_today (RbossClaimedTierToday3
-boss_best_breaks_today (RbossBestBreaksToday1
-boss_joined_this_week (RbossJoinedThisWeek0
-week_personal_active (RweekPersonalActive&
-week_chest_mask (RweekChestMask3
-daily_exp_contrib_used (RdailyExpContribUsed1
-team_assist_cnt_today (RteamAssistCntToday0
-divination_free_used (RdivinationFreeUsed0
-divination_paid_used (RdivinationPaidUsed:
-divination_resonance_mask (RdivinationResonanceMask0
-supply_claimed_today (RsupplyClaimedToday7
-team_assist_earned_today (RteamAssistEarnedToday2
-create_cooldown_until  (RcreateCooldownUntil2
-divination_fortune_id! (RdivinationFortuneId+
-divination_locked" (RdivinationLocked=
-divination_free_reroll_used# (RdivinationFreeRerollUsed<
-divination_instant_claimed$ (RdivinationInstantClaimed;
-divination_reverse_week_id% (RdivinationReverseWeekIdA
-divination_lucky_gift_claimed& (RdivinationLuckyGiftClaimed<
-divination_talisman_active' (RdivinationTalismanActive?
-ShopDailyBuyEntry
-key (Rkey
-value (Rvalue:8@
-ShopWeeklyBuyEntry
-key (Rkey
-value (Rvalue:8A
-ShopForeverBuyEntry
-key (Rkey
-value (Rvalue:8"È
-PBGuildBossRankItem
-rank (Rrank
-guild_id (RguildId
-show_uid (RshowUid
-name (	Rname
-
-badge_char (	R	badgeChar
-total_score (R
-totalScore
-join_num (RjoinNum
-reach_ts (RreachTs"ç
-PBGuildRecordInfo
-record_type (R
-recordType
-op_uid (RopUid
-op_name (	RopName
-
-target_uid (R	targetUid
-target_name (	R
-targetName
-param1 (Rparam1
-param2 (Rparam2
-detail (	Rdetail
-record_time	 (R
-recordTime"a
-PBGuildRecordDB
-guild_id (RguildId3
-record_list (2.PBGuildRecordInfoR
-recordList"V
-PBGuildShopDB
-guild_id (RguildId*
-last_refresh_time (RlastRefreshTime"Z
-PBGuildBagDB
-guild_id (RguildId/
-bag_item_list (2.PBItemDataRbagItemList"M
-PBGuildCreateGuildReqCmd
-name (	Rname
-
-badge_char (	R	badgeChar"l
-PBGuildCreateGuildRspCmd
-code (Rcode
-error (	Rerror&
-info (2.PBGuildSimpleInfoRinfo"`
-PBGuildSearchReqCmd
-keyword (	Rkeyword
-page (Rpage
-	page_size (RpageSize"}
-PBGuildSearchRspCmd
-code (Rcode
-error (	Rerror&
-list (2.PBGuildSimpleInfoRlist
-total (Rtotal"
-PBGuildGetDetailReqCmd" 
-PBGuildGetDetailRspCmd
-code (Rcode
-error (	Rerror&
-info (2.PBGuildSimpleInfoRinfo
-exp (Rexp!
-exp_overflow (RexpOverflow
-fund (Rfund!
-reserve_fund (RreserveFundD
-	buildings (2&.PBGuildGetDetailRspCmd.BuildingsEntryR	buildings0
-priority_building_id	 (RpriorityBuildingId2
-	boss_week
- (2.PBGuildBossWeekStateRbossWeek
-my_duty (RmyDuty
-	my_rights (RmyRights,
-self_ext (2.PBUserGuildExtDBRselfExt
-	week_rank (RweekRank&
-week_boss_score (RweekBossScore"
-next_rank_gap (RnextRankGapB
-pending_transfer (2.PBGuildTransferPendingRpendingTransfer2
-upgrading_building_id (RupgradingBuildingId$
-upgrade_end_ts (RupgradeEndTs*
-upgrade_total_sec (RupgradeTotalSec,
-upgrade_assist_cnt (RupgradeAssistCnt2
-self_assisted_upgrade (RselfAssistedUpgrade-
-daily_donate_cat_id (RdailyDonateCatId2
-unlocked_badge_frames (RunlockedBadgeFrames%
-recruit_notice (	RrecruitNotice.
-supply_stipend_tier (RsupplyStipendTier8
-divination_resonance_pts (RdivinationResonancePtsD
-appraise_shelves (2.PBGuildAppraiseShelfItemRappraiseShelvesE
-divination_board (2.PBGuildDivinationBoardRowRdivinationBoard9
-bag_antiques (2.PBGuildBagAntiqueViewRbagAntiquesX
-donate_mat_counts (2,.PBGuildGetDetailRspCmd.DonateMatCountsEntryRdonateMatCounts5
-pending_supply_days_cnt  (RpendingSupplyDaysCnt2
-pending_supply_lingbi! (RpendingSupplyLingbi0
-pending_supply_boxes" (RpendingSupplyBoxes4
-yesterday_supply_score# (RyesterdaySupplyScore4
-yesterday_supply_grade$ (RyesterdaySupplyGrade,
-today_supply_score% (RtodaySupplyScore<
-BuildingsEntry
-key (Rkey
-value (Rvalue:8B
-DonateMatCountsEntry
-key (Rkey
-value (Rvalue:8"c
-PBGuildGetMembersReqCmd
-page (Rpage
-	page_size (RpageSize
-sort_by (RsortBy"Å
-PBGuildGetMembersRspCmd
-code (Rcode
-error (	Rerror&
-list (2.PBGuildMemberDataRlist
-total (Rtotal"
-PBGuildGetApplyListReqCmd"l
-PBGuildGetApplyListRspCmd
-code (Rcode
-error (	Rerror%
-list (2.PBGuildApplyInfoRlist"J
-PBGuildGetRecordsReqCmd
-page (Rpage
-	page_size (RpageSize"Å
-PBGuildGetRecordsRspCmd
-code (Rcode
-error (	Rerror&
-list (2.PBGuildRecordInfoRlist
-total (Rtotal"3
-PBGuildApplyJoinReqCmd
-guild_id (RguildId"B
-PBGuildApplyJoinRspCmd
-code (Rcode
-error (	Rerror"O
-PBGuildAnswerApplyReqCmd
-
-target_uid (R	targetUid
-agree (Ragree"D
-PBGuildAnswerApplyRspCmd
-code (Rcode
-error (	Rerror"4
-PBGuildInviteReqCmd
-
-target_uid (R	targetUid"?
-PBGuildInviteRspCmd
-code (Rcode
-error (	Rerror"N
-PBGuildAnswerInviteReqCmd
-guild_id (RguildId
-accept (Raccept"E
-PBGuildAnswerInviteRspCmd
-code (Rcode
-error (	Rerror"P
-PBGuildSetElderReqCmd
-
-target_uid (R	targetUid
-appoint (Rappoint"A
-PBGuildSetElderRspCmd
-code (Rcode
-error (	Rerror"X
-PBGuildSetRightsReqCmd
-
-target_uid (R	targetUid
-rights_mask (R
-rightsMask"B
-PBGuildSetRightsRspCmd
-code (Rcode
-error (	Rerror"6
-PBGuildTransferReqCmd
-
-target_uid (R	targetUid"A
-PBGuildTransferRspCmd
-code (Rcode
-error (	Rerror"5
-PBGuildAnswerTransferReqCmd
-accept (Raccept"G
-PBGuildAnswerTransferRspCmd
-code (Rcode
-error (	Rerror"3
-PBGuildExpelReqCmd
-
-target_uid (R	targetUid">
-PBGuildExpelRspCmd
-code (Rcode
-error (	Rerror"5
-PBGuildRestoreReqCmd
-
-target_uid (R	targetUid"@
-PBGuildRestoreRspCmd
-code (Rcode
-error (	Rerror"
-PBGuildQuitReqCmd"=
-PBGuildQuitRspCmd
-code (Rcode
-error (	Rerror"9
-PBGuildDismissReqCmd!
-confirm_name (	RconfirmName"@
-PBGuildDismissRspCmd
-code (Rcode
-error (	Rerror"4
-PBGuildModifyNameReqCmd
-new_name (	RnewName"C
-PBGuildModifyNameRspCmd
-code (Rcode
-error (	Rerror"f
-PBGuildModifyBadgeReqCmd$
-new_badge_char (	RnewBadgeChar$
-badge_frame_id (RbadgeFrameId"D
-PBGuildModifyBadgeRspCmd
-code (Rcode
-error (	Rerror"3
-PBGuildModifyNoticeReqCmd
-notice (	Rnotice"]
-PBGuildModifyNoticeRspCmd
-code (Rcode
-error (	Rerror
-notice (	Rnotice"?
-PBGuildUpgradeBuildingReqCmd
-building_id (R
-buildingId"º
-PBGuildUpgradeBuildingRspCmd
-code (Rcode
-error (	Rerror
-building_id (R
-buildingId
-	new_level (RnewLevel
-new_exp (RnewExp(
-new_exp_overflow (RnewExpOverflow
-remain_fund (R
-remainFund$
-upgrade_end_ts (RupgradeEndTs*
-upgrade_total_sec	 (RupgradeTotalSec"C
- PBGuildSetPriorityBuildingReqCmd
-building_id (R
-buildingId"~
- PBGuildSetPriorityBuildingRspCmd
-code (Rcode
-error (	Rerror0
-priority_building_id (RpriorityBuildingId"a
-PBGuildDonateReqCmd
-donate_type (R
-donateType
-tier (Rtier
-cfg_id (RcfgId"É
-PBGuildDonateRspCmd
-code (Rcode
-error (	Rerror
-add_contrib (R
-addContrib
-new_exp (RnewExp(
-new_exp_overflow (RnewExpOverflow
-new_fund (RnewFund(
-new_reserve_fund (RnewReserveFund
-used_cnt (RusedCnt":
-PBGuildClaimMissionReqCmd
-
-mission_id (R	missionId"´
-PBGuildClaimMissionRspCmd
-code (Rcode
-error (	Rerror
-add_contrib (R
-addContrib
-new_fund (RnewFund(
-new_reserve_fund (RnewReserveFund";
-PBGuildRerollMissionReqCmd
-
-slot_index (R	slotIndex"ú
-PBGuildRerollMissionRspCmd
-code (Rcode
-error (	Rerror3
-new_item (2.PBGuildDailyMissionItemRnewItem
-used_reroll (R
-usedReroll"6
-PBGuildUpgradeSkillReqCmd
-skill_id (RskillId"§
-PBGuildUpgradeSkillRspCmd
-code (Rcode
-error (	Rerror
-skill_id (RskillId
-	new_level (RnewLevel%
-remain_contrib (RremainContrib"
-PBGuildBossGetRankReqCmd"°
-PBGuildBossGetRankRspCmd
-code (Rcode
-error (	Rerror(
-top3 (2.PBGuildBossRankItemRtop31
-	self_item (2.PBGuildBossRankItemRselfItem"
-PBGuildBossEnterSoloReqCmd"^
-PBGuildBossEnterSoloRspCmd
-code (Rcode
-roomid (Rroomid
-error (	Rerror"D
-PBGuildBossClaimMilestoneReqCmd!
-milestone_id (RmilestoneId"f
-PBGuildBossClaimMilestoneRspCmd
-code (Rcode
-error (	Rerror
-new_mask (RnewMask"9
-PBGuildShopGetListReqCmd
-
-shelf_type (R	shelfType"≤
-PBGuildShopGetListRspCmd
-code (Rcode
-error (	Rerror
-treasure_lv (R
-treasureLv
-discount_bp (R
-discountBp*
-items (2.PBGuildShopItemViewRitems"C
-PBGuildShopBuyReqCmd
-cfg_id (RcfgId
-count (Rcount"û
-PBGuildShopBuyRspCmd
-code (Rcode
-error (	Rerror
-cfg_id (RcfgId$
-new_bought_cnt (RnewBoughtCnt
-remain_coin (R
-remainCoin"®
-PBGuildInfoSyncCmd&
-info (2.PBGuildSimpleInfoRinfo
-exp (Rexp!
-exp_overflow (RexpOverflow
-fund (Rfund!
-reserve_fund (RreserveFund"X
-PBGuildMemberChangeSyncCmd
-op (Rop*
-member (2.PBGuildMemberDataRmember"@
-PBGuildApplyNotifySyncCmd#
-pending_count (RpendingCount"H
-PBGuildInviteNotifySyncCmd*
-invite (2.PBGuildInviteInfoRinvite"\
-PBGuildKickedSyncCmd
-
-guild_name (	R	guildName%
-cooldown_until (RcooldownUntil"8
-PBGuildDismissedSyncCmd
-
-guild_name (	R	guildName"∞
-PBGuildBuildingUpgradeSyncCmd
-building_id (R
-buildingId
-	new_level (RnewLevel
-op_name (	RopName
-remain_fund (R
-remainFund&
-new_max_members (RnewMaxMembers$
-upgrade_end_ts (RupgradeEndTs*
-upgrade_total_sec (RupgradeTotalSec
-
-assist_cnt (R	assistCnt"X
-PBGuildSetVicePresidentReqCmd
-
-target_uid (R	targetUid
-appoint (Rappoint"I
-PBGuildSetVicePresidentRspCmd
-code (Rcode
-error (	Rerror"Å
-PBGuildModifyJoinSettingReqCmd
-	join_mode (RjoinMode
-	min_level (RminLevel%
-recruit_notice (	RrecruitNotice"´
-PBGuildModifyJoinSettingRspCmd
-code (Rcode
-error (	Rerror
-	join_mode (RjoinMode
-	min_level (RminLevel%
-recruit_notice (	RrecruitNotice"
-PBGuildAssistUpgradeReqCmd"À
-PBGuildAssistUpgradeRspCmd
-code (Rcode
-error (	Rerror+
-new_upgrade_end_ts (RnewUpgradeEndTs
-
-assist_cnt (R	assistCnt
-finished (Rfinished
-	new_level (RnewLevel"8
-PBGuildClaimWeekChestReqCmd
-award_id (RawardId"b
-PBGuildClaimWeekChestRspCmd
-code (Rcode
-error (	Rerror
-new_mask (RnewMask"5
-PBGuildBatchAnswerApplyReqCmd
-agree (Ragree"n
-PBGuildBatchAnswerApplyRspCmd
-code (Rcode
-error (	Rerror#
-processed_cnt (RprocessedCnt"B
-PBGuildSetSupplyStipendReqCmd!
-stipend_tier (RstipendTier"l
-PBGuildSetSupplyStipendRspCmd
-code (Rcode
-error (	Rerror!
-stipend_tier (RstipendTier"
-PBGuildClaimSupplyReqCmd"´
-PBGuildClaimSupplyRspCmd
-code (Rcode
-error (	Rerror!
-claimed_days (RclaimedDays!
-total_lingbi (RtotalLingbi
-total_boxes (R
-totalBoxes"
-PBGuildClaimTeamAssistReqCmd"©
-PBGuildClaimTeamAssistRspCmd
-code (Rcode
-error (	Rerror
-claimed_cnt (R
-claimedCnt
-
-add_stones (R	addStones
-add_contrib (R
-addContrib"u
-PBGuildAppraisePutReqCmd
-item_cfg_id (R	itemCfgId 
-item_uniq_id (R
-itemUniqId
-bag_pos (RbagPos"s
-PBGuildAppraisePutRspCmd
-code (Rcode
-error (	Rerror-
-item (2.PBGuildAppraiseShelfItemRitem"6
-PBGuildAppraiseHelpReqCmd
-shelf_id (RshelfId"ï
-PBGuildAppraiseHelpRspCmd
-code (Rcode
-error (	Rerror-
-item (2.PBGuildAppraiseShelfItemRitem
-add_contrib (R
-addContrib"R
-PBGuildAppraiseTakeReqCmd
-shelf_id (RshelfId
-withdraw (Rwithdraw"∆
-PBGuildAppraiseTakeRspCmd
-code (Rcode
-error (	Rerror
-
-refund_fee (R	refundFee
-is_fake (RisFake
-final_price (R
-finalPrice&
-real_antique_id (RrealAntiqueId":
-PBGuildDivinationDrawReqCmd
-	is_reroll (RisReroll"›
-PBGuildDivinationDrawRspCmd
-code (Rcode
-error (	Rerror
-
-fortune_id (R	fortuneId
-locked (Rlocked
-	free_used (RfreeUsed
-	paid_used (RpaidUsed#
-resonance_pts (RresonancePts"P
-PBGuildDivinationInteractReqCmd
-
-target_uid (R	targetUid
-op (Rop"≤
-PBGuildDivinationInteractRspCmd
-code (Rcode
-error (	Rerror
-add_contrib (R
-addContrib
-
-add_lingbi (R	addLingbi%
-target_incense (RtargetIncense"L
-%PBGuildDivinationClaimResonanceReqCmd#
-milestone_idx (RmilestoneIdx"l
-%PBGuildDivinationClaimResonanceRspCmd
-code (Rcode
-error (	Rerror
-new_mask (RnewMask*@
-enPBGuildStatus
-eGS_None 
-
-eGS_Normal
-eGS_Destroy*h
-enPBGuildDuty
-eGD_None 
-eGD_President
-	eGD_Elder
-eGD_Disciple
-eGD_VicePresident*é
-enPBGuildRightBit
-eGR_None 
-eGR_Approve
-
-eGR_Invite
-	eGR_Expel
-eGR_UpgradeBuilding
-
-eGR_Notice
-eGR_WarCommand *É
-enPBGuildBuildingType
-eGB_None 
-eGB_MainHall
-eGB_Library
-eGB_Treasure
-eGB_DemonTower
-eGB_SpiritAltar*O
-enPBGuildDonateType
-eDonate_None 
-eDonate_Material
-eDonate_Coin*ì
-enPBGuildRecordType
-eRT_None 
-
-eRT_Create
-eRT_Join
-eRT_Quit
-	eRT_Expel
-eRT_Restore
-eRT_DutyChange
-eRT_Transfer
-eRT_AutoTransfer
-
-eRT_Rename	
-eRT_ChangeBadge
-
-eRT_LevelUp
-
-eRT_Donate
-eRT_Dismiss
-eRT_ForceRename
-eRT_BuildingUpgrade
-eRT_NoticeChange
-eRT_AssistUpgrade
-eRT_JoinSettingChange
-eRT_ReserveDistributebproto3
-ÃU
+æS
 dsnode.protocommon.proto
 item.proto
 user.proto	bag.proto
 role.proto
-gods.protoaweitem.protoghost.protoguild.proto"‡
+gods.protoaweitem.protoghost.proto"‡
 
 PBGameChangeRoleInfo
 roleid (Rroleid 
@@ -3730,17 +2947,7 @@ relic_tags (2.PBTagR	relicTags"û
 PBDsGhostArenaSettleRspCmd
 code (Rcode
 error (	Rerror
-	ticket_id (RticketId"N
-PBGetDsUserGuildSkillReqCmd
-dsid (Rdsid
-	quest_uid (RquestUid"Æ
-PBGetDsUserGuildSkillRspCmd
-code (Rcode
-error (	Rerror
-dsid (Rdsid
-	quest_uid (RquestUid4
-
-skill_data (2.PBUserGuildSkillDataR	skillData"c
+	ticket_id (RticketId"c
 PBGetDsGuildBossBuffReqCmd
 dsid (Rdsid
 roomid (Rroomid
@@ -4366,6 +3573,813 @@ bet_amount (R	betAmount
 payout (Rpayout(
 host_cheer_bonus (RhostCheerBonus
 refunded (Rrefundedbproto3
+ê∞
+guild.proto
+item.proto"±
+PBGuildSimpleInfo
+guild_id (RguildId
+show_uid (RshowUid
+name (	Rname
+
+badge_char (	R	badgeChar
+level (Rlevel!
+member_count (RmemberCount(
+member_max_count (RmemberMaxCount!
+online_count (RonlineCount'
+week_activeness	 (RweekActiveness&
+week_active_num
+ (RweekActiveNum%
+president_name (	RpresidentName
+status (Rstatus
+notice (	Rnotice
+	join_mode (RjoinMode
+	min_level (RminLevel$
+badge_frame_id (RbadgeFrameId%
+recruit_notice (	RrecruitNotice"ü
+PBGuildAppraiseShelfItem
+shelf_id (RshelfId
+	owner_uid (RownerUid
+
+owner_name (	R	ownerName
+item_cfg_id (R	itemCfgId 
+item_uniq_id (R
+itemUniqId
+
+remain_num (R	remainNum
+prepaid_fee (R
+prepaidFee
+status (Rstatus
+is_fake	 (RisFake
+helper_name
+ (	R
+helperName
+final_price (R
+finalPrice 
+fake_cut_pct (R
+fakeCutPct
+put_ts (RputTs"L
+PBGuildAppraiseOwnerHelpCnt
+	owner_uid (RownerUid
+cnt (Rcnt"u
+PBGuildAppraiseHelpUserDB
+	total_cnt (RtotalCnt;
+
+owner_cnts (2.PBGuildAppraiseOwnerHelpCntR	ownerCnts"ﬂ
+PBGuildDivinationBoardRow
+uid (Ruid
+name (	Rname
+
+fortune_id (R	fortuneId#
+incense_likes (RincenseLikes*
+peace_incense_cnt (RpeaceIncenseCnt
+acted (Racted
+linked (Rlinked"X
+PBGuildDivinationInteractUserDB
+count (Rcount
+target_uids (R
+targetUids"ü
+PBGuildSupplyDaySnapshot
+day_id (RdayId'
+yesterday_score (RyesterdayScore
+grade (Rgrade
+base_lingbi (R
+baseLingbi
+
+base_boxes (R	baseBoxes!
+stipend_tier (RstipendTier%
+stipend_lingbi (RstipendLingbi#
+stipend_boxes (RstipendBoxes"ã
+PBGuildBagAntiqueView
+item_cfg_id (R	itemCfgId 
+item_uniq_id (R
+itemUniqId
+bag_pos (RbagPos&
+real_antique_id (RrealAntiqueId
+quality (Rquality
+
+remain_num (R	remainNum
+	est_price (RestPrice
+base_fee (RbaseFee"À
+PBGuildMemberData
+uid (Ruid
+nickname (	Rnickname#
+account_level (RaccountLevel
+duty_id (RdutyId
+duty_rights (R
+dutyRights&
+duty_appoint_ts (RdutyAppointTs
+join_ts (RjoinTs"
+last_login_ts (RlastLoginTs
+online	 (Ronline'
+week_contribute
+ (RweekContribute(
+daily_expel_used (RdailyExpelUsed*
+daily_expel_reset (RdailyExpelReset)
+total_contribute (RtotalContribute
+	head_icon (RheadIcon
+
+head_frame (R	headFrame
+boss_day_id (R	bossDayId1
+boss_best_score_today (RbossBestScoreToday.
+boss_attempts_today (RbossAttemptsToday/
+boss_tier1_this_week (RbossTier1ThisWeek,
+supply_score_today (RsupplyScoreToday-
+supply_score_day_id (RsupplyScoreDayId4
+yesterday_supply_score (RyesterdaySupplyScore4
+yesterday_supply_grade (RyesterdaySupplyGradeI
+pending_supply_days (2.PBGuildSupplyDaySnapshotRpendingSupplyDays"ù
+PBGuildApplyInfo
+uid (Ruid
+nickname (	Rnickname#
+account_level (RaccountLevel
+apply_ts (RapplyTs
+	expire_ts (RexpireTs"¶
+PBGuildInviteInfo
+guild_id (RguildId
+show_uid (RshowUid
+
+guild_name (	R	guildName
+
+badge_char (	R	badgeChar
+guild_level (R
+guildLevel
+inviter_uid (R
+inviterUid!
+inviter_name (	RinviterName
+	invite_ts (RinviteTs
+	expire_ts	 (RexpireTs"Ä
+PBGuildRemovedRestoreInfo
+uid (Ruid
+nickname (	Rnickname
+
+removed_ts (R	removedTs
+	expire_ts (RexpireTs*
+prev_week_contrib (RprevWeekContrib+
+prev_week_boss_dmg (RprevWeekBossDmg 
+prev_week_id (R
+prevWeekId"o
+PBGuildTransferPending
+
+target_uid (R	targetUid
+start_ts (RstartTs
+	expire_ts (RexpireTs"ﬂ
+PBGuildBossWeekState
+week_id (RweekId"
+elem_affix_id (RelemAffixId$
+combo_affix_id (RcomboAffixId*
+guild_week_breaks (RguildWeekBreaks(
+guild_week_score (RguildWeekScoreM
+week_join_uids (2'.PBGuildBossWeekState.WeekJoinUidsEntryRweekJoinUids?
+WeekJoinUidsEntry
+key (Rkey
+value (Rvalue:8"£
+PBGuildShopItemView
+cfg_id (RcfgId
+
+real_price (R	realPrice
+
+bought_cnt (R	boughtCnt
+	max_quota (RmaxQuota
+unlocked (Runlocked"±
+PBGuildInfoDB
+guild_id (RguildId
+show_uid (RshowUid
+name (	Rname
+
+badge_char (	R	badgeChar
+level (Rlevel
+exp (Rexp
+fund (Rfund#
+president_uid (RpresidentUid
+build_ts	 (RbuildTs
+status
+ (Rstatus
+week_id (RweekId'
+week_activeness (RweekActivenessL
+week_active_uids (2".PBGuildInfoDB.WeekActiveUidsEntryRweekActiveUids5
+members (2.PBGuildInfoDB.MembersEntryRmembers0
+
+apply_list (2.PBGuildApplyInfoR	applyList=
+restore_list (2.PBGuildRemovedRestoreInfoRrestoreList1
+last_badge_modify_day (RlastBadgeModifyDay1
+last_transfer_week_id (RlastTransferWeekIdB
+pending_transfer (2.PBGuildTransferPendingRpendingTransfer!
+exp_overflow (RexpOverflow
+notice (	Rnotice;
+	buildings (2.PBGuildInfoDB.BuildingsEntryR	buildings2
+	boss_week (2.PBGuildBossWeekStateRbossWeek!
+reserve_fund (RreserveFund0
+priority_building_id (RpriorityBuildingId$
+member_max_num (RmemberMaxNum
+	join_mode (RjoinMode
+	min_level (RminLevel$
+badge_frame_id (RbadgeFrameId2
+unlocked_badge_frames (RunlockedBadgeFrames2
+upgrading_building_id (RupgradingBuildingId$
+upgrade_end_ts  (RupgradeEndTs*
+upgrade_total_sec! (RupgradeTotalSec.
+upgrade_assist_uids" (RupgradeAssistUids-
+daily_donate_cat_id# (RdailyDonateCatId-
+daily_donate_day_id$ (RdailyDonateDayId,
+donate_cycle_order% (RdonateCycleOrder%
+recruit_notice& (	RrecruitNotice.
+supply_stipend_tier' (RsupplyStipendTier*
+divination_day_id( (RdivinationDayId8
+divination_resonance_pts) (RdivinationResonancePtsH
+appraise_shelf* (2!.PBGuildInfoDB.AppraiseShelfEntryRappraiseShelf*
+appraise_help_day+ (RappraiseHelpDayO
+appraise_help_cnt, (2#.PBGuildInfoDB.AppraiseHelpCntEntryRappraiseHelpCntN
+divination_board- (2#.PBGuildInfoDB.DivinationBoardEntryRdivinationBoardZ
+divination_interacts. (2'.PBGuildInfoDB.DivinationInteractsEntryRdivinationInteracts1
+stipend_settle_day_id/ (RstipendSettleDayIdR
+badge_frame_expire0 (2$.PBGuildInfoDB.BadgeFrameExpireEntryRbadgeFrameExpire
+war_tier1 (RwarTier2
+vice_president_rights2 (RvicePresidentRights!
+elder_rights3 (RelderRightsA
+WeekActiveUidsEntry
+key (Rkey
+value (Rvalue:8N
+MembersEntry
+key (Rkey(
+value (2.PBGuildMemberDataRvalue:8<
+BuildingsEntry
+key (Rkey
+value (Rvalue:8[
+AppraiseShelfEntry
+key (Rkey/
+value (2.PBGuildAppraiseShelfItemRvalue:8^
+AppraiseHelpCntEntry
+key (Rkey0
+value (2.PBGuildAppraiseHelpUserDBRvalue:8^
+DivinationBoardEntry
+key (Rkey0
+value (2.PBGuildDivinationBoardRowRvalue:8h
+DivinationInteractsEntry
+key (Rkey6
+value (2 .PBGuildDivinationInteractUserDBRvalue:8C
+BadgeFrameExpireEntry
+key (Rkey
+value (Rvalue:8"°
+PBUserGuildSkillDataI
+skill_levels (2&.PBUserGuildSkillData.SkillLevelsEntryRskillLevels>
+SkillLevelsEntry
+key (Rkey
+value (Rvalue:8"ä
+PBGuildDailyMissionItem
+
+mission_id (R	missionId
+	cur_value (RcurValue
+
+target_val (R	targetVal
+state (Rstate"œ
+PBUserGuildExtDB
+uid (Ruid4
+
+skill_data (2.PBUserGuildSkillDataR	skillData-
+last_daily_reset_ts (RlastDailyResetTs$
+donate_mat_cnt (RdonateMatCnt&
+donate_coin_cnt (RdonateCoinCnt,
+boss_entered_today (RbossEnteredToday1
+boss_best_score_today (RbossBestScoreToday.
+join_cooldown_until (RjoinCooldownUntil 
+week_bind_id	 (R
+weekBindId+
+week_bind_guild_id
+ (RweekBindGuildId,
+invites (2.PBGuildInviteInfoRinvites?
+daily_missions (2.PBGuildDailyMissionItemRdailyMissions*
+daily_reroll_used (RdailyRerollUsed.
+boss_milestone_mask (RbossMilestoneMask/
+last_weekly_reset_ts (RlastWeeklyResetTsI
+shop_daily_buy (2#.PBUserGuildExtDB.ShopDailyBuyEntryRshopDailyBuyL
+shop_weekly_buy (2$.PBUserGuildExtDB.ShopWeeklyBuyEntryRshopWeeklyBuyO
+shop_forever_buy (2%.PBUserGuildExtDB.ShopForeverBuyEntryRshopForeverBuy.
+boss_attempts_today (RbossAttemptsToday5
+boss_claimed_tier_today (RbossClaimedTierToday3
+boss_best_breaks_today (RbossBestBreaksToday1
+boss_joined_this_week (RbossJoinedThisWeek0
+week_personal_active (RweekPersonalActive&
+week_chest_mask (RweekChestMask3
+daily_exp_contrib_used (RdailyExpContribUsed1
+team_assist_cnt_today (RteamAssistCntToday0
+divination_free_used (RdivinationFreeUsed0
+divination_paid_used (RdivinationPaidUsed:
+divination_resonance_mask (RdivinationResonanceMask0
+supply_claimed_today (RsupplyClaimedToday7
+team_assist_earned_today (RteamAssistEarnedToday2
+create_cooldown_until  (RcreateCooldownUntil2
+divination_fortune_id! (RdivinationFortuneId+
+divination_locked" (RdivinationLocked=
+divination_free_reroll_used# (RdivinationFreeRerollUsed<
+divination_instant_claimed$ (RdivinationInstantClaimed;
+divination_reverse_week_id% (RdivinationReverseWeekIdA
+divination_lucky_gift_claimed& (RdivinationLuckyGiftClaimed<
+divination_talisman_active' (RdivinationTalismanActive?
+ShopDailyBuyEntry
+key (Rkey
+value (Rvalue:8@
+ShopWeeklyBuyEntry
+key (Rkey
+value (Rvalue:8A
+ShopForeverBuyEntry
+key (Rkey
+value (Rvalue:8"È
+PBGuildBossRankItem
+rank (Rrank
+guild_id (RguildId
+show_uid (RshowUid
+name (	Rname
+
+badge_char (	R	badgeChar
+total_score (R
+totalScore
+join_num (RjoinNum
+reach_ts (RreachTs"ç
+PBGuildRecordInfo
+record_type (R
+recordType
+op_uid (RopUid
+op_name (	RopName
+
+target_uid (R	targetUid
+target_name (	R
+targetName
+param1 (Rparam1
+param2 (Rparam2
+detail (	Rdetail
+record_time	 (R
+recordTime"a
+PBGuildRecordDB
+guild_id (RguildId3
+record_list (2.PBGuildRecordInfoR
+recordList"V
+PBGuildShopDB
+guild_id (RguildId*
+last_refresh_time (RlastRefreshTime"Z
+PBGuildBagDB
+guild_id (RguildId/
+bag_item_list (2.PBItemDataRbagItemList"‘
+PBGuildCreateGuildReqCmd
+name (	Rname
+
+badge_char (	R	badgeChar$
+badge_frame_id (RbadgeFrameId
+	join_mode (RjoinMode
+	min_level (RminLevel%
+recruit_notice (	RrecruitNotice"l
+PBGuildCreateGuildRspCmd
+code (Rcode
+error (	Rerror&
+info (2.PBGuildSimpleInfoRinfo"£
+PBGuildSearchReqCmd
+keyword (	Rkeyword
+page (Rpage
+	page_size (RpageSize
+sort_by (RsortBy(
+join_mode_filter (RjoinModeFilter"}
+PBGuildSearchRspCmd
+code (Rcode
+error (	Rerror&
+list (2.PBGuildSimpleInfoRlist
+total (Rtotal"
+PBGuildGetDetailReqCmd"°
+PBGuildGetDetailRspCmd
+code (Rcode
+error (	Rerror&
+info (2.PBGuildSimpleInfoRinfo
+exp (Rexp!
+exp_overflow (RexpOverflow
+fund (Rfund!
+reserve_fund (RreserveFundD
+	buildings (2&.PBGuildGetDetailRspCmd.BuildingsEntryR	buildings0
+priority_building_id	 (RpriorityBuildingId2
+	boss_week
+ (2.PBGuildBossWeekStateRbossWeek
+my_duty (RmyDuty
+	my_rights (RmyRights,
+self_ext (2.PBUserGuildExtDBRselfExt
+	week_rank (RweekRank&
+week_boss_score (RweekBossScore"
+next_rank_gap (RnextRankGapB
+pending_transfer (2.PBGuildTransferPendingRpendingTransfer2
+upgrading_building_id (RupgradingBuildingId$
+upgrade_end_ts (RupgradeEndTs*
+upgrade_total_sec (RupgradeTotalSec,
+upgrade_assist_cnt (RupgradeAssistCnt2
+self_assisted_upgrade (RselfAssistedUpgrade-
+daily_donate_cat_id (RdailyDonateCatId2
+unlocked_badge_frames (RunlockedBadgeFrames%
+recruit_notice (	RrecruitNotice.
+supply_stipend_tier (RsupplyStipendTier8
+divination_resonance_pts (RdivinationResonancePtsD
+appraise_shelves (2.PBGuildAppraiseShelfItemRappraiseShelvesE
+divination_board (2.PBGuildDivinationBoardRowRdivinationBoard9
+bag_antiques (2.PBGuildBagAntiqueViewRbagAntiquesX
+donate_mat_counts (2,.PBGuildGetDetailRspCmd.DonateMatCountsEntryRdonateMatCounts5
+pending_supply_days_cnt  (RpendingSupplyDaysCnt2
+pending_supply_lingbi! (RpendingSupplyLingbi0
+pending_supply_boxes" (RpendingSupplyBoxes4
+yesterday_supply_score# (RyesterdaySupplyScore4
+yesterday_supply_grade$ (RyesterdaySupplyGrade,
+today_supply_score% (RtodaySupplyScore2
+vice_president_rights& (RvicePresidentRights!
+elder_rights' (RelderRights<
+BuildingsEntry
+key (Rkey
+value (Rvalue:8B
+DonateMatCountsEntry
+key (Rkey
+value (Rvalue:8"c
+PBGuildGetMembersReqCmd
+page (Rpage
+	page_size (RpageSize
+sort_by (RsortBy"Å
+PBGuildGetMembersRspCmd
+code (Rcode
+error (	Rerror&
+list (2.PBGuildMemberDataRlist
+total (Rtotal"
+PBGuildGetApplyListReqCmd"l
+PBGuildGetApplyListRspCmd
+code (Rcode
+error (	Rerror%
+list (2.PBGuildApplyInfoRlist"J
+PBGuildGetRecordsReqCmd
+page (Rpage
+	page_size (RpageSize"Å
+PBGuildGetRecordsRspCmd
+code (Rcode
+error (	Rerror&
+list (2.PBGuildRecordInfoRlist
+total (Rtotal"3
+PBGuildApplyJoinReqCmd
+guild_id (RguildId"B
+PBGuildApplyJoinRspCmd
+code (Rcode
+error (	Rerror"O
+PBGuildAnswerApplyReqCmd
+
+target_uid (R	targetUid
+agree (Ragree"D
+PBGuildAnswerApplyRspCmd
+code (Rcode
+error (	Rerror"4
+PBGuildInviteReqCmd
+
+target_uid (R	targetUid"?
+PBGuildInviteRspCmd
+code (Rcode
+error (	Rerror"N
+PBGuildAnswerInviteReqCmd
+guild_id (RguildId
+accept (Raccept"E
+PBGuildAnswerInviteRspCmd
+code (Rcode
+error (	Rerror"P
+PBGuildSetElderReqCmd
+
+target_uid (R	targetUid
+appoint (Rappoint"A
+PBGuildSetElderRspCmd
+code (Rcode
+error (	Rerror"X
+PBGuildSetRightsReqCmd
+
+target_uid (R	targetUid
+rights_mask (R
+rightsMask"B
+PBGuildSetRightsRspCmd
+code (Rcode
+error (	Rerror"V
+PBGuildSetDutyRightsReqCmd
+duty_id (RdutyId
+rights_mask (R
+rightsMask"Ä
+PBGuildSetDutyRightsRspCmd
+code (Rcode
+error (	Rerror
+duty_id (RdutyId
+rights_mask (R
+rightsMask"6
+PBGuildTransferReqCmd
+
+target_uid (R	targetUid"A
+PBGuildTransferRspCmd
+code (Rcode
+error (	Rerror"5
+PBGuildAnswerTransferReqCmd
+accept (Raccept"G
+PBGuildAnswerTransferRspCmd
+code (Rcode
+error (	Rerror"3
+PBGuildExpelReqCmd
+
+target_uid (R	targetUid">
+PBGuildExpelRspCmd
+code (Rcode
+error (	Rerror"
+PBGuildQuitReqCmd"=
+PBGuildQuitRspCmd
+code (Rcode
+error (	Rerror"9
+PBGuildDismissReqCmd!
+confirm_name (	RconfirmName"@
+PBGuildDismissRspCmd
+code (Rcode
+error (	Rerror"4
+PBGuildModifyNameReqCmd
+new_name (	RnewName"C
+PBGuildModifyNameRspCmd
+code (Rcode
+error (	Rerror"f
+PBGuildModifyBadgeReqCmd$
+new_badge_char (	RnewBadgeChar$
+badge_frame_id (RbadgeFrameId"D
+PBGuildModifyBadgeRspCmd
+code (Rcode
+error (	Rerror"3
+PBGuildModifyNoticeReqCmd
+notice (	Rnotice"]
+PBGuildModifyNoticeRspCmd
+code (Rcode
+error (	Rerror
+notice (	Rnotice"?
+PBGuildUpgradeBuildingReqCmd
+building_id (R
+buildingId"º
+PBGuildUpgradeBuildingRspCmd
+code (Rcode
+error (	Rerror
+building_id (R
+buildingId
+	new_level (RnewLevel
+new_exp (RnewExp(
+new_exp_overflow (RnewExpOverflow
+remain_fund (R
+remainFund$
+upgrade_end_ts (RupgradeEndTs*
+upgrade_total_sec	 (RupgradeTotalSec"a
+PBGuildDonateReqCmd
+donate_type (R
+donateType
+tier (Rtier
+cfg_id (RcfgId"É
+PBGuildDonateRspCmd
+code (Rcode
+error (	Rerror
+add_contrib (R
+addContrib
+new_exp (RnewExp(
+new_exp_overflow (RnewExpOverflow
+new_fund (RnewFund(
+new_reserve_fund (RnewReserveFund
+used_cnt (RusedCnt":
+PBGuildClaimMissionReqCmd
+
+mission_id (R	missionId"´
+PBGuildClaimMissionRspCmd
+code (Rcode
+error (	Rerror
+add_contrib (R
+addContrib
+new_fund (RnewFund(
+new_reserve_fund (RnewReserveFund";
+PBGuildRerollMissionReqCmd
+
+slot_index (R	slotIndex"ú
+PBGuildRerollMissionRspCmd
+code (Rcode
+error (	Rerror3
+new_item (2.PBGuildDailyMissionItemRnewItem
+used_reroll (R
+usedReroll"
+PBGuildBossGetRankReqCmd"°
+PBGuildBossGetRankRspCmd
+code (Rcode
+error (	Rerror(
+top3 (2.PBGuildBossRankItemRtop31
+	self_item (2.PBGuildBossRankItemRselfItem"9
+PBGuildShopGetListReqCmd
+
+shelf_type (R	shelfType"≤
+PBGuildShopGetListRspCmd
+code (Rcode
+error (	Rerror
+treasure_lv (R
+treasureLv
+discount_bp (R
+discountBp*
+items (2.PBGuildShopItemViewRitems"C
+PBGuildShopBuyReqCmd
+cfg_id (RcfgId
+count (Rcount"û
+PBGuildShopBuyRspCmd
+code (Rcode
+error (	Rerror
+cfg_id (RcfgId$
+new_bought_cnt (RnewBoughtCnt
+remain_coin (R
+remainCoin"®
+PBGuildInfoSyncCmd&
+info (2.PBGuildSimpleInfoRinfo
+exp (Rexp!
+exp_overflow (RexpOverflow
+fund (Rfund!
+reserve_fund (RreserveFund"X
+PBGuildMemberChangeSyncCmd
+op (Rop*
+member (2.PBGuildMemberDataRmember"@
+PBGuildApplyNotifySyncCmd#
+pending_count (RpendingCount"H
+PBGuildInviteNotifySyncCmd*
+invite (2.PBGuildInviteInfoRinvite"\
+PBGuildKickedSyncCmd
+
+guild_name (	R	guildName%
+cooldown_until (RcooldownUntil"8
+PBGuildDismissedSyncCmd
+
+guild_name (	R	guildName"∞
+PBGuildBuildingUpgradeSyncCmd
+building_id (R
+buildingId
+	new_level (RnewLevel
+op_name (	RopName
+remain_fund (R
+remainFund&
+new_max_members (RnewMaxMembers$
+upgrade_end_ts (RupgradeEndTs*
+upgrade_total_sec (RupgradeTotalSec
+
+assist_cnt (R	assistCnt"X
+PBGuildSetVicePresidentReqCmd
+
+target_uid (R	targetUid
+appoint (Rappoint"I
+PBGuildSetVicePresidentRspCmd
+code (Rcode
+error (	Rerror"Å
+PBGuildModifyJoinSettingReqCmd
+	join_mode (RjoinMode
+	min_level (RminLevel%
+recruit_notice (	RrecruitNotice"´
+PBGuildModifyJoinSettingRspCmd
+code (Rcode
+error (	Rerror
+	join_mode (RjoinMode
+	min_level (RminLevel%
+recruit_notice (	RrecruitNotice"8
+PBGuildClaimWeekChestReqCmd
+award_id (RawardId"b
+PBGuildClaimWeekChestRspCmd
+code (Rcode
+error (	Rerror
+new_mask (RnewMask"5
+PBGuildBatchAnswerApplyReqCmd
+agree (Ragree"n
+PBGuildBatchAnswerApplyRspCmd
+code (Rcode
+error (	Rerror#
+processed_cnt (RprocessedCnt"B
+PBGuildSetSupplyStipendReqCmd!
+stipend_tier (RstipendTier"l
+PBGuildSetSupplyStipendRspCmd
+code (Rcode
+error (	Rerror!
+stipend_tier (RstipendTier"
+PBGuildClaimSupplyReqCmd"´
+PBGuildClaimSupplyRspCmd
+code (Rcode
+error (	Rerror!
+claimed_days (RclaimedDays!
+total_lingbi (RtotalLingbi
+total_boxes (R
+totalBoxes"
+PBGuildClaimTeamAssistReqCmd"©
+PBGuildClaimTeamAssistRspCmd
+code (Rcode
+error (	Rerror
+claimed_cnt (R
+claimedCnt
+
+add_stones (R	addStones
+add_contrib (R
+addContrib"u
+PBGuildAppraisePutReqCmd
+item_cfg_id (R	itemCfgId 
+item_uniq_id (R
+itemUniqId
+bag_pos (RbagPos"s
+PBGuildAppraisePutRspCmd
+code (Rcode
+error (	Rerror-
+item (2.PBGuildAppraiseShelfItemRitem"6
+PBGuildAppraiseHelpReqCmd
+shelf_id (RshelfId"ï
+PBGuildAppraiseHelpRspCmd
+code (Rcode
+error (	Rerror-
+item (2.PBGuildAppraiseShelfItemRitem
+add_contrib (R
+addContrib"R
+PBGuildAppraiseTakeReqCmd
+shelf_id (RshelfId
+withdraw (Rwithdraw"∆
+PBGuildAppraiseTakeRspCmd
+code (Rcode
+error (	Rerror
+
+refund_fee (R	refundFee
+is_fake (RisFake
+final_price (R
+finalPrice&
+real_antique_id (RrealAntiqueId":
+PBGuildDivinationDrawReqCmd
+	is_reroll (RisReroll"›
+PBGuildDivinationDrawRspCmd
+code (Rcode
+error (	Rerror
+
+fortune_id (R	fortuneId
+locked (Rlocked
+	free_used (RfreeUsed
+	paid_used (RpaidUsed#
+resonance_pts (RresonancePts"P
+PBGuildDivinationInteractReqCmd
+
+target_uid (R	targetUid
+op (Rop"≤
+PBGuildDivinationInteractRspCmd
+code (Rcode
+error (	Rerror
+add_contrib (R
+addContrib
+
+add_lingbi (R	addLingbi%
+target_incense (RtargetIncense"L
+%PBGuildDivinationClaimResonanceReqCmd#
+milestone_idx (RmilestoneIdx"l
+%PBGuildDivinationClaimResonanceRspCmd
+code (Rcode
+error (	Rerror
+new_mask (RnewMask*@
+enPBGuildStatus
+eGS_None 
+
+eGS_Normal
+eGS_Destroy*h
+enPBGuildDuty
+eGD_None 
+eGD_President
+	eGD_Elder
+eGD_Disciple
+eGD_VicePresident*é
+enPBGuildRightBit
+eGR_None 
+eGR_Approve
+
+eGR_Invite
+	eGR_Expel
+eGR_UpgradeBuilding
+
+eGR_Notice
+eGR_WarCommand *ë
+enPBGuildBuildingType
+eGB_None 
+eGB_MainHall
+eGB_Treasure
+eGB_JuyiHall
+eGB_AppraisePavilion
+eGB_DivinationPavilion*O
+enPBGuildDonateType
+eDonate_None 
+eDonate_Material
+eDonate_Coin*ì
+enPBGuildRecordType
+eRT_None 
+
+eRT_Create
+eRT_Join
+eRT_Quit
+	eRT_Expel
+eRT_Restore
+eRT_DutyChange
+eRT_Transfer
+eRT_AutoTransfer
+
+eRT_Rename	
+eRT_ChangeBadge
+
+eRT_LevelUp
+
+eRT_Donate
+eRT_Dismiss
+eRT_ForceRename
+eRT_BuildingUpgrade
+eRT_NoticeChange
+eRT_AssistUpgrade
+eRT_JoinSettingChange
+eRT_ReserveDistributebproto3
 Ù
 guild_war.proto"Ò
 PBGuildWarFactionState

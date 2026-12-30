@@ -230,8 +230,6 @@ local STATE_MUTATE_ECON_CMDS = {
     PBGuildClaimMissionReqCmd = true,
     PBGuildClaimWeekChestReqCmd = true,
     PBGuildShopBuyReqCmd = true,
-    PBGuildBossClaimMilestoneReqCmd = true,
-    PBGuildBossEnterSoloReqCmd = true,
     PBGuildWarSignupReqCmd = true,
     -- 好友亲密礼物与邀友同行领奖写背包/货币操作 (持 econ_lock 串行防跨协程回滚错乱与双花)
     PBFriendSendGiftReqCmd = true,
@@ -247,7 +245,6 @@ local STATE_MUTATE_ECON_CMDS = {
     PBGuildDivinationDrawReqCmd = true,
     PBGuildDivinationInteractReqCmd = true,
     PBGuildDivinationClaimResonanceReqCmd = true,
-    PBGuildAssistUpgradeReqCmd = true,
     PBGuildAnswerInviteReqCmd = true,
     PBClaimWeekRotationTierReqCmd = true,
     -- PVPVE 匹配写操作（持 econ_lock 串行防双花/并发换装）

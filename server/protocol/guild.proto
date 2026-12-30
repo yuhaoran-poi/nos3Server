@@ -28,14 +28,14 @@ enum enPBGuildRightBit {
     eGR_WarCommand      = 32;  // Bit5 (1<<5): 二期预留: 三宗战场指挥与军令法宝
 }
 
-// 宗门建筑类型
+// 宗门建筑类型 (V12.6: 1山门大殿 2百宝阁 3聚义堂 4鉴宝斋 5灵签阁)
 enum enPBGuildBuildingType {
-    eGB_None        = 0;
-    eGB_MainHall    = 1;   // 山门大殿 (1..100)
-    eGB_Library     = 2;   // 藏经阁   (1..20)
-    eGB_Treasure    = 3;   // 百宝阁   (1..20)
-    eGB_DemonTower  = 4;   // 镇妖台   (1..20)
-    eGB_SpiritAltar = 5;   // 灵脉祭坛 (1..20)
+    eGB_None               = 0;
+    eGB_MainHall           = 1;   // 山门大殿 (1..20)
+    eGB_Treasure           = 2;   // 百宝阁   (1..20)
+    eGB_JuyiHall           = 3;   // 聚义堂   (1..20)
+    eGB_AppraisePavilion   = 4;   // 鉴宝斋   (1..20)
+    eGB_DivinationPavilion = 5;   // 灵签阁   (1..20)
 }
 
 // 捐献轨道
@@ -282,6 +282,8 @@ message PBGuildInfoDB {
     int32  stipend_settle_day_id                = 47;   // V12.0: 06:00供奉分档与公库预扣结算day_id
     map<int32, int64> badge_frame_expire        = 48;   // V12.0: 限时宗印框(101/102)到期unix时间戳
     int32  war_tier                             = 49;   // 二期三宗战场赛区阶位
+    int32  vice_president_rights                = 50;   // V12.6: 副宗主统一默认权限掩码(Bit0..4)
+    int32  elder_rights                         = 51;   // V12.6: 长老统一默认权限掩码(Bit0..4)
 }
 
 message PBUserGuildSkillData {
@@ -380,10 +382,23 @@ message PBGuildBagDB {
 // //////////// 宗门一期 C2S / S2C 命令 //////////////////////////////////////////
 // //////////////////////////////////////////////////////////////////////////////
 
-message PBGuildCreateGuildReqCmd { string name = 1; string badge_char = 2; }
+message PBGuildCreateGuildReqCmd {
+    string name           = 1;
+    string badge_char     = 2;
+    int32  badge_frame_id = 3;
+    int32  join_mode      = 4;
+    int32  min_level      = 5;
+    string recruit_notice = 6;
+}
 message PBGuildCreateGuildRspCmd { int32 code = 1; string error = 2; PBGuildSimpleInfo info = 3; }
 
-message PBGuildSearchReqCmd { string keyword = 1; int32 page = 2; int32 page_size = 3; }
+message PBGuildSearchReqCmd {
+    string keyword          = 1;
+    int32  page             = 2;
+    int32  page_size        = 3;
+    int32  sort_by          = 4;
+    int32  join_mode_filter = 5;
+}
 message PBGuildSearchRspCmd { int32 code = 1; string error = 2; repeated PBGuildSimpleInfo list = 3; int32 total = 4; }
 
 message PBGuildGetDetailReqCmd {}
@@ -425,6 +440,8 @@ message PBGuildGetDetailRspCmd {
     int32  yesterday_supply_score                        = 35; // V12.0: 昨日供奉积分
     int32  yesterday_supply_grade                        = 36; // V12.0: 昨日供奉等第(0..3)
     int32  today_supply_score                            = 37; // V12.0: 今日已累计明日供奉积分
+    int32  vice_president_rights                         = 38; // V12.6: 副宗主统一默认权限掩码
+    int32  elder_rights                                  = 39; // V12.6: 长老统一默认权限掩码
 }
 
 message PBGuildGetMembersReqCmd { int32 page = 1; int32 page_size = 2; int32 sort_by = 3; }
@@ -454,6 +471,9 @@ message PBGuildSetElderRspCmd { int32 code = 1; string error = 2; }
 message PBGuildSetRightsReqCmd { int64 target_uid = 1; int32 rights_mask = 2; }
 message PBGuildSetRightsRspCmd { int32 code = 1; string error = 2; }
 
+message PBGuildSetDutyRightsReqCmd { int32 duty_id = 1; int32 rights_mask = 2; }
+message PBGuildSetDutyRightsRspCmd { int32 code = 1; string error = 2; int32 duty_id = 3; int32 rights_mask = 4; }
+
 message PBGuildTransferReqCmd { int64 target_uid = 1; }
 message PBGuildTransferRspCmd { int32 code = 1; string error = 2; }
 
@@ -462,9 +482,6 @@ message PBGuildAnswerTransferRspCmd { int32 code = 1; string error = 2; }
 
 message PBGuildExpelReqCmd { int64 target_uid = 1; }
 message PBGuildExpelRspCmd { int32 code = 1; string error = 2; }
-
-message PBGuildRestoreReqCmd { int64 target_uid = 1; }
-message PBGuildRestoreRspCmd { int32 code = 1; string error = 2; }
 
 message PBGuildQuitReqCmd {}
 message PBGuildQuitRspCmd { int32 code = 1; string error = 2; }
@@ -494,9 +511,6 @@ message PBGuildUpgradeBuildingRspCmd {
     int32 upgrade_total_sec = 9;  // V9.0: 建造总耗时秒
 }
 
-message PBGuildSetPriorityBuildingReqCmd { int32 building_id = 1; }
-message PBGuildSetPriorityBuildingRspCmd { int32 code = 1; string error = 2; int32 priority_building_id = 3; }
-
 message PBGuildDonateReqCmd { int32 donate_type = 1; int32 tier = 2; int32 cfg_id = 3; }
 message PBGuildDonateRspCmd {
     int32 code             = 1;
@@ -515,17 +529,8 @@ message PBGuildClaimMissionRspCmd { int32 code = 1; string error = 2; int32 add_
 message PBGuildRerollMissionReqCmd { int32 slot_index = 1; }
 message PBGuildRerollMissionRspCmd { int32 code = 1; string error = 2; PBGuildDailyMissionItem new_item = 3; int32 used_reroll = 4; }
 
-message PBGuildUpgradeSkillReqCmd { int32 skill_id = 1; }
-message PBGuildUpgradeSkillRspCmd { int32 code = 1; string error = 2; int32 skill_id = 3; int32 new_level = 4; int64 remain_contrib = 5; }
-
 message PBGuildBossGetRankReqCmd {}
 message PBGuildBossGetRankRspCmd { int32 code = 1; string error = 2; repeated PBGuildBossRankItem top3 = 3; PBGuildBossRankItem self_item = 4; }
-
-message PBGuildBossEnterSoloReqCmd {}
-message PBGuildBossEnterSoloRspCmd { int32 code = 1; int64 roomid = 2; string error = 3; }
-
-message PBGuildBossClaimMilestoneReqCmd { int32 milestone_id = 1; }
-message PBGuildBossClaimMilestoneRspCmd { int32 code = 1; string error = 2; int32 new_mask = 3; }
 
 message PBGuildShopGetListReqCmd { int32 shelf_type = 1; } // 1常驻 2二期战功
 message PBGuildShopGetListRspCmd {
@@ -563,16 +568,6 @@ message PBGuildSetVicePresidentRspCmd { int32 code = 1; string error = 2; }
 
 message PBGuildModifyJoinSettingReqCmd { int32 join_mode = 1; int32 min_level = 2; string recruit_notice = 3; }
 message PBGuildModifyJoinSettingRspCmd { int32 code = 1; string error = 2; int32 join_mode = 3; int32 min_level = 4; string recruit_notice = 5; }
-
-message PBGuildAssistUpgradeReqCmd {}
-message PBGuildAssistUpgradeRspCmd {
-    int32 code               = 1;
-    string error             = 2;
-    int64 new_upgrade_end_ts = 3;
-    int32 assist_cnt         = 4;
-    bool  finished           = 5;
-    int32 new_level          = 6;
-}
 
 message PBGuildClaimWeekChestReqCmd { int32 award_id = 1; }
 message PBGuildClaimWeekChestRspCmd { int32 code = 1; string error = 2; int32 new_mask = 3; }

@@ -4605,7 +4605,7 @@ G
 *ÿ
 
 *ÿ"#bproto3
-Ö+
+ë+
 common.protoghost.proto"“
 PBMessagePack
 net_id (RnetId
@@ -4676,7 +4676,7 @@ surplusCnt
 Buff_RoleExpPct	
 Buff_DeathLoss
 
-Buff_EvacLossJ×
+Buff_EvacLossJì
   X
 
   
@@ -4831,7 +4831,7 @@ u
 	&)+
 4
 
-'("' [PVPVE] uid->é€»è¾‘å°é˜Ÿç¼–å·(1..4)
+'("' [PVPVE] uid->é€»è¾‘å°é˜Ÿç¼–å·(1..6)
 
 
 
@@ -4852,8 +4852,8 @@ u
 (
 
 (
-Z
-)2"M [PVPVE] uid->ä¹¾å¤åŒ£å®‰å…¨ç®±æœ€å¤§è´Ÿé‡(ä¸‡åˆ†ä½: 50000/150000/320000)
+o
+)2"b [PVPVE] uid->ä¹¾å¤åŒ£å®‰å…¨ç®±æœ€å¤§è´Ÿé‡(ä¸‡åˆ†ä½: 100000/250000/450000ï¼Œå¯¹åº”10/25/45æ–¤)
 
 
 )
@@ -8850,7 +8850,7 @@ B
 ,«
 
 ,«"#bproto3
-â
+˜
 grade.proto"¤
 PBGradeData
 grade_id (RgradeId&
@@ -8900,7 +8900,7 @@ now_sys_ts (RnowSysTs>
 error (	Rerror
 uid (Ruid+
 
-grade_data (2.PBGradeDataR	gradeDataJŸ
+grade_data (2.PBGradeDataR	gradeDataJÕ
   C
 
   
@@ -9041,8 +9041,8 @@ grade_data (2.PBGradeDataR	gradeDataJŸ
 ! +
 
 !23
-F
-"<"9 PVPVE ç‹¬ç«‹æ®µä½ï¼ˆåŒåœºå…±ç”¨ï¼Œç‰©ç†éš”ç¦» PVEï¼‰
+V
+"<"I [DEPRECATED] å·²ä¸ä¸»æ®µä½ grade_infos åˆä¸€ï¼ŒæœåŠ¡ç«¯ä¸å†å†™å…¥
 
 
 "
@@ -9141,8 +9141,8 @@ F
 9 
 
 9*+
-#
-:" 0=PVEä¸»çº¿, 1=PVPVE
+I
+:"< [DEPRECATED] å·²åˆä¸€ä¸»æ®µä½ï¼ŒæœåŠ¡ç«¯å¿½ç•¥è¯¥å­—æ®µ
 
 
 :
@@ -11015,7 +11015,7 @@ unlock_idx (R	unlockIdx"
 u
 
 u"#bproto3
-ıı
+Õš
 
 user.protocommon.proto
 item.proto	bag.proto
@@ -11358,7 +11358,39 @@ open_count (R	openCount"¶
 battle_report_infos (25.PBGetBattleReportSimpleRspCmd.BattleReportInfosEntryRbattleReportInfosD
 BattleReportInfosEntry
 key (Rkey
-value (	Rvalue:8"Ã
+value (	Rvalue:8"ò
+PBBattleTeamMemberBrief
+uid (Ruid
+	report_id (RreportId
+status (Rstatus
+	nick_name (	RnickName
+	head_icon (RheadIcon
+
+head_frame (R	headFrame
+level (Rlevel
+guild_id (RguildId
+
+guild_name	 (	R	guildName/
+guild_badge_frame_id
+ (RguildBadgeFrameId
+role_id (RroleId
+
+brief_json (	R	briefJson"õ
+PBBattleReportListItem
+	report_id (RreportId
+match_id (RmatchId
+squad_id (RsquadId,
+expected_team_size (RexpectedTeamSize
+
+chapter_id (R	chapterId
+
+difficulty (R
+difficulty
+	season_id (RseasonId
+start_ts (RstartTs&
+self_brief_json	 (	RselfBriefJson;
+team_members
+ (2.PBBattleTeamMemberBriefRteamMembers"Ã
 PBGetBattleReportDetailReqCmd
 uid (Ruid
 	start_idx (RstartIdx
@@ -11368,15 +11400,28 @@ chapter_id (R	chapterId
 
 difficulty (R
 difficulty
-	season_id (RseasonId"ˆ
+	season_id (RseasonId"ş
 PBGetBattleReportDetailRspCmd
 code (Rcode
 error (	Rerror
 uid (Ruide
-battle_report_infos (25.PBGetBattleReportDetailRspCmd.BattleReportInfosEntryRbattleReportInfosD
+battle_report_infos (25.PBGetBattleReportDetailRspCmd.BattleReportInfosEntryRbattleReportInfos6
+
+list_items (2.PBBattleReportListItemR	listItems
+total_count (R
+totalCount
+	win_count (RwinCountD
 BattleReportInfosEntry
 key (Rkey
-value (	Rvalue:8"e
+value (	Rvalue:8":
+PBGetBattleReportByIdReqCmd
+	report_id (RreportId"…
+PBGetBattleReportByIdRspCmd
+code (Rcode
+error (	Rerror
+	report_id (RreportId
+report_data (	R
+reportData"e
 PBClientStrongRepairReqCmd
 uid (Ruid#
 repair_uniqid (RrepairUniqid
@@ -11394,8 +11439,8 @@ difficulty
 code (Rcode
 error (	Rerror!
 test_bag (2.PBBagRtestBag(
-	test_item (2.PBItemDataRtestItemJÔ¯
-  ¡
+	test_item (2.PBItemDataRtestItemJ…Ä
+  Ò
 
   
 	
@@ -13873,5833 +13918,520 @@ P
 1î 3
 
 1î:;
-@
-2ò ú2 æŒ‰å¼€å§‹æ—¶é—´å€’åºæŸ¥è¯¢è‡ªå·±çš„è¯¦ç»†æˆ˜æŠ¥
+i
+2ò €[ å†å²æˆ˜ç»©é˜Ÿä¼æˆå‘˜æ‘˜è¦ï¼ˆè´¦æˆ·å¤´åƒ/å¤´åƒæ¡†/å®—é—¨å¾½ç« æ¡† + è½»é‡çŠ¶æ€ï¼‰
 
 
-2ò%
+2ò
 
-2 ô
+2 ô(
 
 2 ô
 
-2 ô
+2 ô
 
-2 ô
-
-2õ
+2 ô&'
+!
+2õ(" æœªç»“ç®—æ—¶ä¸º 0
+
 
 2õ
 
-2õ
+2õ
 
-2õ
-
-2ö
+2õ&'
+5
+2ö("' 0=å¯¹å±€ä¸­, 1=å·²æ‰çº¿, 2=å·²ç»“ç®—
+
 
 2ö
 
-2ö
+2ö
 
-2ö
-b
-2÷$"T ç­›é€‰ç« èŠ‚: ä¼ åŒºé—´å†…ä»»æ„idæŒ‰åƒæ®µæŸ¥(1-1000/1001-2000...), 0 = ä¸ç­›é€‰
+2ö&'
+
+2÷(
 
+2÷
 
-2÷
+2÷
 
-2÷
-
-2÷"#
--
-2ø$" ç­›é€‰éš¾åº¦id, 0 = ä¸ç­›é€‰
-
+2÷&'
+
+2ø(
 
 2ø
 
-2ø
+2ø
 
-2ø"#
--
-2ù" ç­›é€‰èµ›å­£id, 0 = ä¸ç­›é€‰
-
+2ø&'
+
+2ù(
 
 2ù
 
-2ù
+2ù
 
-2ù
+2ù&'
 
-3ü ‚
-
-3ü%
-:
-3 ş", æœåŠ¡å™¨éªŒè¯è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
+2ú(
 
+2ú
 
-3 ş
+2ú
 
-3 ş
-
-3 ş
-
-3ÿ" é”™è¯¯ä¿¡æ¯
-
-
-3ÿ
-
-
-3ÿ
-
-3ÿ
-
-3€
-
-3€
-
-3€
-
-3€
-
-3<
-
-3
-
-3 3
-
-3:;
-0
-4… Š" å®¢æˆ·ç«¯è¯·æ±‚--åšå›ºå€¼ç»´ä¿®
-
-
-4…"
-
-4 ‡,
-
-4 ‡
-
-4 ‡
-
-4 ‡*+
-*
-4ˆ$" è¦ä¿®å¤çš„è£…å¤‡å”¯ä¸€id
-
-
-4ˆ
-
-4ˆ
-
-4ˆ"#
-(
-4‰," è£…å¤‡æ‰€åœ¨çš„æ ¼å­å·
-
-
-4‰
-
-4‰
-
-4‰*+
-
-5Œ “
-
-5Œ"
-:
-5 $", æœåŠ¡å™¨éªŒè¯è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
-
-
-5 
-
-5 
-
-5 "#
-
-5" é”™è¯¯ä¿¡æ¯
-
-
-5
-
-
-5
-
-5
-
-5,
-
-5
-
-5
-
-5*+
-
-5‘$
-
-5‘
-
-5‘
-
-5‘"#
-(
-5’," è£…å¤‡æ‰€åœ¨çš„æ ¼å­å·
-
-
-5’
-
-5’
-
-5’*+
-
-6• ™
-
-6•
-
-6 —
-
-6 —
-
-6 —
-
-6 —
-
-6˜$
-
-6˜
-
-6˜
-
-6˜"#
-
-7› ¡
-
-7›
-:
-7 $", æœåŠ¡å™¨éªŒè¯è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
-
-
-7 
-
-7 
-
-7 "#
-
-7" é”™è¯¯ä¿¡æ¯
-
-
-7
-
-
-7
-
-7
-
-7Ÿ
-
-7Ÿ
-
-7Ÿ
-
-7Ÿ
-
-7 $
-
-7 
-
-7 
-
-7 "#bproto3
-œµ
-guild.proto
-item.proto"±
-PBGuildSimpleInfo
-guild_id (RguildId
-show_uid (RshowUid
-name (	Rname
-
-badge_char (	R	badgeChar
-level (Rlevel!
-member_count (RmemberCount(
-member_max_count (RmemberMaxCount!
-online_count (RonlineCount'
-week_activeness	 (RweekActiveness&
-week_active_num
- (RweekActiveNum%
-president_name (	RpresidentName
-status (Rstatus
-notice (	Rnotice
-	join_mode (RjoinMode
-	min_level (RminLevel$
-badge_frame_id (RbadgeFrameId%
-recruit_notice (	RrecruitNotice"ƒ
-PBGuildMemberData
-uid (Ruid
-nickname (	Rnickname#
-account_level (RaccountLevel
-duty_id (RdutyId
-duty_rights (R
-dutyRights&
-duty_appoint_ts (RdutyAppointTs
-join_ts (RjoinTs"
-last_login_ts (RlastLoginTs
-online	 (Ronline'
-week_contribute
- (RweekContribute(
-daily_expel_used (RdailyExpelUsed*
-daily_expel_reset (RdailyExpelReset)
-total_contribute (RtotalContribute
-	head_icon (RheadIcon
-
-head_frame (R	headFrame"
-PBGuildApplyInfo
-uid (Ruid
-nickname (	Rnickname#
-account_level (RaccountLevel
-apply_ts (RapplyTs
-	expire_ts (RexpireTs"¦
-PBGuildInviteInfo
-guild_id (RguildId
-show_uid (RshowUid
-
-guild_name (	R	guildName
-
-badge_char (	R	badgeChar
-guild_level (R
-guildLevel
-inviter_uid (R
-inviterUid!
-inviter_name (	RinviterName
-	invite_ts (RinviteTs
-	expire_ts	 (RexpireTs"€
-PBGuildRemovedRestoreInfo
-uid (Ruid
-nickname (	Rnickname
-
-removed_ts (R	removedTs
-	expire_ts (RexpireTs*
-prev_week_contrib (RprevWeekContrib+
-prev_week_boss_dmg (RprevWeekBossDmg 
-prev_week_id (R
-prevWeekId"o
-PBGuildTransferPending
-
-target_uid (R	targetUid
-start_ts (RstartTs
-	expire_ts (RexpireTs"ß
-PBGuildBossWeekState
-week_id (RweekId"
-elem_affix_id (RelemAffixId$
-combo_affix_id (RcomboAffixId*
-guild_week_breaks (RguildWeekBreaks(
-guild_week_score (RguildWeekScoreM
-week_join_uids (2'.PBGuildBossWeekState.WeekJoinUidsEntryRweekJoinUids?
-WeekJoinUidsEntry
-key (Rkey
-value (Rvalue:8"£
-PBGuildShopItemView
-cfg_id (RcfgId
-
-real_price (R	realPrice
-
-bought_cnt (R	boughtCnt
-	max_quota (RmaxQuota
-unlocked (Runlocked"ù
-PBGuildInfoDB
-guild_id (RguildId
-show_uid (RshowUid
-name (	Rname
-
-badge_char (	R	badgeChar
-level (Rlevel
-exp (Rexp
-fund (Rfund#
-president_uid (RpresidentUid
-build_ts	 (RbuildTs
-status
- (Rstatus
-week_id (RweekId'
-week_activeness (RweekActivenessL
-week_active_uids (2".PBGuildInfoDB.WeekActiveUidsEntryRweekActiveUids5
-members (2.PBGuildInfoDB.MembersEntryRmembers0
-
-apply_list (2.PBGuildApplyInfoR	applyList=
-restore_list (2.PBGuildRemovedRestoreInfoRrestoreList1
-last_badge_modify_day (RlastBadgeModifyDay1
-last_transfer_week_id (RlastTransferWeekIdB
-pending_transfer (2.PBGuildTransferPendingRpendingTransfer!
-exp_overflow (RexpOverflow
-notice (	Rnotice;
-	buildings (2.PBGuildInfoDB.BuildingsEntryR	buildings2
-	boss_week (2.PBGuildBossWeekStateRbossWeek!
-reserve_fund (RreserveFund0
-priority_building_id (RpriorityBuildingId$
-member_max_num (RmemberMaxNum
-	join_mode (RjoinMode
-	min_level (RminLevel$
-badge_frame_id (RbadgeFrameId2
-unlocked_badge_frames (RunlockedBadgeFrames2
-upgrading_building_id (RupgradingBuildingId$
-upgrade_end_ts  (RupgradeEndTs*
-upgrade_total_sec! (RupgradeTotalSec.
-upgrade_assist_uids" (RupgradeAssistUids-
-daily_donate_cat_id# (RdailyDonateCatId-
-daily_donate_day_id$ (RdailyDonateDayId,
-donate_cycle_order% (RdonateCycleOrder%
-recruit_notice& (	RrecruitNotice.
-supply_stipend_tier' (RsupplyStipendTier*
-divination_day_id( (RdivinationDayId8
-divination_resonance_pts) (RdivinationResonancePtsA
-WeekActiveUidsEntry
-key (Rkey
-value (Rvalue:8N
-MembersEntry
-key (Rkey(
-value (2.PBGuildMemberDataRvalue:8<
-BuildingsEntry
-key (Rkey
-value (Rvalue:8"¡
-PBUserGuildSkillDataI
-skill_levels (2&.PBUserGuildSkillData.SkillLevelsEntryRskillLevels>
-SkillLevelsEntry
-key (Rkey
-value (Rvalue:8"Š
-PBGuildDailyMissionItem
-
-mission_id (R	missionId
-	cur_value (RcurValue
-
-target_val (R	targetVal
-state (Rstate"Æ
-PBUserGuildExtDB
-uid (Ruid4
-
-skill_data (2.PBUserGuildSkillDataR	skillData-
-last_daily_reset_ts (RlastDailyResetTs$
-donate_mat_cnt (RdonateMatCnt&
-donate_coin_cnt (RdonateCoinCnt,
-boss_entered_today (RbossEnteredToday1
-boss_best_score_today (RbossBestScoreToday.
-join_cooldown_until (RjoinCooldownUntil 
-week_bind_id	 (R
-weekBindId+
-week_bind_guild_id
- (RweekBindGuildId,
-invites (2.PBGuildInviteInfoRinvites?
-daily_missions (2.PBGuildDailyMissionItemRdailyMissions*
-daily_reroll_used (RdailyRerollUsed.
-boss_milestone_mask (RbossMilestoneMask/
-last_weekly_reset_ts (RlastWeeklyResetTsI
-shop_daily_buy (2#.PBUserGuildExtDB.ShopDailyBuyEntryRshopDailyBuyL
-shop_weekly_buy (2$.PBUserGuildExtDB.ShopWeeklyBuyEntryRshopWeeklyBuyO
-shop_forever_buy (2%.PBUserGuildExtDB.ShopForeverBuyEntryRshopForeverBuy.
-boss_attempts_today (RbossAttemptsToday5
-boss_claimed_tier_today (RbossClaimedTierToday3
-boss_best_breaks_today (RbossBestBreaksToday1
-boss_joined_this_week (RbossJoinedThisWeek0
-week_personal_active (RweekPersonalActive&
-week_chest_mask (RweekChestMask3
-daily_exp_contrib_used (RdailyExpContribUsed1
-team_assist_cnt_today (RteamAssistCntToday0
-divination_free_used (RdivinationFreeUsed0
-divination_paid_used (RdivinationPaidUsed:
-divination_resonance_mask (RdivinationResonanceMask0
-supply_claimed_today (RsupplyClaimedToday?
-ShopDailyBuyEntry
-key (Rkey
-value (Rvalue:8@
-ShopWeeklyBuyEntry
-key (Rkey
-value (Rvalue:8A
-ShopForeverBuyEntry
-key (Rkey
-value (Rvalue:8"é
-PBGuildBossRankItem
-rank (Rrank
-guild_id (RguildId
-show_uid (RshowUid
-name (	Rname
-
-badge_char (	R	badgeChar
-total_score (R
-totalScore
-join_num (RjoinNum
-reach_ts (RreachTs"
-PBGuildRecordInfo
-record_type (R
-recordType
-op_uid (RopUid
-op_name (	RopName
-
-target_uid (R	targetUid
-target_name (	R
-targetName
-param1 (Rparam1
-param2 (Rparam2
-detail (	Rdetail
-record_time	 (R
-recordTime"a
-PBGuildRecordDB
-guild_id (RguildId3
-record_list (2.PBGuildRecordInfoR
-recordList"V
-PBGuildShopDB
-guild_id (RguildId*
-last_refresh_time (RlastRefreshTime"Z
-PBGuildBagDB
-guild_id (RguildId/
-bag_item_list (2.PBItemDataRbagItemList"M
-PBGuildCreateGuildReqCmd
-name (	Rname
-
-badge_char (	R	badgeChar"l
-PBGuildCreateGuildRspCmd
-code (Rcode
-error (	Rerror&
-info (2.PBGuildSimpleInfoRinfo"`
-PBGuildSearchReqCmd
-keyword (	Rkeyword
-page (Rpage
-	page_size (RpageSize"}
-PBGuildSearchRspCmd
-code (Rcode
-error (	Rerror&
-list (2.PBGuildSimpleInfoRlist
-total (Rtotal"
-PBGuildGetDetailReqCmd"º
-
-PBGuildGetDetailRspCmd
-code (Rcode
-error (	Rerror&
-info (2.PBGuildSimpleInfoRinfo
-exp (Rexp!
-exp_overflow (RexpOverflow
-fund (Rfund!
-reserve_fund (RreserveFundD
-	buildings (2&.PBGuildGetDetailRspCmd.BuildingsEntryR	buildings0
-priority_building_id	 (RpriorityBuildingId2
-	boss_week
- (2.PBGuildBossWeekStateRbossWeek
-my_duty (RmyDuty
-	my_rights (RmyRights,
-self_ext (2.PBUserGuildExtDBRselfExt
-	week_rank (RweekRank&
-week_boss_score (RweekBossScore"
-next_rank_gap (RnextRankGapB
-pending_transfer (2.PBGuildTransferPendingRpendingTransfer2
-upgrading_building_id (RupgradingBuildingId$
-upgrade_end_ts (RupgradeEndTs*
-upgrade_total_sec (RupgradeTotalSec,
-upgrade_assist_cnt (RupgradeAssistCnt2
-self_assisted_upgrade (RselfAssistedUpgrade-
-daily_donate_cat_id (RdailyDonateCatId2
-unlocked_badge_frames (RunlockedBadgeFrames%
-recruit_notice (	RrecruitNotice.
-supply_stipend_tier (RsupplyStipendTier8
-divination_resonance_pts (RdivinationResonancePtsD
-appraise_shelves (2.PBGuildAppraiseShelfItemRappraiseShelvesE
-divination_board (2.PBGuildDivinationBoardRowRdivinationBoard<
-BuildingsEntry
-key (Rkey
-value (Rvalue:8"c
-PBGuildGetMembersReqCmd
-page (Rpage
-	page_size (RpageSize
-sort_by (RsortBy"
-PBGuildGetMembersRspCmd
-code (Rcode
-error (	Rerror&
-list (2.PBGuildMemberDataRlist
-total (Rtotal"
-PBGuildGetApplyListReqCmd"l
-PBGuildGetApplyListRspCmd
-code (Rcode
-error (	Rerror%
-list (2.PBGuildApplyInfoRlist"J
-PBGuildGetRecordsReqCmd
-page (Rpage
-	page_size (RpageSize"
-PBGuildGetRecordsRspCmd
-code (Rcode
-error (	Rerror&
-list (2.PBGuildRecordInfoRlist
-total (Rtotal"3
-PBGuildApplyJoinReqCmd
-guild_id (RguildId"B
-PBGuildApplyJoinRspCmd
-code (Rcode
-error (	Rerror"O
-PBGuildAnswerApplyReqCmd
-
-target_uid (R	targetUid
-agree (Ragree"D
-PBGuildAnswerApplyRspCmd
-code (Rcode
-error (	Rerror"4
-PBGuildInviteReqCmd
-
-target_uid (R	targetUid"?
-PBGuildInviteRspCmd
-code (Rcode
-error (	Rerror"N
-PBGuildAnswerInviteReqCmd
-guild_id (RguildId
-accept (Raccept"E
-PBGuildAnswerInviteRspCmd
-code (Rcode
-error (	Rerror"P
-PBGuildSetElderReqCmd
-
-target_uid (R	targetUid
-appoint (Rappoint"A
-PBGuildSetElderRspCmd
-code (Rcode
-error (	Rerror"X
-PBGuildSetRightsReqCmd
-
-target_uid (R	targetUid
-rights_mask (R
-rightsMask"B
-PBGuildSetRightsRspCmd
-code (Rcode
-error (	Rerror"6
-PBGuildTransferReqCmd
-
-target_uid (R	targetUid"A
-PBGuildTransferRspCmd
-code (Rcode
-error (	Rerror"5
-PBGuildAnswerTransferReqCmd
-accept (Raccept"G
-PBGuildAnswerTransferRspCmd
-code (Rcode
-error (	Rerror"3
-PBGuildExpelReqCmd
-
-target_uid (R	targetUid">
-PBGuildExpelRspCmd
-code (Rcode
-error (	Rerror"5
-PBGuildRestoreReqCmd
-
-target_uid (R	targetUid"@
-PBGuildRestoreRspCmd
-code (Rcode
-error (	Rerror"
-PBGuildQuitReqCmd"=
-PBGuildQuitRspCmd
-code (Rcode
-error (	Rerror"9
-PBGuildDismissReqCmd!
-confirm_name (	RconfirmName"@
-PBGuildDismissRspCmd
-code (Rcode
-error (	Rerror"4
-PBGuildModifyNameReqCmd
-new_name (	RnewName"C
-PBGuildModifyNameRspCmd
-code (Rcode
-error (	Rerror"f
-PBGuildModifyBadgeReqCmd$
-new_badge_char (	RnewBadgeChar$
-badge_frame_id (RbadgeFrameId"D
-PBGuildModifyBadgeRspCmd
-code (Rcode
-error (	Rerror"3
-PBGuildModifyNoticeReqCmd
-notice (	Rnotice"]
-PBGuildModifyNoticeRspCmd
-code (Rcode
-error (	Rerror
-notice (	Rnotice"?
-PBGuildUpgradeBuildingReqCmd
-building_id (R
-buildingId"¼
-PBGuildUpgradeBuildingRspCmd
-code (Rcode
-error (	Rerror
-building_id (R
-buildingId
-	new_level (RnewLevel
-new_exp (RnewExp(
-new_exp_overflow (RnewExpOverflow
-remain_fund (R
-remainFund$
-upgrade_end_ts (RupgradeEndTs*
-upgrade_total_sec	 (RupgradeTotalSec"C
- PBGuildSetPriorityBuildingReqCmd
-building_id (R
-buildingId"~
- PBGuildSetPriorityBuildingRspCmd
-code (Rcode
-error (	Rerror0
-priority_building_id (RpriorityBuildingId"a
-PBGuildDonateReqCmd
-donate_type (R
-donateType
-tier (Rtier
-cfg_id (RcfgId"ƒ
-PBGuildDonateRspCmd
-code (Rcode
-error (	Rerror
-add_contrib (R
-addContrib
-new_exp (RnewExp(
-new_exp_overflow (RnewExpOverflow
-new_fund (RnewFund(
-new_reserve_fund (RnewReserveFund
-used_cnt (RusedCnt":
-PBGuildClaimMissionReqCmd
-
-mission_id (R	missionId"«
-PBGuildClaimMissionRspCmd
-code (Rcode
-error (	Rerror
-add_contrib (R
-addContrib
-new_fund (RnewFund(
-new_reserve_fund (RnewReserveFund";
-PBGuildRerollMissionReqCmd
-
-slot_index (R	slotIndex"œ
-PBGuildRerollMissionRspCmd
-code (Rcode
-error (	Rerror3
-new_item (2.PBGuildDailyMissionItemRnewItem
-used_reroll (R
-usedReroll"6
-PBGuildUpgradeSkillReqCmd
-skill_id (RskillId"¤
-PBGuildUpgradeSkillRspCmd
-code (Rcode
-error (	Rerror
-skill_id (RskillId
-	new_level (RnewLevel%
-remain_contrib (RremainContrib"
-PBGuildBossGetRankReqCmd"¡
-PBGuildBossGetRankRspCmd
-code (Rcode
-error (	Rerror(
-top3 (2.PBGuildBossRankItemRtop31
-	self_item (2.PBGuildBossRankItemRselfItem"
-PBGuildBossEnterSoloReqCmd"^
-PBGuildBossEnterSoloRspCmd
-code (Rcode
-roomid (Rroomid
-error (	Rerror"D
-PBGuildBossClaimMilestoneReqCmd!
-milestone_id (RmilestoneId"f
-PBGuildBossClaimMilestoneRspCmd
-code (Rcode
-error (	Rerror
-new_mask (RnewMask"9
-PBGuildShopGetListReqCmd
-
-shelf_type (R	shelfType"²
-PBGuildShopGetListRspCmd
-code (Rcode
-error (	Rerror
-treasure_lv (R
-treasureLv
-discount_bp (R
-discountBp*
-items (2.PBGuildShopItemViewRitems"C
-PBGuildShopBuyReqCmd
-cfg_id (RcfgId
-count (Rcount"
-PBGuildShopBuyRspCmd
-code (Rcode
-error (	Rerror
-cfg_id (RcfgId$
-new_bought_cnt (RnewBoughtCnt
-remain_coin (R
-remainCoin"¨
-PBGuildInfoSyncCmd&
-info (2.PBGuildSimpleInfoRinfo
-exp (Rexp!
-exp_overflow (RexpOverflow
-fund (Rfund!
-reserve_fund (RreserveFund"X
-PBGuildMemberChangeSyncCmd
-op (Rop*
-member (2.PBGuildMemberDataRmember"@
-PBGuildApplyNotifySyncCmd#
-pending_count (RpendingCount"H
-PBGuildInviteNotifySyncCmd*
-invite (2.PBGuildInviteInfoRinvite"\
-PBGuildKickedSyncCmd
-
-guild_name (	R	guildName%
-cooldown_until (RcooldownUntil"8
-PBGuildDismissedSyncCmd
-
-guild_name (	R	guildName"°
-PBGuildBuildingUpgradeSyncCmd
-building_id (R
-buildingId
-	new_level (RnewLevel
-op_name (	RopName
-remain_fund (R
-remainFund&
-new_max_members (RnewMaxMembers$
-upgrade_end_ts (RupgradeEndTs*
-upgrade_total_sec (RupgradeTotalSec
-
-assist_cnt (R	assistCnt"X
-PBGuildSetVicePresidentReqCmd
-
-target_uid (R	targetUid
-appoint (Rappoint"I
-PBGuildSetVicePresidentRspCmd
-code (Rcode
-error (	Rerror"
-PBGuildModifyJoinSettingReqCmd
-	join_mode (RjoinMode
-	min_level (RminLevel%
-recruit_notice (	RrecruitNotice"«
-PBGuildModifyJoinSettingRspCmd
-code (Rcode
-error (	Rerror
-	join_mode (RjoinMode
-	min_level (RminLevel%
-recruit_notice (	RrecruitNotice"
-PBGuildAssistUpgradeReqCmd"Ë
-PBGuildAssistUpgradeRspCmd
-code (Rcode
-error (	Rerror+
-new_upgrade_end_ts (RnewUpgradeEndTs
-
-assist_cnt (R	assistCnt
-finished (Rfinished
-	new_level (RnewLevel"8
-PBGuildClaimWeekChestReqCmd
-award_id (RawardId"b
-PBGuildClaimWeekChestRspCmd
-code (Rcode
-error (	Rerror
-new_mask (RnewMask"5
-PBGuildBatchAnswerApplyReqCmd
-agree (Ragree"n
-PBGuildBatchAnswerApplyRspCmd
-code (Rcode
-error (	Rerror#
-processed_cnt (RprocessedCnt"B
-PBGuildSetSupplyStipendReqCmd!
-stipend_tier (RstipendTier"l
-PBGuildSetSupplyStipendRspCmd
-code (Rcode
-error (	Rerror!
-stipend_tier (RstipendTier"
-PBGuildClaimSupplyReqCmd"«
-PBGuildClaimSupplyRspCmd
-code (Rcode
-error (	Rerror!
-claimed_days (RclaimedDays!
-total_lingbi (RtotalLingbi
-total_boxes (R
-totalBoxes"
-PBGuildClaimTeamAssistReqCmd"©
-PBGuildClaimTeamAssistRspCmd
-code (Rcode
-error (	Rerror
-claimed_cnt (R
-claimedCnt
-
-add_stones (R	addStones
-add_contrib (R
-addContrib"æ
-PBGuildAppraiseShelfItem
-shelf_id (RshelfId
-	owner_uid (RownerUid
-
-owner_name (	R	ownerName
-item_cfg_id (R	itemCfgId 
-item_uniq_id (R
-itemUniqId
-
-remain_num (R	remainNum
-prepaid_fee (R
-prepaidFee
-status (Rstatus
-is_fake	 (RisFake
-helper_name
- (	R
-helperName
-final_price (R
-finalPrice"u
-PBGuildAppraisePutReqCmd
-item_cfg_id (R	itemCfgId 
-item_uniq_id (R
-itemUniqId
-bag_pos (RbagPos"s
-PBGuildAppraisePutRspCmd
-code (Rcode
-error (	Rerror-
-item (2.PBGuildAppraiseShelfItemRitem"6
-PBGuildAppraiseHelpReqCmd
-shelf_id (RshelfId"•
-PBGuildAppraiseHelpRspCmd
-code (Rcode
-error (	Rerror-
-item (2.PBGuildAppraiseShelfItemRitem
-add_contrib (R
-addContrib"R
-PBGuildAppraiseTakeReqCmd
-shelf_id (RshelfId
-withdraw (Rwithdraw"d
-PBGuildAppraiseTakeRspCmd
-code (Rcode
-error (	Rerror
-
-refund_fee (R	refundFee"ß
-PBGuildDivinationBoardRow
-uid (Ruid
-name (	Rname
-
-fortune_id (R	fortuneId#
-incense_likes (RincenseLikes*
-peace_incense_cnt (RpeaceIncenseCnt
-acted (Racted
-linked (Rlinked":
-PBGuildDivinationDrawReqCmd
-	is_reroll (RisReroll"İ
-PBGuildDivinationDrawRspCmd
-code (Rcode
-error (	Rerror
-
-fortune_id (R	fortuneId
-locked (Rlocked
-	free_used (RfreeUsed
-	paid_used (RpaidUsed#
-resonance_pts (RresonancePts"P
-PBGuildDivinationInteractReqCmd
-
-target_uid (R	targetUid
-op (Rop"²
-PBGuildDivinationInteractRspCmd
-code (Rcode
-error (	Rerror
-add_contrib (R
-addContrib
-
-add_lingbi (R	addLingbi%
-target_incense (RtargetIncense"L
-%PBGuildDivinationClaimResonanceReqCmd#
-milestone_idx (RmilestoneIdx"l
-%PBGuildDivinationClaimResonanceRspCmd
-code (Rcode
-error (	Rerror
-new_mask (RnewMask*@
-enPBGuildStatus
-eGS_None 
-
-eGS_Normal
-eGS_Destroy*h
-enPBGuildDuty
-eGD_None 
-eGD_President
-	eGD_Elder
-eGD_Disciple
-eGD_VicePresident*
-enPBGuildRightBit
-eGR_None 
-eGR_Approve
-
-eGR_Invite
-	eGR_Expel
-eGR_UpgradeBuilding
-
-eGR_Notice
-eGR_WarCommand *ƒ
-enPBGuildBuildingType
-eGB_None 
-eGB_MainHall
-eGB_Library
-eGB_Treasure
-eGB_DemonTower
-eGB_SpiritAltar*O
-enPBGuildDonateType
-eDonate_None 
-eDonate_Material
-eDonate_Coin*“
-enPBGuildRecordType
-eRT_None 
-
-eRT_Create
-eRT_Join
-eRT_Quit
-	eRT_Expel
-eRT_Restore
-eRT_DutyChange
-eRT_Transfer
-eRT_AutoTransfer
-
-eRT_Rename	
-eRT_ChangeBadge
-
-eRT_LevelUp
-
-eRT_Donate
-eRT_Dismiss
-eRT_ForceRename
-eRT_BuildingUpgrade
-eRT_NoticeChange
-eRT_AssistUpgrade
-eRT_JoinSettingChange
-eRT_ReserveDistributeJãœ
-  «g
-
-  
-	
-  
-
-   å®—é—¨çŠ¶æ€
-
-
-
- 
-
-  
-
-  
-
-  
-
- " æ­£å¸¸è¿è¥
-
-
- 
-
- 
-
- " å·²è§£æ•£é”€æ¯
-
-
- 
-
- 
-
-  å®—é—¨èŒåŠ¡
-
-
-
-
-
- 
-
- 
-
- 
-
-" å®—ä¸» (1äºº)
-
-
-
-
-
-"
-" é•¿è€ (æœ€å¤š3äºº)
-
-
-
-
-
-
-" å¼Ÿå­
-
-
-
-
-
->
-"1 V9.0: å‰¯å®—ä¸» (å¤§æ®¿<50çº§1äºº, >=50çº§2äºº)
-
-
-
-
-
-;
- / æƒé™ä½æ©ç  (ç»Ÿä¸€å¯¹é½ GDD V4.0 Â§2.1)
-
-
-
-
-
- 
-
- 
-
- 
-.
-"! Bit0 (1<<0): å®¡æ‰¹å…¥å®—ç”³è¯·
-
-
-
-
-
-.
-"! Bit1 (1<<1): å¥½å‹é‚€è¯·å…¥å®—
-
-
-
-
-
-D
-"7 Bit2 (1<<2): ç§»é™¤æ™®é€šå¼Ÿå­ (é•¿è€æ¯æ—¥é™3æ¬¡)
-
-
-
-
-
-I
-"< Bit3 (1<<3): å‡çº§å®—é—¨å»ºç­‘ (ä»…é™ä¼˜å…ˆä¿®å»ºå»ºç­‘)
-
-
-
-
-
-.
-"! Bit4 (1<<4): ç¼–è¾‘å®—é—¨å…¬å‘Š
-
+2ú&'
 
-
-
-
-K
-"> Bit5 (1<<5): äºŒæœŸé¢„ç•™: ä¸‰å®—æˆ˜åœºæŒ‡æŒ¥ä¸å†›ä»¤æ³•å®
-
-
-
-
-
- 
- & å®—é—¨å»ºç­‘ç±»å‹
-
+2û(
 
-
-
-
-  
-
-  
-
-  
-$
-!" å±±é—¨å¤§æ®¿ (1..100)
+2û
 
-
-!
-
-!
-"
-"" è—ç»é˜   (1..20)
+2û
 
+2û&'
 
-"
-
-"
-"
-#" ç™¾å®é˜   (1..20)
+2ü(
 
-
-#
-
-#
-"
-$" é•‡å¦–å°   (1..20)
+2ü
 
-
-$
-
-$
-#
-%" çµè„‰ç¥­å› (1..20)
+2ü
 
+2ü&'
 
-%
-
-%
-
-) - æçŒ®è½¨é“
-
+2	ı)
 
+2	ı
 
-)
-
- *
-
- *
-
- *
-+
-+" ææ–™æçŒ® -> å®—é—¨ç»éªŒ
-
-
-+
-
-+
-+
-," çµå¸æçŒ® -> å®—é—¨èµ„é‡‘
+2	ı#
 
+2	ı&(
 
-,
-
-,
-&
-0 E å®—é—¨æ—¥å¿—è®°å½•ç±»å‹
+2
+ş)
 
+2
+ş
 
+2
+ş
 
-0
-
- 1
-
- 1
-
- 1
-
-2
-
-2
-
-2
-
-3
-
-3
-
-3
-
-4
-
-4
-
-4
-
-5
-
-5
-
-5
-
-6
-
-6
-
-6
-
-7
-
-7
-
-7
-
-8
-
-8
-
-8
-
-9
-
-9
-
-9
-
-	:
-
-	:
-
-	:
-
-
-;
-
-
-;
-
-
-;
-
-<
-
-<
-
-<
-
-=
-
-=
-
-=
-
->
-
->
-
->
-
-?
-
-?
-
-?
-
-@
-
-@
-
-@
-
-A
-
-A
-
-A
+2
+ş&(
 '
-B" V9.0: å»ºç­‘å…è´¹åŠ©åŠ›
+2ÿ)" ä»… status==2 æ—¶éç©º
 
-
-B
-
-B
-'
-C" V9.0: æ‹›æ–°è®¾ç½®å˜æ›´
-
-
-C
-
-C
-$
-D" V9.0: å‚¨å¤‡é‡‘å‘æ”¾
-
-
-D
-
-D
-
-
- G Y
-
-
- G
-
-  H 
-
-  H	
-
-  H
-
-  H
-%
- I " 6ä½çº¯æ•°å­—æ˜¾ç¤ºUID
-
-
- I	
-
- I
-
- I
-!
- J " 2-8å­—å…¨æœå”¯ä¸€
-
-
- J
-
-
- J
-
- J
-
- K " 1ä¸ªæ±‰å­—
-
-
- K
-
-
- K
-
- K
-!
- L " å±±é—¨å¤§æ®¿ç­‰çº§
-
-
- L	
-
- L
-
- L
-
- M 
-
- M	
-
- M
-
- M
-
- N 
-
- N	
-
- N
-
- N
-
- O 
-
- O	
-
- O
-
- O
--
- P "  æœ¬å‘¨æ´»è·ƒåº¦(æçŒ®+æ—¥å¸¸)
-
-
- P	
-
- P
-
- P
-)
- 	Q!" æœ¬å‘¨æ´»è·ƒäººæ•°(å»é‡)
-
-
- 	Q	
-
- 	Q
-
- 	Q 
-
- 
-R!
-
- 
-R
-
-
- 
-R
-
- 
-R 
-
- S!
-
- S	
-
- S
-
- S 
-
- T!
-
- T
-
-
- T
-
- T 
-;
- U!". V9.0: 0éœ€å®¡æ‰¹ 1è‡ªç”±åŠ å…¥ 2å…³é—­æ‹›æ–°
-
-
- U	
-
- U
-
- U 
-'
- V!" V9.0: æœ€ä½å…¥å®—ç­‰çº§
-
-
- V	
-
- V
-
- V 
-E
- W!"8 V9.0: 0é»˜è®¤æ°´å¢¨æ–¹å°, 1+æ´»åŠ¨/å‘¨æ¦œç‰¹æ®Šè¾¹æ¡†
-
-
- W	
-
- W
-
- W 
-I
- X!"< V11.2: å¯¹å¤–æ‹›æ–°å…¬å‘Š(æœ€å¤š40å­—, å¤§å…æ‚¬æµ®å±•ç¤º)
-
-
- X
-
-
- X
-
- X 
-
-
-[ k
-
-
-[
-
- \!
-
- \	
-
- \
-
- \ 
-
-]!
-
-]
-
-
-]
-
-] 
-
-^!
-
-^	
-
-^
-
-^ 
-
-_!" enPBGuildDuty
-
-
-_	
-
-_
-
-_ 
-$
-`!" é•¿è€æƒé™ä½æ©ç 
-
-
-`	
-
-`
-
-` 
-
-a!" ä»»é•¿è€æ—¶é—´
-
-
-a	
-
-a
-
-a 
-
-b!
-
-b	
-
-b
-
-b 
-
-c!
-
-c	
-
-c
-
-c 
-
-d!
-
-d
-
-d
-
-d 
-5
-	e""( æœ¬å‘¨è´¡çŒ®(ç”¨äºç¦»çº¿ç§»äº¤é¡ºä½)
-
-
-	e	
-
-	e
-
-	e!
-4
-
-f""' é•¿è€/å‰¯å®—ä¸»å½“æ—¥å·²ç§»é™¤æ¬¡æ•°
-
-
-
-f	
-
-
-f
-
-
-f!
-&
-g"" å½“æ—¥06:00é‡ç½®day_id
-
-
-g	
-
-g
-
-g!
-'
-h"" V9.0: å†å²ç´¯è®¡è´¡çŒ®
-
-
-h	
-
-h
-
-h!
-#
-i"" V9.0: ç©å®¶å¤´åƒID
-
-
-i	
-
-i
-
-i!
-&
-j"" V9.0: ç©å®¶å¤´åƒæ¡†ID
-
-
-j	
-
-j
-
-j!
-
-
-m s
-
-
-m
-
- n
-
- n	
-
- n
-
- n
-
-o
-
-o
-
-
-o
-
-o
-
-p
-
-p	
-
-p
-
-p
-
-q
-
-q	
-
-q
-
-q
-
-r
-
-r	
-
-r
-
-r
-
-
-u 
-
-
-u
-
- v
-
- v	
-
- v
-
- v
-
-w
-
-w	
-
-w
-
-w
-
-x
-
-x
-
-
-x
-
-x
-
-y
-
-y
-
-
-y
-
-y
-
-z
-
-z	
-
-z
-
-z
-
-{
-
-{	
-
-{
-
-{
-
-|
-
-|
-
-
-|
-
-|
-
-}
-
-}	
-
-}
-
-}
-
-~
-
-~	
-
-~
-
-~
-
- ‰
-
-!
-
- ‚"
-
- ‚	
-
- ‚
-
- ‚ !
-
-ƒ"
-
-ƒ
-
-
-ƒ
-
-ƒ !
-
-„"
-
-„	
-
-„
-
-„ !
-
-…"" +24h
-
-
-…	
-
-…
-
-… !
-
-†"
-
-†	
-
-†
-
-† !
-
-‡"
-
-‡	
-
-‡
-
-‡ !
-
-ˆ"
-
-ˆ	
-
-ˆ
-
-ˆ !
-
-‹ 
-
-‹
-
- Œ
-
- Œ	
-
- Œ
-
-
- Œ
-
-
-
-	
-
-
-
-
-
-
-
-
-	
-
-
-
-
-
-
-‘ ˜
-
-‘
-
- ’&
-
- ’	
-
- ’
-
-
- ’$%
-2
-“&"$ GuildBossAffixConfig.id (101..106)
-
-
-“	
-
-“
-
-
-“$%
-2
-”&"$ GuildBossAffixConfig.id (201..204)
-
-
-”	
-
-”
-
-
-”$%
-.
-•&"  æœ¬å‘¨å…¨å®—ç´¯è®¡ç ´ç›¾ç®¡æ•°
-
-
-•	
-
-•
-
-
-•$%
-+
-–&" æœ¬å‘¨å…¨å®—ç´¯è®¡è®¨ä¼åˆ†
-
-
-–	
-
-–
-
-
-–$%
-(
-—(" æœ¬å‘¨å‚ä¸å»é‡æˆå‘˜
-
-
-—
-
-—#
-
-—&'
-
-š  
-
-š
-
- ›
-
- ›	
-
- ›
-
-
- ›
-
-œ
-
-œ	
-
-œ
-
-
-œ
-
-
-
-	
-
-
-
-
-
-4
-"& å«ç™¾å®é˜ Lv10/20 æ‰©å®¹åä¸Šé™
-
-
-	
-
-
-
-
-
-
-Ÿ
-
-Ÿ
-
-Ÿ
-
-
-Ÿ
-
-¢ Ì
-
-¢
-
- £4
-
- £	
-
- £
-
-
- £23
-
-¤4
-
-¤	
-
-¤
-
-
-¤23
-
-¥4
-
-¥
-
-
-¥
-
-¥23
-
-¦4
-
-¦
-
-
-¦
-
-¦23
-(
-§4" åŒæ­¥å±±é—¨å¤§æ®¿ç­‰çº§
-
-
-§	
-
-§
-
-
-§23
-%
-¨4" å½“å‰çº§ç‹¬ç«‹ç»éªŒ
-
-
-¨	
-
-¨
-
-
-¨23
-"
-©4" å®—é—¨èµ„é‡‘ä½™é¢
-
-
-©	
-
-©
-
-
-©23
-
-ª4
-
-ª	
-
-ª
-
-
-ª23
-
-«4
-
-«	
-
-«
-
-
-«23
-
-	¬5
-
-	¬	
-
-	¬
-
-
-	¬24
-,
-
-­5" å½’å±å‘¨æ ‡è¯†(å‘¨ä¸€06:00)
-
-
-
-­	
-
-
-­
-
-
-
-­24
-
-®5
-
-®	
-
-®
-
-
-®24
-
-¯5
-
-¯
-
-¯%
-
-¯24
-
-°5
-
-°!
-
-°")
-
-°24
-
-±5
-
-±
-
-±
-
-±(
-
-±24
-;
-²9"- DEPRECATED V9.0: ä¿ç•™å­—æ®µå·å…¼å®¹æ—§DB
-
-
-²
-
-²&
-
-²'3
-
-²68
-3
-³5"% DEPRECATED V9.0: æ”¹ç”¨çµçŸ³æ”¶è´¹
-
-
-³	
-
-³
-
-
-³24
-
-´5
-
-´	
-
-´
-
-
-´24
-
-µ5
-
-µ
-
-µ+
-
-µ24
-5
-¶5"' æ»¡100%åçš„æº¢å‡ºç¼“å†² (ä¸Šé™10%)
-
-
-¶	
-
-¶
-
-
-¶24
-
-·5" å®—é—¨å…¬å‘Š
-
-
-·
-
-
-·
-
-·24
-*
-¸5" building_id(1..5) -> level
-
-
-¸
-
-¸
-
-¸24
-
-¹5
-
-¹
-
-¹"
-
-¹24
-K
-º5"= Q11-A: 5æ ‹å»ºç­‘å…¨æ»¡åå¤šä½™èµ„é‡‘è½¬å…¥å®—é—¨å‚¨å¤‡é‡‘
-
-
-º	
-
-º
-
-
-º24
-;
-»5"- DEPRECATED V9.0: ä¿ç•™å­—æ®µå·å…¼å®¹æ—§DB
-
-
-»	
-
-»
-
-
-»24
-<
-¼5". å½“å‰äººæ•°ä¸Šé™(åŒæ­¥å±±é—¨å¤§æ®¿param1)
-
-
-¼	
-
-¼
-
-
-¼24
-<
-½5". V9.0: 0éœ€å®¡æ‰¹ 1è‡ªç”±åŠ å…¥ 2å…³é—­æ‹›æ–°
-
-
-½	
-
-½
-
-
-½24
-(
-¾5" V9.0: æœ€ä½å…¥å®—ç­‰çº§
-
-
-¾	
-
-¾
-
-
-¾24
-$
-¿5" V9.0: å®—å°è¾¹æ¡†ID
-
-
-¿	
-
-¿
-
-
-¿24
-1
-À5"# V9.0: å·²è§£é”ç‰¹æ®Šå®—å°è¾¹æ¡†
-
-
-À
-
-À
-
-À(
-
-À24
-/
-Á5"! V9.0: 0ç©ºé—², 1..5æ­£åœ¨ä¿®å»º
-
-
-Á	
-
-Á
-
-
-Á24
-/
-Â5"! V9.0: å»ºé€ å®Œæˆunixæ—¶é—´æˆ³
-
-
-Â	
-
-Â
-
-
-Â24
-.
- Ã5"  V9.0: æœ¬æ¬¡å»ºé€ æ€»è€—æ—¶ç§’
-
-
- Ã	
-
- Ã
-
-
- Ã24
-4
-!Ä5"& V9.0: æœ¬æ¬¡å»ºé€ å·²åŠ©åŠ›æˆå‘˜UID
-
-
-!Ä
-
-!Ä
-
-!Ä&
-
-!Ä24
-:
-"Å5", V9.0: å½“æ—¥æœ¬å®—ææ–™æçŒ®å“ç±»(1..6)
-
-
-"Å	
-
-"Å
-
-
-"Å24
-.
-#Æ5"  V9.0: æçŒ®å“ç±»åˆ·æ–°day_id
-
-
-#Æ	
-
-#Æ
-
-
-#Æ24
-8
-$Ç5"* V9.0: æœ¬è½®6å“ç±»æ— æ”¾å›æ´—ç‰Œåºåˆ—
-
-
-$Ç
-
-$Ç
-
-$Ç%
-
-$Ç24
-6
-%È5"( V11.2: å¯¹å¤–æ‹›æ–°å…¬å‘Š(æœ€å¤š40å­—)
-
-
-%È
-
-
-%È
-
-%È24
-S
-&É5"E V11.2: æ¯æ—¥ä¾›å¥‰å…¬åº“åŠ é¥·æ¡£ä½(0å…³/1ä¸­é¥·/2ç››é¥·/3ç››å®´)
-
-
-&É	
-
-&É
-
-&É24
-/
-'Ê5"! V11.2: å¤©æœºå¦æ¦œåˆ·æ–°day_id
-
-
-'Ê	
-
-'Ê
-
-'Ê24
-2
-(Ë5"$ V11.2: å…¨å®—ä»Šæ—¥æ°”è¿å…±é¸£åˆ†
-
-
-(Ë	
-
-(Ë#
-
-(Ë24
-
-	Î Ğ
-
-	Î
-0
-	 Ï'"" skill_id(1..11) -> level(0..100)
-
-
-	 Ï
-
-	 Ï"
-
-	 Ï%&
-
-
-Ò ×
-
-
-Ò
-
-
- Ó
-
-
- Ó	
-
-
- Ó
-
-
-
- Ó
-
-
-Ô
-
-
-Ô	
-
-
-Ô
-
-
-
-Ô
-
-
-Õ
-
-
-Õ	
-
-
-Õ
-
-
-
-Õ
-0
-
-Ö"" 0æœªå®Œæˆ 1å¯é¢†å¥– 2å·²é¢†å¥–
-
-
-
-Ö	
-
-
-Ö
-
-
-
-Ö
-
-Ù ø
-
-Ù
-
- Ú4
-
- Ú	
-
- Ú
-
-
- Ú23
-
-Û4
-
-Û
-
-Û#
-
-Û23
-
-Ü4
-
-Ü	
-
-Ü
-
-
-Ü23
-
-İ4
-
-İ	
-
-İ
-
-
-İ23
-
-Ş4
-
-Ş	
-
-Ş
-
-
-Ş23
-
-ß4
-
-ß	
-
-ß
-
-
-ß23
-
-à4
-
-à	
-
-à
-
-
-à23
-
-á4
-
-á	
-
-á
-
-
-á23
-%
-â4" å½“å‘¨å½’å±å‘¨æ ‡è¯†
-
-
-â	
-
-â
-
-
-â23
-5
-	ã5"' å½“å‘¨è´¡çŒ®/è®¨ä¼ç»‘å®šå½’å±å®—é—¨
-
-
-	ã	
-
-	ã
-
-
-	ã24
-
-
-ä5
-
-
-ä
-
-
-ä
-
-
-ä&
-
-
-ä24
-
-å9
-
-å
-
-å$
-
-å%3
-
-å68
-+
-æ5" å½“æ—¥å·²é‡éšå·®äº‹æ¬¡æ•°
-
-
-æ	
-
-æ
-
-
-æ24
-8
-ç5"* æœ¬å‘¨å·²é¢†é‡Œç¨‹ç¢‘ä½æ©ç  (bit0..3)
-
-
-ç	
-
-ç
-
-
-ç24
-0
-è5"" ä¸Šæ¬¡å‘¨ä¸€06:00é‡ç½®æ—¶é—´æˆ³
-
-
-è	
-
-è
-
-
-è24
-&
-é5" cfg_id -> å½“æ—¥å·²è´­
-
-
-é
-
-é$
-
-é24
-&
-ê5" cfg_id -> æœ¬å‘¨å·²è´­
-
-
-ê
-
-ê%
-
-ê24
-&
-ë5" cfg_id -> æ°¸ä¹…å·²è´­
-
-
-ë
-
-ë&
-
-ë24
-6
-ì5"( Q21-A: å½“æ—¥å·²ç”¨è®¨ä¼æ¬¡æ•° (0..5)
-
-
-ì	
-
-ì
-
-
-ì24
-9
-í5"+ Q21-A: å½“æ—¥å·²é¢†å–æœ€é«˜æ¡£ä½ (0..4)
-
-
-í	
-
-í
-!
-
-í24
-5
-î5"' Q21-A: å½“æ—¥å•åœºæœ€é«˜ç ´ç›¾ç®¡æ•°
-
-
-î	
-
-î
- 
-
-î24
-;
-ï5"- Q23-A: æœ¬å‘¨æ˜¯å¦åœ¨æœ¬å®—æœ‰æ•ˆè®¨ä¼è¿‡
-
-
-ï
-
-ï
-
-
-ï24
-K
-ğ5"= V9.0: æœ¬å‘¨ä¸ªäººå®—é—¨æ´»è·ƒåº¦(é©±åŠ¨PeriodAward type=3)
-
-
-ğ	
-
-ğ
-
-
-ğ24
-F
-ñ5"8 V9.0: æœ¬å‘¨å·²é¢†å®—é—¨æ´»è·ƒå®ç®±ä½æ©ç (bit0..3)
-
-
-ñ	
-
-ñ
-
-
-ñ24
-M
-ò5"? V11.2: å½“æ—¥å·²è½¬åŒ–å®—é—¨ç»éªŒçš„è´¡çŒ®é¢åº¦(ä¸Šé™1500)
-
-
-ò	
-
-ò
- 
-
-ò24
->
-ó5"0 V11.2: å½“æ—¥å·²é¢†èšä¹‰å ‚ç»„é˜Ÿåæˆ˜æ¬¡æ•°
-
-
-ó	
-
-ó
-
-
-ó24
-5
-ô5"' V11.2: å½“æ—¥å·²ç”¨å…è´¹æ±‚ç­¾æ¬¡æ•°
-
-
-ô	
-
-ô
-
-
-ô24
-5
-õ5"' V11.2: å½“æ—¥å·²ç”¨ç„šé¦™é‡åœæ¬¡æ•°
-
-
-õ	
-
-õ
-
-
-õ24
-J
-ö5"< V11.2: å½“æ—¥å·²é¢†å…¨å®—æ°”è¿å…±é¸£æ¡£ä½æ©ç (bit0..2)
-
-
-ö	
-
-ö
-#
-
-ö24
-I
-÷5"; V11.2: å½“æ—¥æ˜¯å¦å·²é¢†æ¯æ—¥ä¾›å¥‰(é˜²é‡ç™»é‡å¤é¢†)
-
-
-÷
-
-÷
-
-
-÷24
-
-ú ƒ
-
-ú
-
- û
-
- û	
-
- û
-
- û
-
-ü
-
-ü	
-
-ü
-
-ü
-
-ı
-
-ı	
-
-ı
-
-ı
-
-ş
-
-ş
-
-
-ş
-
-ş
-
-ÿ
-
-ÿ
-
-
-ÿ
-
-ÿ
-
-€
-
-€	
-
-€
-
-€
-
-
-
-	
-
-
-
-
-
-‚
-
-‚	
-
-‚
-
-‚
-
-… 
-
-…
-
- †
-
- †	
-
- †
-
- †
-
-‡
-
-‡	
-
-‡
-
-‡
-
-ˆ
-
-ˆ
-
-
-ˆ
-
-ˆ
-
-‰
-
-‰	
-
-‰
-
-‰
-
-Š
-
-Š
-
-
-Š
-
-Š
-
-‹
-
-‹	
-
-‹
-
-‹
-
-Œ
-
-Œ	
-
-Œ
-
-Œ
-
-
-
-
-
-
-
-
-
-
-
-
-	
-
-
-
-
-
-‘ ”
-
-‘
-
- ’
-
- ’	
-
- ’
-
-
- ’
-
-“/
-
-“
-
-“
-
-“*
-
-“-.
-5
-— š' å…¼å®¹æ—§ DB è¡¨ç»“æ„çš„æœ€å°è½½è·
-
-
-—
-
- ˜ 
-
- ˜	
-
- ˜
-
-
- ˜
-
-™ 
-
-™	
-
-™
-
-
-™
-
-œ Ÿ
-
-œ
-
- 
-
- 	
-
- 
-
-
- 
-
-*
-
-
-
-
-
-%
-
-()
-„
-¥ L2÷ //////////////////////////////////////////////////////////////////////////////
- //////////// å®—é—¨ä¸€æœŸ C2S / S2C å‘½ä»¤ //////////////////////////////////////////
- //////////////////////////////////////////////////////////////////////////////
-
-
-¥ 
-
- ¥#3
-
- ¥#)
-
- ¥*.
-
- ¥12
-
-¥4J
-
-¥4:
-
-¥;E
-
-¥HI
-
-
-¦ b
-
-¦ 
-
- ¦#2
-
- ¦#(
-
- ¦)-
-
- ¦01
-
-¦3D
-
-¦39
-
-¦:?
-
-¦BC
-
-¦E`
-
-¦EV
-
-¦W[
-
-¦^_
-
-
-¨ X
-
-¨
-
- ¨1
-
- ¨$
-
- ¨%,
-
- ¨/0
-
-¨2A
-
-¨27
-
-¨8<
-
-¨?@
-
-¨BV
-
-¨BG
-
-¨HQ
-
-¨TU
-
-
-© w
-
-©
-
- ©-
-
- ©#
-
- ©$(
-
- ©+,
-
-©.?
-
-©.4
-
-©5:
-
-©=>
-
-©@d
-
-©@H
-
-©IZ
-
-©[_
-
-©bc
-
-©eu
-
-©ej
-
-©kp
-
-©st
-
-
-« !
-
-«
-
-¬ Ê
-
-¬
-
- ­1
-
- ­	
-
- ­
-
-
- ­/0
-
-®1
-
-®
-
-
-®
-
-®/0
-
-¯1
-
-¯
-
-¯
-
-¯/0
-
-°1
-
-°	
-
-°
-
-
-°/0
-
-±1
-
-±	
-
-±
-
-
-±/0
-
-²1
-
-²	
-
-²
-
-
-²/0
-
-³1
-
-³	
-
-³
-
-
-³/0
-
-´1
-
-´
-
-´
-
-´/0
-
-µ1
-
-µ	
-
-µ
-
-
-µ/0
-
-	¶2
-
-	¶
-
-	¶"
-
-	¶/1
-
-
-·2
-
-
-·	
-
-
-·
-
-
-
-·/1
-
-¸2
-
-¸	
-
-¸
-
-
-¸/1
-
-¹2
-
-¹
-
-¹
-
-¹/1
-
-º2
-
-º	
-
-º
-
-
-º/1
-
-»2
-
-»	
-
-»
-
-
-»/1
-
-¼2
-
-¼	
-
-¼
-
-
-¼/1
-
-½2
-
-½
-
-½+
-
-½/1
-*
-¾2" V9.0: æ­£åœ¨ä¿®å»ºå»ºç­‘ID
-
-
-¾	
-
-¾
-
-
-¾/1
-(
-¿2" V9.0: å»ºé€ ç»“æŸæ—¶é—´
-
-
-¿	
-
-¿
-
-
-¿/1
-%
-À2" V9.0: å»ºé€ æ€»è€—æ—¶
-
-
-À	
-
-À
-
-
-À/1
-(
-Á2" V9.0: å½“å‰åŠ©åŠ›äººæ•°
-
-
-Á	
-
-Á
-
-
-Á/1
-+
-Â2" V9.0: æœ¬äººæ˜¯å¦å·²åŠ©åŠ›
-
-
-Â
-
-Â
-
-
-Â/1
-4
-Ã2"& V9.0: å½“æ—¥æœ¬å®—æçŒ®å“ç±»(1..6)
-
-
-Ã	
-
-Ã
-
-
-Ã/1
-1
-Ä2"# V9.0: å·²è§£é”ç‰¹æ®Šå®—å°è¾¹æ¡†
-
-
-Ä
-
-Ä
-
-Ä(
-
-Ä/1
-)
-Å2" V11.2: å¯¹å¤–æ‹›æ–°å…¬å‘Š
-
-
-Å
-
-
-Å
-
-Å/1
-/
-Æ2"! V11.2: å…¬åº“åŠ é¥·æ¡£ä½(0..3)
-
-
-Æ	
-
-Æ
-
-Æ/1
-2
-Ç2"$ V11.2: ä»Šæ—¥å…¨å®—æ°”è¿å…±é¸£åˆ†
-
-
-Ç	
-
-Ç#
-
-Ç/1
-8
-È>"* V11.2: å½“å‰å®—é—¨é‰´å®æ¶åœ¨æ¶åˆ—è¡¨
-
-
-È
-
-È%
-
-È&6
-
-È;=
-/
-É>"! V11.2: ä»Šæ—¥åŒé—¨å¦æ¦œåˆ—è¡¨
-
-
-É
-
-É&
-
-É'7
-
-É;=
-
-
-Ì [
-
-Ì
-
- Ì"1
-
- Ì"'
-
- Ì(,
-
- Ì/0
-
-Ì2F
-
-Ì27
-
-Ì8A
-
-ÌDE
-
-ÌGY
-
-ÌGL
-
-ÌMT
-
-ÌWX
-
-
-Í {
-
-Í
-
- Í"1
-
- Í"'
-
- Í(,
-
- Í/0
-
-Í2C
-
-Í28
-
-Í9>
-
-ÍAB
-
-ÍDh
-
-ÍDL
-
-ÍM^
-
-Í_c
-
-Ífg
-
-Íiy
-
-Íin
-
-Íot
-
-Íwx
-
-
-Ï $
-
-Ï!
-
-
-Ğ k
-
-Ğ!
-
- Ğ$3
-
- Ğ$)
-
- Ğ*.
-
- Ğ12
-
-Ğ4E
-
-Ğ4:
-
-Ğ;@
-
-ĞCD
-
-ĞFi
-
-ĞFN
-
-ĞO_
-
-Ğ`d
-
-Ğgh
-
-
-Ò H
-
-Ò
-
- Ò"1
-
- Ò"'
-
- Ò(,
-
- Ò/0
-
-Ò2F
-
-Ò27
-
-Ò8A
-
-ÒDE
-
-
-Ó {
-
-Ó
-
- Ó"1
-
- Ó"'
-
- Ó(,
-
- Ó/0
-
-Ó2C
-
-Ó28
-
-Ó9>
-
-ÓAB
-
-ÓDh
-
-ÓDL
-
-ÓM^
-
-Ó_c
-
-Ófg
-
-Óiy
-
-Óin
-
-Óot
-
-Ówx
-
-
-Õ 6
-
-Õ
-
- Õ!4
-
- Õ!&
-
- Õ'/
-
- Õ23
-
-
-Ö D
-
-Ö
-
- Ö!0
-
- Ö!&
-
- Ö'+
-
- Ö./
-
-Ö1B
-
-Ö17
-
-Ö8=
-
-Ö@A
-
-
-Ø J
-
-Ø 
-
- Ø#8
-
- Ø#(
-
- Ø)3
-
- Ø67
-
-Ø9H
-
-Ø9=
-
-Ø>C
-
-ØFG
-
-
- Ù F
-
- Ù 
-
-  Ù#2
-
-  Ù#(
-
-  Ù)-
-
-  Ù01
-
- Ù3D
-
- Ù39
-
- Ù:?
-
- ÙBC
-
-
-!Û 5
-
-!Û
-
-! Û3
-
-! Û#
-
-! Û$.
-
-! Û12
-
-
-"Ü A
-
-"Ü
-
-" Ü-
-
-" Ü#
-
-" Ü$(
-
-" Ü+,
-
-"Ü.?
-
-"Ü.4
-
-"Ü5:
-
-"Ü=>
-
-
-#Ş J
-
-#Ş!
-
-# Ş$7
-
-# Ş$)
-
-# Ş*2
-
-# Ş56
-
-#Ş8H
-
-#Ş8<
-
-#Ş=C
-
-#ŞFG
-
-
-$ß G
-
-$ß!
-
-$ ß$3
-
-$ ß$)
-
-$ ß*.
-
-$ ß12
-
-$ß4E
-
-$ß4:
-
-$ß;@
-
-$ßCD
-
-
-%á I
-
-%á
-
-% á 5
-
-% á %
-
-% á&0
-
-% á34
-
-%á6G
-
-%á6:
-
-%á;B
-
-%áEF
-
-
-&â C
-
-&â
-
-& â /
-
-& â %
-
-& â&*
-
-& â-.
-
-&â0A
-
-&â06
-
-&â7<
-
-&â?@
-
-
-'ä O
-
-'ä
-
-' ä!6
-
-' ä!&
-
-' ä'1
-
-' ä45
-
-'ä7M
-
-'ä7<
-
-'ä=H
-
-'äKL
-
-
-(å D
-
-(å
-
-( å!0
-
-( å!&
-
-( å'+
-
-( å./
-
-(å1B
-
-(å17
-
-(å8=
-
-(å@A
-
-
-)ç 7
-
-)ç
-
-) ç 5
-
-) ç %
-
-) ç&0
-
-) ç34
-
-
-*è C
-
-*è
-
-* è /
-
-* è %
-
-* è&*
-
-* è-.
-
-*è0A
-
-*è06
-
-*è7<
-
-*è?@
-
-
-+ê 8
-
-+ê#
-
-+ ê&6
-
-+ ê&*
-
-+ ê+1
-
-+ ê45
-
-
-,ë I
-
-,ë#
-
-, ë&5
-
-, ë&+
-
-, ë,0
-
-, ë34
-
-,ë6G
-
-,ë6<
-
-,ë=B
-
-,ëEF
-
-
--í 4
-
--í
-
-- í2
-
-- í"
-
-- í#-
-
-- í01
-
-
-.î @
-
-.î
-
-. î,
-
-. î"
-
-. î#'
-
-. î*+
-
-.î->
-
-.î-3
-
-.î49
-
-.î<=
-
-
-/ğ 6
-
-/ğ
-
-/ ğ4
-
-/ ğ$
-
-/ ğ%/
-
-/ ğ23
-
-
-0ñ B
-
-0ñ
-
-0 ñ.
-
-0 ñ$
-
-0 ñ%)
-
-0 ñ,-
-
-0ñ/@
-
-0ñ/5
-
-0ñ6;
-
-0ñ>?
-
-
-1ó 
-
-1ó
-
-
-2ô ?
-
-2ô
-
-2 ô+
-
-2 ô!
-
-2 ô"&
-
-2 ô)*
-
-2ô,=
-
-2ô,2
-
-2ô38
-
-2ô;<
-
-
-3ö 9
-
-3ö
-
-3 ö7
-
-3 ö%
-
-3 ö&2
-
-3 ö56
-
-
-4÷ B
-
-4÷
-
-4 ÷.
-
-4 ÷$
-
-4 ÷%)
-
-4 ÷,-
-
-4÷/@
-
-4÷/5
-
-4÷6;
-
-4÷>?
-
-
-5ù 8
-
-5ù
-
-5 ù"6
-
-5 ù"(
-
-5 ù)1
-
-5 ù45
-
-
-6ú E
-
-6ú
-
-6 ú"1
-
-6 ú"'
-
-6 ú(,
-
-6 ú/0
-
-6ú2C
-
-6ú28
-
-6ú9>
-
-6úAB
-
-
-7ü Y
-
-7ü 
-
-7 ü#=
-
-7 ü#)
-
-7 ü*8
-
-7 ü;<
-
-7ü>W
-
-7ü>C
-
-7üDR
-
-7üUV
-
-
-8ı F
-
-8ı 
-
-8 ı#2
-
-8 ı#(
-
-8 ı)-
-
-8 ı01
-
-8ı3D
-
-8ı39
-
-8ı:?
-
-8ıBC
-
-
-9ÿ 8
-
-9ÿ!
-
-9 ÿ$6
-
-9 ÿ$*
-
-9 ÿ+1
-
-9 ÿ45
-
-
-:€ Z
-
-:€!
-
-: €$3
-
-: €$)
-
-: €*.
-
-: €12
-
-:€4E
-
-:€4:
-
-:€;@
-
-:€CD
-
-:€FX
-
-:€FL
-
-:€MS
-
-:€VW
-
-
-;‚ ?
-
-;‚$
-
-; ‚'=
-
-; ‚',
-
-; ‚-8
-
-; ‚;<
-
-<ƒ 
-
-<ƒ$
-
-< „ 
-
-< „	
-
-< „
-
-
-< „
-
-<… 
-
-<…
-
-
-<…
-
-<…
-
-<† 
-
-<†	
-
-<†
-
-
-<†
-
-<‡ 
-
-<‡	
-
-<‡
-
-
-<‡
-
-<ˆ 
-
-<ˆ	
-
-<ˆ
-
-
-<ˆ
-
-<‰ 
-
-<‰	
-
-<‰
-
-
-<‰
-
-<Š 
-
-<Š	
-
-<Š
-
-
-<Š
-@
-<‹ "2 V9.0: 0=ç§’å‡å®Œæˆ, >0=å»ºé€ å€’è®¡æ—¶ç»“æŸts
-
-
-<‹	
-
-<‹
-
-
-<‹
-(
-<Œ " V9.0: å»ºé€ æ€»è€—æ—¶ç§’
-
-
-<Œ	
-
-<Œ
-
-
-<Œ
-
-
-= C
-
-=(
-
-= +A
-
-= +0
-
-= 1<
-
-= ?@
-
-
-> n
-
->(
-
-> +:
-
-> +0
-
-> 15
-
-> 89
-
->;L
-
->;A
-
->BG
-
->JK
-
->Ml
-
->MR
-
->Sg
-
->jk
-
-
-?’ X
-
-?’
-
-? ’4
-
-? ’#
-
-? ’$/
-
-? ’23
-
-?’5D
-
-?’5:
-
-?’;?
-
-?’BC
-
-?’EV
-
-?’EJ
-
-?’KQ
-
-?’TU
-
-@“ œ
-
-@“
-
-@ ”
-
-@ ”	
-
-@ ”
-
-
-@ ”
-
-@•
-
-@•
-
-
-@•
-
-@•
-
-@–
-
-@–	
-
-@–
-
-
-@–
-
-@—
-
-@—	
-
-@—
-
-
-@—
-
-@˜
-
-@˜	
-
-@˜
-
-
-@˜
-
-@™
-
-@™	
-
-@™
-
-
-@™
-
-@š
-
-@š	
-
-@š
-
-
-@š
-
-@›
-
-@›	
-
-@›
-
-
-@›
-
-
-A ;
-
-A!
-
-A $9
-
-A $)
-
-A *4
-
-A 78
-
-BŸ 
-
-BŸ!
-
-B Ÿ$3
-
-B Ÿ$)
-
-B Ÿ*.
-
-B Ÿ12
-
-BŸ4E
-
-BŸ4:
-
-BŸ;@
-
-BŸCD
-
-BŸF\
-
-BŸFK
-
-BŸLW
-
-BŸZ[
-
-BŸ]p
-
-BŸ]b
-
-BŸck
-
-BŸno
-
-BŸqŒ
-
-BŸqv
-
-BŸw‡
-
-BŸŠ‹
-
-
-C¡ <
-
-C¡"
-
-C ¡%:
-
-C ¡%*
-
-C ¡+5
-
-C ¡89
-
-D¢ …
-
-D¢"
-
-D ¢%4
-
-D ¢%*
-
-D ¢+/
-
-D ¢23
-
-D¢5F
-
-D¢5;
-
-D¢<A
-
-D¢DE
-
-D¢Gl
-
-D¢G^
-
-D¢_g
-
-D¢jk
-
-D¢mƒ
-
-D¢mr
-
-D¢s~
-
-D¢‚
-
-
-E¤ 9
-
-E¤!
-
-E ¤$7
-
-E ¤$)
-
-E ¤*2
-
-E ¤56
-
-F¥ Š
-
-F¥!
-
-F ¥$3
-
-F ¥$)
-
-F ¥*.
-
-F ¥12
-
-F¥4E
-
-F¥4:
-
-F¥;@
-
-F¥CD
-
-F¥FY
-
-F¥FK
-
-F¥LT
-
-F¥WX
-
-F¥Zn
-
-F¥Z_
-
-F¥`i
-
-F¥lm
-
-F¥oˆ
-
-F¥ot
-
-F¥uƒ
-
-F¥†‡
-
-
-G§ #
-
-G§ 
-
-H¨ 
-
-H¨ 
-
-H ¨#2
-
-H ¨#(
-
-H ¨)-
-
-H ¨01
-
-H¨3D
-
-H¨39
-
-H¨:?
-
-H¨BC
-
-H¨Ek
-
-H¨EM
-
-H¨Na
-
-H¨bf
-
-H¨ij
-
-H¨l
-
-H¨l
-
-H¨€‰
-
-H¨Œ
-
-
-Iª %
-
-Iª"
-
-
-J« Z
-
-J«"
-
-J «%4
-
-J «%*
-
-J «+/
-
-J «23
-
-J«5F
-
-J«5:
-
-J«;A
-
-J«DE
-
-J«GX
-
-J«GM
-
-J«NS
-
-J«VW
-
-
-K­ C
-
-K­'
-
-K ­*A
-
-K ­*/
-
-K ­0<
-
-K ­?@
-
-
-L® a
-
-L®'
-
-L ®*9
-
-L ®*/
-
-L ®04
-
-L ®78
-
-L®:K
-
-L®:@
-
-L®AF
-
-L®IJ
-
-L®L_
-
-L®LQ
-
-L®RZ
-
-L®]^
-
-
-M° :
-
-M° 
-
-M °#8
-
-M °#(
-
-M °)3
-
-M °67
-
-N± ·
-
-N± 
-
-N ²+
-
-N ²	
-
-N ²
-
-
-N ²)*
-
-N³+
-
-N³
-
-
-N³
-
-N³)*
-
-N´+
-
-N´	
-
-N´
-
-
-N´)*
-
-Nµ+
-
-Nµ	
-
-Nµ
-
-
-Nµ)*
-
-N¶+
-
-N¶
-
-N¶ 
-
-N¶!&
-
-N¶)*
-
-
-O¹ C
-
-O¹
-
-O ¹0
-
-O ¹$
-
-O ¹%+
-
-O ¹./
-
-O¹1A
-
-O¹16
-
-O¹7<
-
-O¹?@
-
-Pº …
-
-Pº
-
-P º.
-
-P º$
-
-P º%)
-
-P º,-
-
-Pº/@
-
-Pº/5
-
-Pº6;
-
-Pº>?
-
-PºAR
-
-PºAF
-
-PºGM
-
-PºPQ
-
-PºSl
-
-PºSX
-
-PºYg
-
-Pºjk
-
-Pºmƒ
-
-Pºmr
-
-Pºs~
-
-Pº‚
-'
-Q½ ‰ --- S2C å®æ—¶æ¨é€ ---
-
-
-Q½
-
-Q ½8
-
-Q ½.
-
-Q ½/3
-
-Q ½67
-
-Q½9G
-
-Q½9>
-
-Q½?B
-
-Q½EF
-
-Q½H_
-
-Q½HM
-
-Q½NZ
-
-Q½]^
-
-Q½`o
-
-Q½`e
-
-Q½fj
-
-Q½mn
-
-Q½p‡
-
-Q½pu
-
-Q½v‚
-
-Q½…†
-
-
-R¾ R
-
-R¾"
-
-R ¾%2
-
-R ¾%*
-
-R ¾+-
-
-R ¾01
-
-R¾3P
-
-R¾3D
-
-R¾EK
-
-R¾NO
-
-
-S¿ >
-
-S¿!
-
-S ¿$<
-
-S ¿$)
-
-S ¿*7
-
-S ¿:;
-
-
-TÀ D
-
-TÀ"
-
-T À%B
-
-T À%6
-
-T À7=
-
-T À@A
-
-
-UÁ Q
-
-UÁ
-
-U Á5
-
-U Á%
-
-U Á&0
-
-U Á34
-
-UÁ6O
 
-UÁ6;
+2ÿ
 
-UÁ<J
+2ÿ
 
-UÁMN
+2ÿ&(
+O
+3ƒ A å†å²æˆ˜ç»©åˆ—è¡¨å•æ¡æ‘˜è¦ï¼ˆä¸¥ç¦æºå¸¦å¤§ report_dataï¼‰
 
-
-VÂ :
-
-VÂ
-
-V Â"8
-
-V Â"(
-
-V Â)3
-
-V Â67
-
-WÃ Ì
-
-WÃ%
-
-W Ä 
-
-W Ä	
-
-W Ä
-
-
-W Ä
-
-WÅ 
-
-WÅ	
-
-WÅ
-
-
-WÅ
-
-WÆ 
-
-WÆ
-
-
-WÆ
-
-WÆ
-
-WÇ 
-
-WÇ	
-
-WÇ
-
-
-WÇ
-
-WÈ 
-
-WÈ	
-
-WÈ
-
-
-WÈ
-2
-WÉ "$ V9.0: å»ºé€ ç»“æŸæ—¶é—´(0=å®Œæˆ)
-
-
-WÉ	
-
-WÉ
-
-
-WÉ
-%
-WÊ " V9.0: å»ºé€ æ€»è€—æ—¶
-
-
-WÊ	
-
-WÊ
-
-
-WÊ
-(
-WË " V9.0: å½“å‰åŠ©åŠ›äººæ•°
-
-
-WË	
-
-WË
-
-
-WË
-%
-XÏ Q --- V9.0 æ–°å¢ RPC ---
-
-
-XÏ%
-
-X Ï(=
-
-X Ï(-
-
-X Ï.8
-
-X Ï;<
-
-XÏ>O
-
-XÏ>B
-
-XÏCJ
-
-XÏMN
-
-
-YĞ K
-
-YĞ%
-
-Y Ğ(7
-
-Y Ğ(-
-
-Y Ğ.2
-
-Y Ğ56
-
-YĞ8I
-
-YĞ8>
-
-YĞ?D
-
-YĞGH
-
-
-ZÒ o
 
-ZÒ&
+3ƒ
 
-Z Ò)=
+3 …&
 
-Z Ò).
+3 …
 
-Z Ò/8
+3 …
 
-Z Ò;<
+3 …$%
 
-ZÒ>R
+3†&
 
-ZÒ>C
+3†
 
-ZÒDM
+3†
 
-ZÒPQ
+3†$%
 
-ZÒSm
+3‡&
 
-ZÒSY
+3‡
 
-ZÒZh
+3‡
 
-ZÒkl
-
-[Ó ‘
-
-[Ó&
-
-[ Ó)8
-
-[ Ó).
-
-[ Ó/3
-
-[ Ó67
-
-[Ó9J
-
-[Ó9?
-
-[Ó@E
-
-[ÓHI
-
-[ÓK_
-
-[ÓKP
-
-[ÓQZ
-
-[Ó]^
-
-[Ó`t
-
-[Ó`e
-
-[Ófo
-
-[Órs
-
-[Óu
-
-[Óu{
-
-[Ó|Š
-
-[Ó
-
-
-\Õ %
-
-\Õ"
-
-]Ö İ
-
-]Ö"
-
-] ×!
-
-] ×	
-
-] ×
-
-
-] × 
-
-]Ø!
-
-]Ø
-
-
-]Ø
-
-]Ø 
-
-]Ù!
-
-]Ù	
-
-]Ù
-
-
-]Ù 
-
-]Ú!
-
-]Ú	
-
-]Ú
-
-
-]Ú 
-
-]Û!
-
-]Û
-
-]Û
-
-
-]Û 
-
-]Ü!
-
-]Ü	
-
-]Ü
-
-
-]Ü 
-
-
-^ß ;
-
-^ß#
+3‡$%
 
-^ ß&9
-
-^ ß&+
+3ˆ&
 
-^ ß,4
+3ˆ
 
-^ ß78
+3ˆ!
 
-
-_à ]
-
-_à#
+3ˆ$%
 
-_ à&5
+3‰&
 
-_ à&+
+3‰
 
-_ à,0
+3‰
 
-_ à34
+3‰$%
 
-_à6G
+3Š&
 
-_à6<
+3Š
 
-_à=B
+3Š
 
-_àEF
+3Š$%
 
-_àH[
+3‹&
 
-_àHM
+3‹
 
-_àNV
+3‹
 
-_àYZ
-
-
-`â 9
-
-`â%
+3‹$%
 
-` â(7
-
-` â(,
+3Œ&
 
-` â-2
+3Œ
 
-` â56
+3Œ
 
-
-aã d
-
-aã%
+3Œ$%
 
-a ã(7
+3&
 
-a ã(-
+3
 
-a ã.2
+3
 
-a ã56
+3$%
 
-aã8I
+3	;
 
-aã8>
-
-aã?D
-
-aãGH
-
-aãJb
+3	
 
-aãJO
+3	(
 
-aãP]
+3	)5
 
-aã`a
+3	8:
 ‰
-bæ A} --- V11.2 æ–°å¢ RPCï¼ˆåŒå±‚å…¬åº“åŠ é¥· / èšä¹‰å ‚åæˆ˜ / é‰´å®æ–‹åŒå®—æŒçœ¼ / çµç­¾é˜å åœä¸å¤©æœºå¦æ¦œï¼‰ ---
+4’ š{ æŒ‰å¼€å§‹æ—¶é—´å€’åºæŸ¥è¯¢æˆ˜æŠ¥åˆ—è¡¨ï¼ˆuid=0/ä¸ä¼ =è‡ªå·±ï¼Œ>0=æŸ¥ä»–äººï¼›æœåŠ¡ç«¯ç¡¬é™ end_idx<20ã€è·¨åº¦<=10ï¼‰
 
 
-bæ%
+4’%
 
-b æ(?
+4 ”
 
-b æ(-
+4 ”
 
-b æ.:
+4 ”
 
-b æ=>
+4 ”
+
+4•
+
+4•
+
+4•
+
+4•
+
+4–
+
+4–
+
+4–
+
+4–
+b
+4—$"T ç­›é€‰ç« èŠ‚: ä¼ åŒºé—´å†…ä»»æ„idæŒ‰åƒæ®µæŸ¥(1-1000/1001-2000...), 0 = ä¸ç­›é€‰
 
 
-cç c
+4—
+
+4—
+
+4—"#
+-
+4˜$" ç­›é€‰éš¾åº¦id, 0 = ä¸ç­›é€‰
+
+
+4˜
+
+4˜
+
+4˜"#
+-
+4™" ç­›é€‰èµ›å­£id, 0 = ä¸ç­›é€‰
+
+
+4™
+
+4™
+
+4™
+
+5œ ¥
 
-cç%
+5œ%
+:
+5 ", æœåŠ¡å™¨éªŒè¯è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
+
+
+5 
+
+5 
+
+5 
+
+5Ÿ" é”™è¯¯ä¿¡æ¯
+
+
+5Ÿ
+
+5Ÿ
+
+5Ÿ
 
-c ç(7
+5 
 
-c ç(-
+5 
 
-c ç.2
+5 
 
-c ç56
+5 
+M
+5¡<"? å†å²å…¼å®¹ä¿ç•™å­—æ®µï¼ˆæ–°åˆ—è¡¨æŸ¥è¯¢ä¸å†å¡å¤§JSONï¼‰
+
+
+5¡
+
+5¡ 3
+
+5¡:;
 
-cç8I
+5¢7
 
-cç8>
+5¢
 
-cç?D
+5¢'
 
-cçGH
-
-cçJa
+5¢(2
 
-cçJO
-
-cçP\
-
-cç_`
+5¢56
+0
+5£ "" ç­›é€‰æ¡ä»¶ä¸‹è¿‘20åœºæ€»æ¡æ•°
 
 
-dé #
+5£
+
+5£
+
+5£
+4
+5¤ "& ç­›é€‰æ¡ä»¶ä¸‹è¿‘20åœºèƒœ/æ’¤åœºæ¬¡
+
+
+5¤
+
+5¤
+
+5¤
+i
+6¨ «[ æŒ‰ report_id å•ä¸»é”®æ‡’åŠ è½½å®Œæ•´æˆ˜æŠ¥è¯¦æƒ…ï¼ˆæ”¯æŒç§’åˆ‡å·²ç»“ç®—é˜Ÿå‹è§†è§’ï¼‰
+
 
-dé 
+6¨#
 
-eê ğ
+6 ª
+
+6 ª
+
+6 ª
+
+6 ª
+
+7­ ³
 
-eê 
+7­#
+:
+7 ¯", æœåŠ¡å™¨éªŒè¯è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
+
+
+7 ¯
+
+7 ¯
+
+7 ¯
+
+7°" é”™è¯¯ä¿¡æ¯
+
+
+7°
+
+7°
+
+7°
 
-e ë
+7±
 
-e ë	
+7±
 
-e ë
-
+7±
 
-e ë
-
-eì
-
-eì
+7±
+^
+7²"P å®Œæ•´æˆ˜æŠ¥JSONï¼ˆå« extï¼›req_uid != owner_uid æ—¶å‰¥ç¦» ext.safebox_bagï¼‰
 
 
-eì
+7²
 
-eì
-
-eí
+7²
 
-eí	
+7²
+0
+8¶ »" å®¢æˆ·ç«¯è¯·æ±‚--åšå›ºå€¼ç»´ä¿®
 
-eí
-
-
-eí
-
-eî
-
-eî	
-
-eî
-
-
-eî
-
-eï
-
-eï	
-
-eï
-
-
-eï
-
-
-fò '
 
-fò$
+8¶"
 
-gó ù
+8 ¸,
+
+8 ¸
+
+8 ¸
+
+8 ¸*+
+*
+8¹$" è¦ä¿®å¤çš„è£…å¤‡å”¯ä¸€id
+
+
+8¹
+
+8¹
+
+8¹"#
+(
+8º," è£…å¤‡æ‰€åœ¨çš„æ ¼å­å·
+
+
+8º
+
+8º
+
+8º*+
+
+9½ Ä
 
-gó$
+9½"
+:
+9 ¿$", æœåŠ¡å™¨éªŒè¯è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
+
+
+9 ¿
+
+9 ¿
+
+9 ¿"#
+
+9À" é”™è¯¯ä¿¡æ¯
+
+
+9À
+
+
+9À
+
+9À
 
-g ô
+9Á,
 
-g ô	
+9Á
 
-g ô
-
+9Á
 
-g ô
+9Á*+
 
-gõ
+9Â$
 
-gõ
+9Â
+
+9Â
+
+9Â"#
+(
+9Ã," è£…å¤‡æ‰€åœ¨çš„æ ¼å­å·
 
 
-gõ
+9Ã
 
-gõ
+9Ã
+
+9Ã*+
 
-gö
-
-gö	
-
-gö
-
-
-gö
-
-g÷
-
-g÷	
-
-g÷
-
-
-g÷
-
-gø
-
-gø	
-
-gø
-
-
-gø
-
-hû ‡
+:Æ Ê
 
-hû 
+:Æ
 
-h ü
+: È
 
-h ü	
+: È
 
-h ü
+: È
 
-h ü
+: È
 
-hı
+:É$
 
-hı	
+:É
 
-hı
+:É
 
-hı
+:É"#
 
-hş
-
-hş
-
-
-hş
-
-hş
-
-hÿ
-
-hÿ	
-
-hÿ
-
-hÿ
-
-h€
-
-h€	
-
-h€
-
-h€
-
-h
-
-h	
-
-h
-
-h
-
-h‚
-
-h‚	
-
-h‚
-
-h‚
-%
-hƒ" 0å¾…æŒçœ¼ 1å·²é‰´å®Œ
-
-
-hƒ	
-
-hƒ
-
-hƒ
-
-h„
-
-h„
-
-h„
-
-h„
-
-h	… 
-
-h	…
-
-
-h	…
-
-h	…
-
-h
-† 
-
-h
-†	
-
-h
-†
-
-h
-†
-
-
-iˆ f
+;Ì Ò
 
-iˆ 
+;Ì
+:
+; Î$", æœåŠ¡å™¨éªŒè¯è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
+
+
+; Î
+
+; Î
+
+; Î"#
+
+;Ï" é”™è¯¯ä¿¡æ¯
+
+
+;Ï
+
+
+;Ï
+
+;Ï
 
-i ˆ#9
+;Ğ
 
-i ˆ#(
+;Ğ
 
-i ˆ)4
+;Ğ
 
-i ˆ78
+;Ğ
 
-iˆ:Q
+;Ñ$
 
-iˆ:?
+;Ñ
 
-iˆ@L
+;Ñ
 
-iˆOP
-
-iˆRd
-
-iˆRW
-
-iˆX_
-
-iˆbc
-
-
-j‰ i
-
-j‰ 
-
-j ‰#2
-
-j ‰#(
-
-j ‰)-
-
-j ‰01
-
-j‰3D
-
-j‰39
-
-j‰:?
-
-j‰BC
-
-j‰Eg
-
-j‰E]
-
-j‰^b
-
-j‰ef
-
-
-kŠ 9
-
-kŠ!
-
-k Š$7
-
-k Š$)
-
-k Š*2
-
-k Š56
-
-l‹ 
-
-l‹!
-
-l ‹$3
-
-l ‹$)
-
-l ‹*.
-
-l ‹12
-
-l‹4E
-
-l‹4:
-
-l‹;@
-
-l‹CD
-
-l‹Fh
-
-l‹F^
-
-l‹_c
-
-l‹fg
-
-l‹i
-
-l‹in
-
-l‹oz
-
-l‹}~
-
-
-mŒ L
-
-mŒ!
-
-m Œ$7
-
-m Œ$)
-
-m Œ*2
-
-m Œ56
-
-mŒ8J
-
-mŒ8<
-
-mŒ=E
-
-mŒHI
-
-
-n ]
-
-n!
-
-n $3
-
-n $)
-
-n *.
-
-n 12
-
-n4E
-
-n4:
-
-n;@
-
-nCD
-
-nF[
-
-nFK
-
-nLV
-
-nYZ
-
-o —
-
-o!
-
-o !
-
-o 	
-
-o 
-
-o  
-
-o‘!
-
-o‘
-
-
-o‘
-
-o‘ 
-
-o’!
-
-o’	
-
-o’
-
-o’ 
-
-o“!
-
-o“	
-
-o“
-
-o“ 
-
-o”!
-
-o”	
-
-o”
-
-o” 
-
-o•!
-
-o•
-
-o•
-
-o• 
-
-o–!
-
-o–
-
-o–
-
-o– 
-
-
-p˜ ;
-
-p˜#
-
-p ˜&9
-
-p ˜&*
-
-p ˜+4
-
-p ˜78
-
-q™ ¡
-
-q™#
-
-q š
-
-q š	
-
-q š
-
-
-q š
-
-q›
-
-q›
-
-
-q›
-
-q›
-
-qœ
-
-qœ	
-
-qœ
-
-
-qœ
-
-q
-
-q
-
-q
-
-
-q
-
-q
-
-q	
-
-q
-
-
-q
-
-qŸ
-
-qŸ	
-
-qŸ
-
-
-qŸ
-
-q 
-
-q 	
-
-q 
-
-
-q 
-
-
-r¢ O
-
-r¢'
-
-r ¢*?
-
-r ¢*/
-
-r ¢0:
-
-r ¢=>
-
-r¢@M
-
-r¢@E
-
-r¢FH
-
-r¢KL
-
-s£ ©
-
-s£'
-
-s ¤
-
-s ¤	
-
-s ¤
-
-
-s ¤
-
-s¥
-
-s¥
-
-
-s¥
-
-s¥
-
-s¦
-
-s¦	
-
-s¦
-
-
-s¦
-
-s§
-
-s§	
-
-s§
-
-
-s§
-
-s¨
-
-s¨	
-
-s¨
-
-
-s¨
-
-
-tª J
-
-tª-
-
-t ª0H
-
-t ª05
-
-t ª6C
-
-t ªFG
-
-
-u« g
-
-u«-
-
-u «0?
-
-u «05
-
-u «6:
-
-u «=>
-
-u«@Q
-
-u«@F
-
-u«GL
-
-u«OP
-
-u«Re
-
-u«RW
-
-u«X`
-
-u«cdbproto3
-ïñ
+;Ñ"#bproto3
+÷ë
 dsnode.protocommon.proto
 item.proto
 user.proto	bag.proto
 role.proto
-gods.protoaweitem.protoghost.protoguild.proto"à
+gods.protoaweitem.protoghost.proto"à
 
 PBGameChangeRoleInfo
 roleid (Rroleid 
@@ -20052,17 +14784,7 @@ relic_tags (2.PBTagR	relicTags"
 PBDsGhostArenaSettleRspCmd
 code (Rcode
 error (	Rerror
-	ticket_id (RticketId"N
-PBGetDsUserGuildSkillReqCmd
-dsid (Rdsid
-	quest_uid (RquestUid"®
-PBGetDsUserGuildSkillRspCmd
-code (Rcode
-error (	Rerror
-dsid (Rdsid
-	quest_uid (RquestUid4
-
-skill_data (2.PBUserGuildSkillDataR	skillData"c
+	ticket_id (RticketId"c
 PBGetDsGuildBossBuffReqCmd
 dsid (Rdsid
 roomid (Rroomid
@@ -20079,8 +14801,8 @@ skill_data (2.PBUserGuildSkillDataR	skillData"c
 spirit_altar_lv	 (RspiritAltarLv$
 break_bonus_bp
  (RbreakBonusBp*
-revive_speedup_ms (RreviveSpeedupMsJŸœ
-  ä
+revive_speedup_ms (RreviveSpeedupMsJµ˜
+  Ó
 
   
 	
@@ -20099,2471 +14821,2400 @@ skill_data (2.PBUserGuildSkillDataR	skillData"c
  
 	
  
-	
-	 
 
 
-  
+ 
+ 
 
 
- 
+ 
+
 
-  
+  
 
-  	
+  	
 
-  
+  
 
 
-  
+  
  
- "è§’è‰²ç»éªŒå˜åŒ–
+ "è§’è‰²ç»éªŒå˜åŒ–
 
 
- 	
+ 	
 
- 
+ 
 
 
- 
+ 
 
- 2"æ³•å™¨è€ä¹…å€¼
+ 2"æ³•å™¨è€ä¹…å€¼
 
 
- 
+ 
 
- +
+ +
 
- 01
+ 01
  
- 4"å…«å¦ç‰Œè€ä¹…å€¼
+ 4"å…«å¦ç‰Œè€ä¹…å€¼
 
 
- 
+ 
 
- .
+ .
 
- 23
+ 23
 #
- 4"ç©ºé—´æˆ’æŒ‡è€ä¹…å€¼
+ 4"ç©ºé—´æˆ’æŒ‡è€ä¹…å€¼
 
 
- 
+ 
 
- +
+ +
 
- 23
+ 23
  
- ,"æ³•å™¨å¢åŠ ç»éªŒ
+ ,"æ³•å™¨å¢åŠ ç»éªŒ
 
 
- 
+ 
 
- $
+ $
 
- *+
+ *+
 #
- ,"å…«å¦ç‰Œå¢åŠ ç»éªŒ
+ ,"å…«å¦ç‰Œå¢åŠ ç»éªŒ
 
 
- 
+ 
 
- '
+ '
 
- *+
+ *+
 &
- )"ç©ºé—´æˆ’æŒ‡å¢åŠ ç»éªŒ
+ )"ç©ºé—´æˆ’æŒ‡å¢åŠ ç»éªŒ
 
 
- 
+ 
 
- $
+ $
 
- '(
+ '(
 
- 1"è¯¡å™¨è€ä¹…å€¼
+ 1"è¯¡å™¨è€ä¹…å€¼
 
 
- 
+ 
 
- ,
+ ,
 
- /0
+ /0
  
- 	+"è¯¡å™¨å¢åŠ ç»éªŒ
+ 	+"è¯¡å™¨å¢åŠ ç»éªŒ
 
 
- 	
+ 	
 
- 	%
+ 	%
 
- 	(*
+ 	(*
 5
-  ) å±€æœ«çµå® å¯¿å‘½ä¸æ•è·ç»Ÿè®¡ä¸ŠæŠ¥
+ ) å±€æœ«çµå® å¯¿å‘½ä¸æ•è·ç»Ÿè®¡ä¸ŠæŠ¥
 
 
 
-
+
 
- 
+ 
 
- 	
+ 	
 
- 
+ 
 
 
- 
+ 
 ,
-"æœ¬æ¬¡å¯¹å±€ç´¯è®¡æ‰£å‡é˜´å¯¿
+"æœ¬æ¬¡å¯¹å±€ç´¯è®¡æ‰£å‡é˜´å¯¿
 
 
-	
+	
 
-
+
 
 
-
+
 
-"é˜µäº¡æ¬¡æ•°
+"é˜µäº¡æ¬¡æ•°
 
 
-	
+	
 
-
+
 
 
-
+
  
-"æˆåŠŸæ•è·æ¬¡æ•°
+"æˆåŠŸæ•è·æ¬¡æ•°
 
 
-	
+	
 
-
+
 
 
-
+
 
 
-" '
+! &
 
 
-"
+!
 
- $
+ #
 
- $	
+ #	
 
- $
+ #
 
 
- $
+ #
 
-%
+$
 
-%	
+$	
 
-%
+$
 
 
-%
+$
 
-&
+%
 
-&	
+%	
 
-&
+%
 
 
-&
+%
 
 
-) .
+( -
 
 
-)
+(
 
- +
+ *
 
- +	
+ *	
 
- +
+ *
 
 
- +
+ *
 
-,
++
 
-,	
++	
 
-,
++
 
 
-,
++
 
-- 
+, 
 
--	
+,	
 
--
+,
 
 
--
+,
 
 
-0 5
+/ 4
 
 
-0
+/
 
- 2"å¼€å¯æ¬¡æ•°
+ 1"å¼€å¯æ¬¡æ•°
 
 
- 2	
+ 1	
 
- 2
+ 1
 
 
- 2
+ 1
 
-3"å®¹å™¨ç±»å‹
+2"å®¹å™¨ç±»å‹
 
 
-3	
+2	
 
-3
+2
 
 
-3
+2
 
-4"å®¹å™¨å“è´¨
+3"å®¹å™¨å“è´¨
 
 
-4	
+3	
 
-4
+3
 
 
-4
+3
 
-8 n DSç»“ç®—æ•°æ®
+7 m DSç»“ç®—æ•°æ®
 
 
 
-8
+7
 
- :"æˆ˜æŠ¥è¯¦æƒ…
+ 9"æˆ˜æŠ¥è¯¦æƒ…
 
 
- :
+ 9
 
 
- :
+ 9
 
- :
+ 9
 
-;!"è´¦æˆ·ç»éªŒå€¼
+:!"è´¦æˆ·ç»éªŒå€¼
 
 
-;	
+:	
 
-;
+:
 
 
-; 
+: 
  
-<7"è§’è‰²ä¿¡æ¯å˜æ›´
+;7"è§’è‰²ä¿¡æ¯å˜æ›´
 
 
-<
+;
 
-<!
+;!
 
-<"2
+;"2
 
-<56
+;56
 
-="æ¶ˆè€—å“èƒŒåŒ…
+<"æ¶ˆè€—å“èƒŒåŒ…
 
 
-=	
+<	
 
-=
+<
 
 
-=
+<
 )
->"æˆ˜åˆ©å“èƒŒåŒ…    --åºŸå¼ƒ
+="æˆ˜åˆ©å“èƒŒåŒ…    --åºŸå¼ƒ
 
 
->	
+=	
 
->
+=
 
 
->
+=
 
-?"å·¥å…·å“èƒŒåŒ…
+>"å·¥å…·å“èƒŒåŒ…
 
 
-?	
+>	
 
-?
+>
 
 
-?
+>
 
-@"æ®µä½
+?"æ®µä½
 
 
-@	
+?	
 
-@
+?
 
 
-@
+?
 
-A"æ®µä½ç§¯åˆ†
+@"æ®µä½ç§¯åˆ†
 
 
-A	
+@	
 
-A
+@
 
 
-A
+@
 #
-B,"è·å¾—çš„å¥–åŠ±å®ç®±
+A,"è·å¾—çš„å¥–åŠ±å®ç®±
 
 
-B
+A
 
-B
+A
 
-B%
+A%
 
-B*+
+A*+
 !
-	C*" å±€å†…å®Œæˆä»»åŠ¡
+	B*" å±€å†…å®Œæˆä»»åŠ¡
 
 
-	C
+	B
 
-	C#
+	B#
 
-	C')
+	B')
 !
 
-D5" å±€å†…å‡»æ€æ€ªç‰©
+C5" å±€å†…å‡»æ€æ€ªç‰©
 
 
 
-D
+C
 
 
-D 
+C 
 
 
-D!.
+C!.
 
 
-D24
+C24
 
-E"
+D"
  ç« èŠ‚id
 
 
-E	
+D	
 
-E
+D
 
 
-E
+D
 
-F" éš¾åº¦
+E" éš¾åº¦
 
 
-F	
+E	
 
-F
+E
 
 
-F
+E
 
-G)"å‚æˆ˜ç¥æ˜id
+F)"å‚æˆ˜ç¥æ˜id
 
 
-G
+F
 
-G
+F
 
-G!
+F!
 
-G&(
+F&(
 !
-H" æˆ˜åˆ©å“æ€»ä»·å€¼
+G" æˆ˜åˆ©å“æ€»ä»·å€¼
 
 
-H	
+G	
 
-H
+G
 
 
-H
+G
 
-I#"æˆ˜æŠ¥ç®€è¿°
+H#"æˆ˜æŠ¥ç®€è¿°
 
 
-I
+H
 
 
-I
+H
 
-I "
+H "
 ,
-J" æ¸¸æˆå¼€å§‹æ—¶é—´æˆ³(ç§’çº§)
+I" æ¸¸æˆå¼€å§‹æ—¶é—´æˆ³(ç§’çº§)
 
 
-J	
+I	
 
-J
+I
 
 
-J
+I
 ,
-K" æ¸¸æˆç»“æŸæ—¶é—´æˆ³(ç§’çº§)
+J" æ¸¸æˆç»“æŸæ—¶é—´æˆ³(ç§’çº§)
 
 
-K	
+J	
 
-K
+J
 
 
-K
+J
 ,
-L" å®Œæˆç‡/é€šå…³ç‡/æ’¤ç¦»ç‡
+K" å®Œæˆç‡/é€šå…³ç‡/æ’¤ç¦»ç‡
 
 
-L	
+K	
 
-L
+K
 
 
-L
+K
 /
-M)""å±€å†…è·å¾—çš„è´§å¸ç±»æˆ˜åˆ©å“
+L)""å±€å†…è·å¾—çš„è´§å¸ç±»æˆ˜åˆ©å“
 
 
-M
+L
 
-M#
+L#
 
-M&(
+L&(
 ,
-N)"å±€å†…è·å¾—çš„é“å…·æˆ˜åˆ©å“
+M)"å±€å†…è·å¾—çš„é“å…·æˆ˜åˆ©å“
 
 
-N
+M
 
-N#
+M#
 
-N&(
+M&(
 5
-O5"(å±€å†…è·å¾—çš„ä½¿ç”¨è¿‡é“å…·æˆ˜åˆ©å“
+N5"(å±€å†…è·å¾—çš„ä½¿ç”¨è¿‡é“å…·æˆ˜åˆ©å“
 
 
-O
+N
 
-O
+N
 
-O,
+N,
 
-O24
+N24
 
-P"ä¼¤å®³æ€»é‡
+O"ä¼¤å®³æ€»é‡
 
 
-P	
+O	
 
-P
+O
 
 
-P
+O
 
-Q"æ²»ç–—æ€»é‡
+P"æ²»ç–—æ€»é‡
 
 
-Q	
+P	
 
-Q
+P
 
 
-Q
+P
 &
-R1"å±€å†…å¼€å¯å®¹å™¨æ•°æ®
+Q1"å±€å†…å¼€å¯å®¹å™¨æ•°æ®
 
 
-R
+Q
 
-R
+Q
 
-R+
+Q+
 
-R.0
+Q.0
 
-S"å€’åœ°æ¬¡æ•°
+R"å€’åœ°æ¬¡æ•°
 
 
-S	
+R	
 
-S
+R
 
 
-S
+R
  
-T"æ‹‰èµ·é˜Ÿå‹æ¬¡æ•°
+S"æ‹‰èµ·é˜Ÿå‹æ¬¡æ•°
 
 
-T	
+S	
 
-T
+S
 
 
-T
+S
 
-U!"è´Ÿé‡ä½¿ç”¨ç‡
+T!"è´Ÿé‡ä½¿ç”¨ç‡
 
 
-U	
+T	
 
-U
+T
 
 
-U 
+T 
 
-V"æ˜¯å¦æ˜¯ç»„é˜Ÿ
+U"æ˜¯å¦æ˜¯ç»„é˜Ÿ
 
 
-V	
+U	
 
-V
+U
 
 
-V
+U
 
-W"æ˜¯å¦æ’¤ç¦»
+V"æ˜¯å¦æ’¤ç¦»
 
 
-W	
+V	
 
-W
+V
 
 
-W
+V
 B
-X""5 æœ¬å±€æ˜¯å¦å®Œæˆä¸»çº¿ä»»åŠ¡ 0-æœªå®Œæˆ 1-å®Œæˆ
+W""5 æœ¬å±€æ˜¯å¦å®Œæˆä¸»çº¿ä»»åŠ¡ 0-æœªå®Œæˆ 1-å®Œæˆ
 
 
-X	
+W	
 
-X
+W
 
 
-X!
+W!
 -
-Y"  æœ¬å±€å®Œæˆæ”¯çº¿ä»»åŠ¡æ•°é‡
+X"  æœ¬å±€å®Œæˆæ”¯çº¿ä»»åŠ¡æ•°é‡
 
 
-Y	
+X	
 
-Y
+X
 
 
-Y
+X
 3
- Z!"& æœ¬å±€æ˜¯å¦å‡»æ€é¬¼ç‹ 0-å¦ 1-æ˜¯
+ Y!"& æœ¬å±€æ˜¯å¦å‡»æ€é¬¼ç‹ 0-å¦ 1-æ˜¯
 
 
- Z	
+ Y	
 
- Z
+ Y
 
 
- Z 
+ Y 
 ?
-![,"2 è¢«æ”¾å…¥æˆ˜åˆ©å“çš„å±€å¤–å¸¦å…¥çš„å”¯ä¸€é“å…·
+!Z,"2 è¢«æ”¾å…¥æˆ˜åˆ©å“çš„å±€å¤–å¸¦å…¥çš„å”¯ä¸€é“å…·
 
 
-![
+!Z
 
-![
+!Z
 
-![&
+!Z&
 
-![)+
+!Z)+
 p
-"\."c å±€å†…æ”¶é›†çš„é“å…·(å±€å†…é“å…·id -> æ•°é‡, å±€å†…idå±€å¤–æ— é…ç½®, ä»…ç”¨äºä»»åŠ¡åŸ‹ç‚¹87)
+"[."c å±€å†…æ”¶é›†çš„é“å…·(å±€å†…é“å…·id -> æ•°é‡, å±€å†…idå±€å¤–æ— é…ç½®, ä»…ç”¨äºä»»åŠ¡åŸ‹ç‚¹87)
 
 
-"\
+"[
 
-"\(
+"[(
 
-"\+-
+"[+-
 p
-#]."c å±€å†…æ¶ˆè€—çš„é“å…·(å±€å†…é“å…·id -> æ•°é‡, å±€å†…idå±€å¤–æ— é…ç½®, ä»…ç”¨äºä»»åŠ¡åŸ‹ç‚¹88)
+#\."c å±€å†…æ¶ˆè€—çš„é“å…·(å±€å†…é“å…·id -> æ•°é‡, å±€å†…idå±€å¤–æ— é…ç½®, ä»…ç”¨äºä»»åŠ¡åŸ‹ç‚¹88)
 
 
-#]
+#\
 
-#](
+#\(
 
-#]+-
+#\+-
 ^
-$^,"Q å±€å†…å‡»æ€é¬¼ç‹ç»Ÿè®¡(é¬¼ç‹id -> å‡»æ€æ¬¡æ•°, ç«é€Ÿæ¦œæŒ‰é¬¼ç‹åˆ†æ¦œç”¨)
+$],"Q å±€å†…å‡»æ€é¬¼ç‹ç»Ÿè®¡(é¬¼ç‹id -> å‡»æ€æ¬¡æ•°, ç«é€Ÿæ¦œæŒ‰é¬¼ç‹åˆ†æ¦œç”¨)
 
 
-$^
+$]
 
-$^&
+$]&
 
-$^)+
+$])+
 †
-%_""y æœ¬å±€ç”Ÿæ•ˆçš„è¯æ¡IDåˆ—è¡¨(å¼€å±€æ—¶å®é™…ç”Ÿæ•ˆçš„è¯æ¡, æœªå¼€è¯æ¡ä¸ºç©º; ç«é€Ÿæ¦œéš¾åº¦åˆ†=Î£AllTag.tagscore)
+%^""y æœ¬å±€ç”Ÿæ•ˆçš„è¯æ¡IDåˆ—è¡¨(å¼€å±€æ—¶å®é™…ç”Ÿæ•ˆçš„è¯æ¡, æœªå¼€è¯æ¡ä¸ºç©º; ç«é€Ÿæ¦œéš¾åº¦åˆ†=Î£AllTag.tagscore)
 
 
-%_
+%^
 
-%_
+%^
 
-%_
+%^
 
-%_!
+%^!
 B
-&`*"5 å±€æœ«å‡ºæˆ˜çµå® é˜´å¯¿ç»“ç®—(12.Aä¸€æ¬¡æ€§è½åº“)
+&_*"5 å±€æœ«å‡ºæˆ˜çµå® é˜´å¯¿ç»“ç®—(12.Aä¸€æ¬¡æ€§è½åº“)
 
 
-&`
+&_
 
-&`$
+&_$
 
-&`')
+&_')
 *
-'a#" å®—é—¨è®¨ä¼å…¨é˜Ÿæ€»ç›´ä¼¤
+'`#" å®—é—¨è®¨ä¼å…¨é˜Ÿæ€»ç›´ä¼¤
 
 
-'a	
+'`	
 
-'a
+'`
 
 
-'a "
+'` "
 -
-(b "  å®—é—¨è®¨ä¼ä¸ªäººæœ‰æ•ˆå¾—åˆ†
+(a "  å®—é—¨è®¨ä¼ä¸ªäººæœ‰æ•ˆå¾—åˆ†
 
 
-(b	
+(a	
 
-(b
+(a
 
 
-(b
+(a
 -
-)c$"  å®—é—¨è®¨ä¼æœ¬å±€ç ´ç›¾ç®¡æ•°
+)b$"  å®—é—¨è®¨ä¼æœ¬å±€ç ´ç›¾ç®¡æ•°
 
 
-)c	
+)b	
 
-)c
+)b
 
 
-)c!#
+)b!#
 2
-*d#"% å®—é—¨è®¨ä¼æœ‰æ•ˆå‚æˆ˜æ—¶é•¿(ç§’)
+*c#"% å®—é—¨è®¨ä¼æœ‰æ•ˆå‚æˆ˜æ—¶é•¿(ç§’)
 
 
-*d	
+*c	
 
-*d
+*c
 
 
-*d "
+*c "
 H
-+e"; [PVPVE] æœ‰æ•ˆPVPå‡»æ€æ•°ï¼ˆåŒç›®æ ‡æ¯å±€æœ€å¤š2æ¬¡ï¼‰
++d"; [PVPVE] æœ‰æ•ˆPVPå‡»æ€æ•°ï¼ˆåŒç›®æ ‡æ¯å±€æœ€å¤š2æ¬¡ï¼‰
 
 
-+e	
++d	
 
-+e
++d
 
 
-+e
++d
 )
-,f" [PVPVE] æœ‰æ•ˆPVPåŠ©æ”»æ•°
+,e" [PVPVE] æœ‰æ•ˆPVPåŠ©æ”»æ•°
 
 
-,f	
+,e	
 
-,f
+,e
 
 
-,f
+,e
 )
--g!" [PVPVE] æˆåŠŸç ´é˜³æ¬¡æ•°
+-f!" [PVPVE] æˆåŠŸç ´é˜³æ¬¡æ•°
 
 
--g	
+-f	
 
--g
+-f
 
 
--g 
+-f 
 8
-.h#"+ [PVPVE] ä»æ•Œæ–¹æˆ˜åˆ©å“ç›’ç¼´è·ä¼°å€¼
+.g#"+ [PVPVE] ä»æ•Œæ–¹æˆ˜åˆ©å“ç›’ç¼´è·ä¼°å€¼
 
 
-.h	
+.g	
 
-.h
+.g
 
 
-.h "
+.g "
 #
-/i" [PVPVE] å°é˜Ÿåæ¬¡
+/h" [PVPVE] å°é˜Ÿåæ¬¡
 
 
-/i	
+/h	
 
-/i
+/h
 
 
-/i
+/h
 3
-0j"& [PVPVE] æ˜¯å¦çº¯ç‹¬ç‹¼è¿›å±€(1=æ˜¯)
+0i"& [PVPVE] æ˜¯å¦çº¯ç‹¬ç‹¼è¿›å±€(1=æ˜¯)
 
 
-0j	
+0i	
 
-0j
+0i
 
 
-0j
+0i
 B
-1k!"5 [PVPVE] å•å±€è€ä¹…æŸè€—æ˜¯å¦è§¦å‘å°é¡¶(1=æ˜¯)
+1j!"5 [PVPVE] å•å±€è€ä¹…æŸè€—æ˜¯å¦è§¦å‘å°é¡¶(1=æ˜¯)
 
 
-1k	
+1j	
 
-1k
+1j
 
 
-1k 
+1j 
 V
-2l#"I [PVPVE] å‡€å¸¦å‡ºæˆ˜åˆ©å“ä¼°å€¼ï¼ˆå‰”é™¤åŸå¸¦å…¥è£…å¤‡ä¸é“å…·æ ï¼‰
+2k#"I [PVPVE] å‡€å¸¦å‡ºæˆ˜åˆ©å“ä¼°å€¼ï¼ˆå‰”é™¤åŸå¸¦å…¥è£…å¤‡ä¸é“å…·æ ï¼‰
 
 
-2l	
+2k	
 
-2l
+2k
 
 
-2l "
-i
-3m"\ [PVPVE] ç»“ç®—åç‹¬ç«‹å›å†™å±€å¤–ä¹¾å¤åŒ£ç‰©å“ï¼ˆä¸æ··å…¥BootyItemsé˜²åŒå€åˆ·ç‰©ï¼‰
+2k "
+
+3l" [PVPVE] ç»“ç®—ä¹¾å¤åŒ£ç‰©å“æ¸…å•ï¼ˆç»“ç®—æ—¶å·²å¹¶å…¥ä»“åº“/é‚®ä»¶å¹¶æ¸…ç©ºå±€å¤–åŒ£ï¼Œä¸æ··å…¥BootyItemsé˜²åŒå€åˆ·ç‰©ï¼‰
 
 
-3m	
+3l	
 
-3m
+3l
 
 
-3m
+3l
  
-q u ç©å®¶è¿›å…¥ä¸»åŸ
+p t ç©å®¶è¿›å…¥ä¸»åŸ
 
 
 
-q
+p
 
- s
+ r
 
- s	
+ r	
 
- s
+ r
 
 
- s
+ r
 
-t
+s
 
-t	
+s	
 
-t
+s
 
 
-t
+s
 
 
-w {
+v z
 
 
-w
+v
 9
- y", æœåŠ¡å™¨éªŒè¯è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
+ x", æœåŠ¡å™¨éªŒè¯è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
 
 
- y	
+ x	
 
- y
+ x
 
 
- y
+ x
 
-z" é”™è¯¯ä¿¡æ¯
+y" é”™è¯¯ä¿¡æ¯
 
 
-z
+y
 
 
-z
+y
 
-z
+y
 !
-~ ‚ ç©å®¶é€€å‡ºä¸»åŸ
+}  ç©å®¶é€€å‡ºä¸»åŸ
 
 
 
-~
+}
+
+ 
 
- €
-
- €	
-
- €
-
-
- €
+ 	
 
-
+ 
 
-	
+
+ 
+
+€
 
-
+€	
+
+€
 
 
-
+€
 
-	„ ˆ
+	ƒ ‡
 
-	„
+	ƒ
 :
-	 †", æœåŠ¡å™¨éªŒè¯è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
+	 …", æœåŠ¡å™¨éªŒè¯è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
 
 
-	 †	
+	 …	
 
-	 †
+	 …
 
 
-	 †
+	 …
 
-	‡" é”™è¯¯ä¿¡æ¯
+	†" é”™è¯¯ä¿¡æ¯
 
 
-	‡
+	†
 
 
-	‡
+	†
 
-	‡
+	†
 "
 
-‹  ä¸»åŸä¿¡æ¯åŒæ­¥
+Š  ä¸»åŸä¿¡æ¯åŒæ­¥
 
 
 
-‹
+Š
 
 
- $
+ Œ$
 
 
- 	
+ Œ	
 
 
- 
+ Œ
 
 
 
- "#
+ Œ"#
 
 
-
+
 
 
-	
+	
 
 
-
+
 
 
 
-
+
 
-‘ •
+ ”
 
-‘
+
 :
- “", æœåŠ¡å™¨éªŒè¯è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
+ ’", æœåŠ¡å™¨éªŒè¯è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
 
 
- “	
+ ’	
 
- “
+ ’
 
 
- “
+ ’
 
-”" é”™è¯¯ä¿¡æ¯
+“" é”™è¯¯ä¿¡æ¯
 
 
-”
+“
 
 
-”
+“
 
-”
+“
 %
-˜  ç»™ç©å®¶æ·»åŠ é“å…·
+— œ ç»™ç©å®¶æ·»åŠ é“å…·
 
 
-˜"
+—"
 
- š
+ ™
 
- š	
+ ™	
 
- š
+ ™
 
 
- š
+ ™
 
-›
+š
 
-›	
+š	
 
-›
+š
 
 
-›
+š
 
-œ+
+›+
 
-œ
+›
 
-œ
+›
 
-œ&
+›&
 
-œ)*
+›)*
 
-Ÿ £
+ ¢
 
-Ÿ"
+"
 :
- ¡", æœåŠ¡å™¨éªŒè¯è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
+  ", æœåŠ¡å™¨éªŒè¯è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
 
 
- ¡	
+  	
 
- ¡
+  
 
 
- ¡
+  
 
-¢" é”™è¯¯ä¿¡æ¯
+¡" é”™è¯¯ä¿¡æ¯
 
 
-¢
+¡
 
 
-¢
+¡
 
-¢
+¡
 *
-¦ « DSè·å–ç©å®¶è´¦å·æ•°æ®
+¥ ª DSè·å–ç©å®¶è´¦å·æ•°æ®
 
 
-¦
+¥
 
- © åè®®æ•°æ®
+ ¨ åè®®æ•°æ®
 
 
- ©	
+ ¨	
 
- ©
+ ¨
 
 
- ©
+ ¨
 "
-ª" è¯·æ±‚çš„ç©å®¶uid
+©" è¯·æ±‚çš„ç©å®¶uid
 
 
-ª
+©
 
-ª
+©
 
-ª
+©
 
-­ ´
+¬ ³
 
-­
+¬
 :
- ¯$", æœåŠ¡å™¨éªŒè¯è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
+ ®$", æœåŠ¡å™¨éªŒè¯è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
 
 
- ¯	
+ ®	
 
- ¯
+ ®
 
 
- ¯"#
+ ®"#
 
-°$" é”™è¯¯ä¿¡æ¯
+¯$" é”™è¯¯ä¿¡æ¯
 
 
-°
+¯
 
 
-°
+¯
 
-°"#
+¯"#
 
-±$
+°$
 
-±	
+°	
 
-±
+°
 
 
-±"#
+°"#
 
-²$
+±$
 
-²
+±
 
-²
+±
 
-²"#
+±"#
 
-³$
+²$
 
-³
+²
 
-³
+²
 
-³"#
+²"#
 *
-· ½ DSè·å–ç©å®¶èƒŒåŒ…æ•°æ®
+¶ ¼ DSè·å–ç©å®¶èƒŒåŒ…æ•°æ®
 
 
-·
+¶
 
- º åè®®æ•°æ®
+ ¹ åè®®æ•°æ®
 
 
- º	
+ ¹	
 
- º
+ ¹
 
 
- º
+ ¹
 "
-»" è¯·æ±‚çš„ç©å®¶uid
+º" è¯·æ±‚çš„ç©å®¶uid
 
 
-»
+º
 
-»
+º
 
-»
+º
 
-¼$" èƒŒåŒ…ç±»å‹
+»$" èƒŒåŒ…ç±»å‹
 
 
-¼
+»
 
-¼
+»
 
-¼
+»
 
-¼"#
+»"#
 
-¿ Æ
+¾ Å
 
-¿
+¾
 :
- Á$", æœåŠ¡å™¨éªŒè¯è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
+ À$", æœåŠ¡å™¨éªŒè¯è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
 
 
- Á	
+ À	
 
- Á
+ À
 
 
- Á"#
+ À"#
 
-Â$" é”™è¯¯ä¿¡æ¯
+Á$" é”™è¯¯ä¿¡æ¯
 
 
-Â
+Á
 
 
-Â
+Á
 
-Â"#
+Á"#
 
-Ã$
+Â$
 
-Ã	
+Â	
 
-Ã
+Â
 
 
-Ã"#
+Â"#
 
-Ä$
+Ã$
 
-Ä
+Ã
 
-Ä
+Ã
 
-Ä"#
+Ã"#
 
-Å,
+Ä,
 
-Å
+Ä
 
-Å!
+Ä!
 
-Å*+
+Ä*+
 *
-É Ï DSè·å–ç©å®¶è§’è‰²æ•°æ®
+È Î DSè·å–ç©å®¶è§’è‰²æ•°æ®
 
 
-É
+È
 
- Ì åè®®æ•°æ®
+ Ë åè®®æ•°æ®
 
 
- Ì	
+ Ë	
 
- Ì
+ Ë
 
 
- Ì
+ Ë
 "
-Í" è¯·æ±‚çš„ç©å®¶uid
+Ì" è¯·æ±‚çš„ç©å®¶uid
 
 
-Í
+Ì
 
-Í
+Ì
 
-Í
+Ì
 
-Î!"
+Í!"
  è§’è‰²id
 
 
-Î
+Í
 
-Î
+Í
 
-Î
+Í
 
-Î 
+Í 
 
-Ñ Ø
+Ğ ×
 
-Ñ
+Ğ
 :
- Ó$", æœåŠ¡å™¨éªŒè¯è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
+ Ò$", æœåŠ¡å™¨éªŒè¯è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
 
 
- Ó	
+ Ò	
 
- Ó
+ Ò
 
 
- Ó"#
+ Ò"#
 
-Ô$" é”™è¯¯ä¿¡æ¯
+Ó$" é”™è¯¯ä¿¡æ¯
 
 
-Ô
+Ó
 
 
-Ô
+Ó
 
-Ô"#
+Ó"#
 
-Õ$
+Ô$
 
-Õ	
+Ô	
 
-Õ
+Ô
 
 
-Õ"#
+Ô"#
 
-Ö$
+Õ$
 
-Ö
+Õ
 
-Ö
+Õ
 
-Ö"#
+Õ"#
 
-×,
+Ö,
 
-×
+Ö
 
-×&
+Ö&
 
-×*+
+Ö*+
 $
-Û Ş DSè·å–æˆ¿é—´æ•°æ®
+Ú İ DSè·å–æˆ¿é—´æ•°æ®
 
 
-Û
+Ú
 
- İ
+ Ü
 
- İ	
+ Ü	
 
- İ
+ Ü
 
 
- İ
+ Ü
 
-à æ
+ß å
 
-à
+ß
 :
- â", æœåŠ¡å™¨éªŒè¯è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
+ á", æœåŠ¡å™¨éªŒè¯è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
 
 
- â	
+ á	
 
- â
+ á
 
 
- â
+ á
 
-ã" é”™è¯¯ä¿¡æ¯
+â" é”™è¯¯ä¿¡æ¯
 
 
-ã
+â
 
 
-ã
+â
 
-ã
+â
 
-ä
+ã
 
-ä	
+ã	
 
-ä
+ã
 
 
-ä
+ã
 
-å
+ä
 
-å
+ä
 
 
-å
+ä
 
-å
+ä
 *
-é î DSè·å–ç©å®¶å›¾é‰´æ•°æ®
+è í DSè·å–ç©å®¶å›¾é‰´æ•°æ®
 
 
-é
+è
 
- ì åè®®æ•°æ®
+ ë åè®®æ•°æ®
 
 
- ì	
+ ë	
 
- ì
+ ë
 
 
- ì
+ ë
 "
-í" è¯·æ±‚çš„ç©å®¶uid
+ì" è¯·æ±‚çš„ç©å®¶uid
 
 
-í
+ì
 
-í
+ì
 
-í
+ì
 
-ğ ÷
+ï ö
 
-ğ
+ï
 :
- ò$", æœåŠ¡å™¨éªŒè¯è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
+ ñ$", æœåŠ¡å™¨éªŒè¯è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
 
 
- ò	
+ ñ	
 
- ò
+ ñ
 
 
- ò"#
+ ñ"#
 
-ó$" é”™è¯¯ä¿¡æ¯
+ò$" é”™è¯¯ä¿¡æ¯
 
 
-ó
+ò
 
 
-ó
+ò
 
-ó"#
+ò"#
 
-ô$
+ó$
 
-ô	
+ó	
 
-ô
+ó
 
 
-ô"#
+ó"#
 
-õ$
+ô$
 
-õ
+ô
 
-õ
+ô
 
-õ"#
+ô"#
 
-ö$
+õ$
 
-ö
+õ
 
-ö
+õ
 
-ö"#
+õ"#
 -
-ú ş DSé€šçŸ¥ç©å®¶å·²è¿›å…¥å‰¯æœ¬
+ù ı DSé€šçŸ¥ç©å®¶å·²è¿›å…¥å‰¯æœ¬
 
 
-ú#
+ù#
 
- ü
+ û
 
- ü	
+ û	
 
- ü
+ û
 
 
- ü
+ û
 
-ı
+ü
 
-ı
+ü
 
-ı
+ü
 
-ı
+ü
 
-ı
+ü
 
-€ †
+ÿ …
 
-€#
+ÿ#
 :
- ‚$", æœåŠ¡å™¨éªŒè¯è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
+ $", æœåŠ¡å™¨éªŒè¯è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
 
 
- ‚	
+ 	
 
- ‚
+ 
 
 
- ‚"#
+ "#
 
-ƒ$" é”™è¯¯ä¿¡æ¯
+‚$" é”™è¯¯ä¿¡æ¯
 
 
-ƒ
+‚
 
 
-ƒ
+‚
 
-ƒ"#
+‚"#
 
-„
+ƒ
 
-„	
+ƒ	
 
-„
+ƒ
 
 
-„
+ƒ
 
-…
+„
 
-…
+„
 
-…
+„
 
-…
+„
 
-…
+„
 -
-‰  DSé€šçŸ¥ç©å®¶å·²é€€å‡ºå‰¯æœ¬
+ˆ  DSé€šçŸ¥ç©å®¶å·²é€€å‡ºå‰¯æœ¬
 
 
-‰"
+ˆ"
 
- ‹
+ Š
 
- ‹	
+ Š	
 
- ‹
+ Š
 
 
- ‹
+ Š
 
-Œ
+‹
 
-Œ	
+‹	
 
-Œ
+‹
 
 
-Œ
+‹
 )
-"æ˜¯å¦ç»“ç®— 0--å¦ 1--æ˜¯
+Œ"æ˜¯å¦ç»“ç®— 0--å¦ 1--æ˜¯
 
 
-	
+Œ	
 
-
+Œ
 
 
-
+Œ
 
-$"ç»“ç®—æ•°æ®
+$"ç»“ç®—æ•°æ®
 
 
-
+
 
-
+
 
-"#
+"#
 
-‘ —
+ –
 
-‘"
+"
 :
- “$", æœåŠ¡å™¨éªŒè¯è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
+ ’$", æœåŠ¡å™¨éªŒè¯è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
 
 
- “	
+ ’	
 
- “
+ ’
 
 
- “"#
+ ’"#
 
-”$" é”™è¯¯ä¿¡æ¯
+“$" é”™è¯¯ä¿¡æ¯
 
 
-”
+“
 
 
-”
+“
 
-”"#
+“"#
 
-•
+”
 
-•	
+”	
 
-•
+”
 
 
-•
+”
 
-–
+•
 
-–	
+•	
 
-–
+•
 
 
-–
+•
 '
-š Ÿ DSé€šçŸ¥å‰¯æœ¬å·²ç»“æŸ
+™  DSé€šçŸ¥å‰¯æœ¬å·²ç»“æŸ
 
 
-š
+™
 
- œ
+ ›
 
- œ	
+ ›	
 
- œ
+ ›
 
 
- œ
+ ›
 )
-"æ˜¯å¦ç»“ç®— 0--å¦ 1--æ˜¯
+œ"æ˜¯å¦ç»“ç®— 0--å¦ 1--æ˜¯
 
 
-	
+œ	
 
-
+œ
 
 
-
+œ
 
-1"ç»“ç®—æ•°æ®
+1"ç»“ç®—æ•°æ®
 
 
-
+
 
-+
++
 
-/0
+/0
 
-¡ ¦
+  ¥
 
-¡
+ 
 :
- £$", æœåŠ¡å™¨éªŒè¯è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
+ ¢$", æœåŠ¡å™¨éªŒè¯è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
 
 
- £	
+ ¢	
 
- £
+ ¢
 
 
- £"#
+ ¢"#
 
-¤$" é”™è¯¯ä¿¡æ¯
+£$" é”™è¯¯ä¿¡æ¯
 
 
-¤
+£
 
 
-¤
+£
 
-¤"#
+£"#
 
-¥
+¤
 
-¥	
+¤	
 
-¥
+¤
 
 
-¥
+¤
 <
-© ¬. é€šçŸ¥DSç©å®¶å·²å’Œä¸»æœåŠ¡å™¨æ–­å¼€è¿æ¥
+¨ «. é€šçŸ¥DSç©å®¶å·²å’Œä¸»æœåŠ¡å™¨æ–­å¼€è¿æ¥
 
 
-©"
+¨"
 
- «
+ ª
 
- «	
+ ª	
 
- «
+ ª
 
 
- «
+ ª
 
-® ³
+­ ²
 
-®#
+­#
 
- ± åè®®æ•°æ®
+ ° åè®®æ•°æ®
 
 
- ±	
+ °	
 
- ±
+ °
 
 
- ±
+ °
 "
-²" è¯·æ±‚çš„ç©å®¶uid
+±" è¯·æ±‚çš„ç©å®¶uid
 
 
-²
+±
 
-²
+±
 
-²
+±
 
- µ ¼
+ ´ »
 
- µ#
+ ´#
 :
-  ·$", æœåŠ¡å™¨éªŒè¯è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
+  ¶$", æœåŠ¡å™¨éªŒè¯è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
 
 
-  ·	
+  ¶	
 
-  ·
+  ¶
 
 
-  ·"#
+  ¶"#
 
- ¸$" é”™è¯¯ä¿¡æ¯
+ ·$" é”™è¯¯ä¿¡æ¯
 
 
- ¸
+ ·
 
 
- ¸
+ ·
 
- ¸"#
+ ·"#
 
- ¹$
+ ¸$
 
- ¹	
+ ¸	
 
- ¹
+ ¸
 
 
- ¹"#
+ ¸"#
 
- º$
+ ¹$
 
- º
+ ¹
 
- º
+ ¹
 
- º"#
+ ¹"#
 
- »$
+ º$
 
- »
+ º
 
- »
+ º
 
- »"#
+ º"#
 
-!¾ Ã
+!½ Â
 
-!¾#
+!½#
 
-! À
+! ¿
 
-! À	
+! ¿	
 
-! À
+! ¿
 
 
-! À
+! ¿
 
-!Á
+!À
 
-!Á	
+!À	
 
-!Á
+!À
 
 
-!Á
+!À
 
-!Â)
+!Á)
 
-!Â
+!Á
 
-!Â
+!Á
 
-!Â$
+!Á$
 
-!Â'(
+!Á'(
 
-"Å É
+"Ä È
 
-"Å#
+"Ä#
 :
-" Ç$", æœåŠ¡å™¨éªŒè¯è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
+" Æ$", æœåŠ¡å™¨éªŒè¯è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
 
 
-" Ç	
+" Æ	
 
-" Ç
+" Æ
 
 
-" Ç"#
+" Æ"#
 
-"È$" é”™è¯¯ä¿¡æ¯
+"Ç$" é”™è¯¯ä¿¡æ¯
 
 
-"È
+"Ç
 
 
-"È
+"Ç
 
-"È"#
+"Ç"#
 *
-#Ì Ñ DSè·å–ç©å®¶å¤è‘£æ•°æ®
+#Ë Ğ DSè·å–ç©å®¶å¤è‘£æ•°æ®
 
 
-#Ì 
+#Ë 
 
-# Ï åè®®æ•°æ®
+# Î åè®®æ•°æ®
 
 
-# Ï	
+# Î	
 
-# Ï
+# Î
 
 
-# Ï
+# Î
 "
-#Ğ" è¯·æ±‚çš„ç©å®¶uid
+#Ï" è¯·æ±‚çš„ç©å®¶uid
 
 
-#Ğ
+#Ï
 
-#Ğ
+#Ï
 
-#Ğ
+#Ï
 
-$Ó Ú
+$Ò Ù
 
-$Ó 
+$Ò 
 :
-$ Õ$", æœåŠ¡å™¨éªŒè¯è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
+$ Ô$", æœåŠ¡å™¨éªŒè¯è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
 
 
-$ Õ	
+$ Ô	
 
-$ Õ
+$ Ô
 
 
-$ Õ"#
+$ Ô"#
 
-$Ö$" é”™è¯¯ä¿¡æ¯
+$Õ$" é”™è¯¯ä¿¡æ¯
 
 
-$Ö
+$Õ
 
 
-$Ö
+$Õ
 
-$Ö"#
+$Õ"#
 
-$×$
+$Ö$
 
-$×	
+$Ö	
 
-$×
+$Ö
 
 
-$×"#
+$Ö"#
 
-$Ø$
+$×$
 
-$Ø
+$×
 
-$Ø
+$×
 
-$Ø"#
+$×"#
 %
-$Ù5" å¤è‘£å±•ç¤ºæŸœæ•°æ®
+$Ø5" å¤è‘£å±•ç¤ºæŸœæ•°æ®
 
 
-$Ù
+$Ø
 
-$Ù0
+$Ø0
 
-$Ù34
+$Ø34
 %
-%İ à è·å–äº¤æ˜“è¡Œå‡ä»·
+%Ü ß è·å–äº¤æ˜“è¡Œå‡ä»·
 
 
-%İ'
+%Ü'
 
-% ß$
+% Ş$
 
-% ß
+% Ş
 
-% ß
+% Ş
 
-% ß"#
+% Ş"#
 
-&â é
+&á è
 
-&â'
+&á'
 4
-& ä"& æœåŠ¡å™¨è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
+& ã"& æœåŠ¡å™¨è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
 
 
-& ä
+& ã
 
-& ä
+& ã
 
-& ä
+& ã
 
-&å" é”™è¯¯ä¿¡æ¯
+&ä" é”™è¯¯ä¿¡æ¯
 
 
-&å
+&ä
 
 
-&å
+&ä
 
-&å
+&ä
 
-&æ,
+&å,
 
-&æ
+&å
 
-&æ
+&å
 
-&æ*+
+&å*+
 
-&ç4
+&æ4
 
-&ç
+&æ
 
-&ç+
+&æ+
 
-&ç23
+&æ23
 
-&è<
+&ç<
 
-&è
+&ç
 
-&è0
+&ç0
 
-&è:;
+&ç:;
 .
-'ì ğ  DSè·å–ç©å®¶è´¦æˆ·buffæ•°æ®
+'ë ï  DSè·å–ç©å®¶è´¦æˆ·buffæ•°æ®
 
 
-'ì$
+'ë$
 
-' î
+' í
 
-' î	
+' í	
 
-' î
+' í
 
 
-' î
+' í
 "
-'ï" è¯·æ±‚çš„ç©å®¶uid
+'î" è¯·æ±‚çš„ç©å®¶uid
 
 
-'ï
+'î
 
-'ï
+'î
 
-'ï
+'î
 
-(ò ù
+(ñ ø
 
-(ò$
+(ñ$
 :
-( ô$", æœåŠ¡å™¨éªŒè¯è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
+( ó$", æœåŠ¡å™¨éªŒè¯è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
 
 
-( ô	
+( ó	
 
-( ô
+( ó
 
 
-( ô"#
+( ó"#
 
-(õ$" é”™è¯¯ä¿¡æ¯
+(ô$" é”™è¯¯ä¿¡æ¯
 
 
-(õ
+(ô
 
 
-(õ
+(ô
 
-(õ"#
+(ô"#
 
-(ö$
+(õ$
 
-(ö	
+(õ	
 
-(ö
+(õ
 
 
-(ö"#
+(õ"#
 
-(÷$
+(ö$
 
-(÷
+(ö
 
-(÷
+(ö
 
-(÷"#
+(ö"#
 7
-(ø*") è´¦æˆ·buffæ•°æ®ï¼ˆkeyä¸ºbuff_effectï¼‰
+(÷*") è´¦æˆ·buffæ•°æ®ï¼ˆkeyä¸ºbuff_effectï¼‰
 
 
-(ø
+(÷
 
-(ø%
+(÷%
 
-(ø()
+(÷()
 0
-)ü €" DSè·å–ç©å®¶é•‡å±±ä¹‹å®æ•°æ®
+)û ÿ" DSè·å–ç©å®¶é•‡å±±ä¹‹å®æ•°æ®
 
 
-)ü 
+)û 
 
-) ş
+) ı
 
-) ş	
+) ı	
 
-) ş
+) ı
 
 
-) ş
+) ı
 "
-)ÿ" è¯·æ±‚çš„ç©å®¶uid
+)ş" è¯·æ±‚çš„ç©å®¶uid
 
 
-)ÿ
+)ş
 
-)ÿ
+)ş
 
-)ÿ
+)ş
 
-*‚ ‰
+* ˆ
 
-*‚ 
+* 
 :
-* „$", æœåŠ¡å™¨éªŒè¯è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
+* ƒ$", æœåŠ¡å™¨éªŒè¯è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
 
 
-* „	
+* ƒ	
 
-* „
+* ƒ
 
 
-* „"#
+* ƒ"#
 
-*…$" é”™è¯¯ä¿¡æ¯
+*„$" é”™è¯¯ä¿¡æ¯
 
 
-*…
+*„
 
 
-*…
+*„
 
-*…"#
+*„"#
 
-*†$
+*…$
 
-*†	
+*…	
 
-*†
+*…
 
 
-*†"#
+*…"#
 
-*‡$
+*†$
 
-*‡
+*†
 
-*‡
+*†
 
-*‡"#
+*†"#
 (
-*ˆ!" ç©å®¶é•‡å±±ä¹‹å®æ•°æ®
+*‡!" ç©å®¶é•‡å±±ä¹‹å®æ•°æ®
 
 
-*ˆ
+*‡
 
-*ˆ
+*‡
 
-*ˆ 
+*‡ 
 1
-+Œ ‘# æµ‹è¯•æ”¶åˆ°ç»“ç®—æ¥å£å¹¶æ‰“å°
++‹ # æµ‹è¯•æ”¶åˆ°ç»“ç®—æ¥å£å¹¶æ‰“å°
 
 
-+Œ 
++‹ 
 
-+ 
++ 
 
-+ 	
++ 	
 
-+ 
++ 
 
 
-+ 
++ 
 
-+
++
 
-+	
++	
 
-+
++
 
 
-+
++
 
-+$"ç»“ç®—æ•°æ®
++$"ç»“ç®—æ•°æ®
 
 
-+
++
 
-+
++
 
-+"#
++"#
 
-,“ ›
+,’ š
 
-,“ 
+,’ 
 :
-, •$", æœåŠ¡å™¨éªŒè¯è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
+, ”$", æœåŠ¡å™¨éªŒè¯è¿”å›,0æˆåŠŸ,å…¶ä»–å¤±è´¥
 
 
-, •	
+, ”	
 
-, •
+, ”
 
 
-, •"#
+, ”"#
 
-,–$" é”™è¯¯ä¿¡æ¯
+,•$" é”™è¯¯ä¿¡æ¯
 
 
-,–
+,•
 
 
-,–
+,•
 
-,–"#
+,•"#
 
-,—
+,–
 
-,—	
+,–	
 
-,—
+,–
 
 
-,—
+,–
 
-,˜
+,—
 
-,˜	
+,—	
 
-,˜
+,—
 
 
-,˜
+,—
 
-,™$"ç»“ç®—æ•°æ®
+,˜$"ç»“ç®—æ•°æ®
 
 
-,™
+,˜
 
-,™
+,˜
 
-,™"#
+,˜"#
 
-,š" ç»“ç®—å­—ç¬¦ä¸²
+,™" ç»“ç®—å­—ç¬¦ä¸²
 
 
-,š
+,™
 
 
-,š
+,™
 
-,š
+,™
 D
-- ¢6 DSè·å–ç©å®¶å‡ºæˆ˜çµå® åŠè¯¡å™¨æ§½11è¯æ¡å¿«ç…§
+- ¡6 DSè·å–ç©å®¶å‡ºæˆ˜çµå® åŠè¯¡å™¨æ§½11è¯æ¡å¿«ç…§
 
 
--$
+-$
 
--  
+- Ÿ
 
--  	
+- Ÿ	
 
--  
+- Ÿ
 
 
--  
+- Ÿ
 
--¡
+- 
 
--¡	
+- 	
 
--¡
+- 
 
 
--¡
+- 
 
-.¤ ¬
+.£ «
 
-.¤$
+.£$
 
-. ¦"
+. ¥"
 
-. ¦	
+. ¥	
 
-. ¦
+. ¥
 
 
-. ¦ !
+. ¥ !
 
-.§"
+.¦"
 
-.§
+.¦
 
 
-.§
+.¦
 
-.§ !
+.¦ !
 
-.¨"
+.§"
 
-.¨	
+.§	
 
-.¨
+.§
 
 
-.¨ !
+.§ !
 
-.©"
+.¨"
 
-.©	
+.¨	
 
-.©
+.¨
 
 
-.© !
+.¨ !
 
-.ª"
+.©"
 
-.ª
+.©
 
-.ª
+.©
 
-.ª !
+.© !
 9
-.«""+ å®¿ä¸»è§’è‰²equip_schemes[11]è¯¡å™¨è¯æ¡
+.ª""+ å®¿ä¸»è§’è‰²equip_schemes[11]è¯¡å™¨è¯æ¡
 
 
-.«
+.ª
 
-.«
+.ª
 
-.«
+.ª
 
-.« !
+.ª !
 g
-/¯ ¶Y v13: ä¸»åŸDS 12æ§½ç§å¯†æ–—çµå°æƒå¨ç»“ç®—ä¸ŠæŠ¥(ticket_idä¸€æ¬¡æ€§é˜²é‡æ”¾æ¶ˆè´¹)
+/® µY v13: ä¸»åŸDS 12æ§½ç§å¯†æ–—çµå°æƒå¨ç»“ç®—ä¸ŠæŠ¥(ticket_idä¸€æ¬¡æ€§é˜²é‡æ”¾æ¶ˆè´¹)
 
 
-/¯"
+/®"
 
-/ ±
+/ °
 
-/ ±	
+/ °	
 
-/ ±
+/ °
 
 
-/ ±
+/ °
 
-/²
+/±
 
-/²	
+/±	
 
-/²
+/±
 
 
-/²
+/±
 
-/³
+/²
 
-/³	
+/²	
 
-/³
+/²
 
 
-/³
+/²
 !
-/´" 1=æˆ‘æ–¹ 2=æ•Œæ–¹
+/³" 1=æˆ‘æ–¹ 2=æ•Œæ–¹
 
 
-/´	
+/³	
 
-/´
+/³
 
 
-/´
+/³
 
-/µ
+/´
 
-/µ	
+/´	
 
-/µ
+/´
 
 
-/µ
+/´
 
-0¸ ½
+0· ¼
 
-0¸"
+0·"
 
-0 º
+0 ¹
 
-0 º	
+0 ¹	
 
-0 º
+0 ¹
 
 
-0 º
+0 ¹
 
-0»
+0º
 
-0»
+0º
 
 
-0»
+0º
 
-0»
+0º
 
-0¼
+0»
 
-0¼	
+0»	
 
-0¼
+0»
 
 
-0¼
-;
-1À Ä- DSè·å–ç©å®¶11æ¡å®—é—¨æ°¸ä¹…æŠ€èƒ½å¿«ç…§
+0»
+X
+1¿ ÄJ DSè·å–å®—é—¨è®¨ä¼å½“å‘¨åŒè¯æ¡ä¸é•‡å¦–å°/çµè„‰ç¥­å›å»ºç­‘åŠ æˆ
 
 
-1À#
+1¿"
 
-1 Â
+1 Á
 
-1 Â	
+1 Á	
 
-1 Â
+1 Á
 
 
-1 Â
+1 Á
 
-1Ã
+1Â
 
-1Ã	
+1Â	
 
-1Ã
-
+1Â
+
 
-1Ã
+1Â
 
-2Æ Í
+1Ã
+
+1Ã	
+
+1Ã
+
+
+1Ã
+
+2Æ Ó
 
-2Æ#
+2Æ"
 
-2 È(
+2 È 
 
 2 È	
 
 2 È
 
 
-2 È&'
+2 È
 
-2É(
+2É 
 
 2É
 
 
 2É
 
-2É&'
+2É
 
-2Ê(
+2Ê 
 
 2Ê	
 
 2Ê
 
 
-2Ê&'
+2Ê
 
-2Ë(
+2Ë 
 
 2Ë	
 
 2Ë
-
-
-2Ë&'
-
-2Ì(
-
-2Ì
-
-2Ì#
-
-2Ì&'
-X
-3Ğ ÕJ DSè·å–å®—é—¨è®¨ä¼å½“å‘¨åŒè¯æ¡ä¸é•‡å¦–å°/çµè„‰ç¥­å›å»ºç­‘åŠ æˆ
-
-
-3Ğ"
-
-3 Ò
-
-3 Ò	
-
-3 Ò
-
-
-3 Ò
-
-3Ó
-
-3Ó	
-
-3Ó
-
-
-3Ó
-
-3Ô
-
-3Ô	
-
-3Ô
 
 
-3Ô
+2Ë
 
-4× ä
-
-4×"
-
-4 Ù 
+2Ì 
 
-4 Ù	
+2Ì	
 
-4 Ù
-
-
-4 Ù
-
-4Ú 
-
-4Ú
-
-
-4Ú
-
-4Ú
-
-4Û 
-
-4Û	
-
-4Û
-
-
-4Û
-
-4Ü 
-
-4Ü	
-
-4Ü
-
-
-4Ü
-
-4İ 
-
-4İ	
-
-4İ
+2Ì
 
 
-4İ
+2Ì
 
-4Ş 
+2Í 
 
-4Ş	
+2Í	
 
-4Ş
+2Í
 
 
-4Ş
+2Í
 
-4ß 
+2Î 
 
-4ß	
+2Î	
 
-4ß
+2Î
 
 
-4ß
+2Î
 
-4à 
+2Ï 
 
-4à	
+2Ï	
 
-4à
+2Ï
 
 
-4à
+2Ï
 
-4á 
+2Ğ 
 
-4á	
+2Ğ	
 
-4á
+2Ğ
 
 
-4á
+2Ğ
 
-4	â!
+2	Ñ!
 
-4	â	
+2	Ñ	
 
-4	â
+2	Ñ
 
 
-4	â 
+2	Ñ 
 
-4
-ã!
+2
+Ò!
 
-4
-ã	
+2
+Ò	
 
-4
-ã
+2
+Ò
 
 
-4
-ã bproto3
+2
+Ò bproto3

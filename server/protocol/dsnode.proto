@@ -7,7 +7,6 @@ import "role.proto";
 import "gods.proto";
 import "aweitem.proto";
 import "ghost.proto";
-import "guild.proto";
 
 message PBGameChangeRoleInfo
 {
@@ -107,7 +106,7 @@ message PBGameSettle
     int32 is_solo_entry = 49;                  // [PVPVE] 是否纯独狼进局(1=是)
     int32 durability_capped = 50;              // [PVPVE] 单局耐久损耗是否触发封顶(1=是)
     int64 pvp_net_booty_value = 51;            // [PVPVE] 净带出战利品估值（剔除原带入装备与道具栏）
-    PBBag safebox_bag = 52;                    // [PVPVE] 结算后独立回写局外乾坤匣物品（不混入BootyItems防双倍刷物）
+    PBBag safebox_bag = 52;                    // [PVPVE] 结算乾坤匣物品清单（结算时已并入仓库/邮件并清空局外匣，不混入BootyItems防双倍刷物）
 }
 
 // 玩家进入主城
@@ -443,22 +442,6 @@ message PBDsGhostArenaSettleRspCmd
     int32 code      = 1;
     string error    = 2;
     int64 ticket_id = 3;
-}
-
-// DS获取玩家11条宗门永久技能快照
-message PBGetDsUserGuildSkillReqCmd
-{
-    int32 dsid      = 1;
-    int64 quest_uid = 2;
-}
-
-message PBGetDsUserGuildSkillRspCmd
-{
-    int32 code                      = 1;
-    string error                    = 2;
-    int32 dsid                      = 3;
-    int64 quest_uid                 = 4;
-    PBUserGuildSkillData skill_data = 5;
 }
 
 // DS获取宗门讨伐当周双词条与镇妖台/灵脉祭坛建筑加成

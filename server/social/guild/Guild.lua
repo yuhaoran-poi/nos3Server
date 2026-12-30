@@ -494,7 +494,8 @@ end
 ---@param badge_char string
 ---@param creator_uid integer
 ---@return table
-function Guild.Create(guild_id, show_uid, guild_name, badge_char, creator_uid)
+function Guild.Create(guild_id, show_uid, guild_name, badge_char, creator_uid, opts)
+    opts = type(opts) == "table" and opts or {}
     local scope <close> = lock()
     context.guild_id = guild_id
     local now = os.time()
@@ -518,8 +519,26 @@ function Guild.Create(guild_id, show_uid, guild_name, badge_char, creator_uid)
     info.buildings = { [1] = 1, [2] = 1, [3] = 1, [4] = 1, [5] = 1 }
     info.priority_building_id = 1
     info.member_max_num = GuildDef.GetMainHallMaxMembers(1)
-    info.badge_frame_id = 1
+    local req_frame = tonumber(opts.badge_frame_id) or 1
+    if req_frame ~= 1 and req_frame ~= 2 and req_frame ~= 3 then
+        req_frame = 1
+    end
+    info.badge_frame_id = req_frame
     info.unlocked_badge_frames = { 1, 2, 3 }
+    local req_mode = tonumber(opts.join_mode)
+    if req_mode == 0 or req_mode == 1 or req_mode == 2 then
+        info.join_mode = req_mode
+    end
+    local req_min_lv = tonumber(opts.min_level)
+    if req_min_lv then
+        info.min_level = math.max(10, math.min(100, math.floor(req_min_lv)))
+    end
+    if type(opts.recruit_notice) == "string" and opts.recruit_notice ~= "" then
+        local rn_ok = WordFilter.ValidateNotice(opts.recruit_notice, 40)
+        if rn_ok then
+            info.recruit_notice = opts.recruit_notice
+        end
+    end
     info.stipend_settle_day_id = GuildDef.GetDayId(now)
     info.boss_week = {
         week_id = cur_week_id,
@@ -632,10 +651,11 @@ function Guild.GetBossBuffInfo()
     end
     check_roll_week(info, os.time())
     local b = info.buildings or {}
-    local tower_lv = b[EGuildBuildingType.eGB_DemonTower] or 1
-    local altar_lv = b[EGuildBuildingType.eGB_SpiritAltar] or 1
-    local tower_cfg = GuildDef.GetBuildingCfg(EGuildBuildingType.eGB_DemonTower, tower_lv)
-    local altar_cfg = GuildDef.GetBuildingCfg(EGuildBuildingType.eGB_SpiritAltar, altar_lv)
+    -- V12.6: 兼容别名指向统一五殿枚举 (4=鉴宝斋/原镇妖台, 5=灵签阁/原灵脉祭坛)
+    local tower_lv = b[EGuildBuildingType.eGB_AppraisePavilion] or 1
+    local altar_lv = b[EGuildBuildingType.eGB_DivinationPavilion] or 1
+    local tower_cfg = GuildDef.GetBuildingCfg(EGuildBuildingType.eGB_AppraisePavilion, tower_lv)
+    local altar_cfg = GuildDef.GetBuildingCfg(EGuildBuildingType.eGB_DivinationPavilion, altar_lv)
     return {
         code = ErrorCode.None,
         guild_id = info.guild_id,
@@ -659,7 +679,7 @@ function Guild.GetBossMilestoneContext()
     return {
         code = ErrorCode.None,
         week_id = info.boss_week.week_id,
-        demon_tower_lv = b[EGuildBuildingType.eGB_DemonTower] or 1,
+        demon_tower_lv = b[EGuildBuildingType.eGB_AppraisePavilion] or 1,
         max_members = info.member_max_num or GuildDef.GetMainHallMaxMembers((b[1] or 1)),
         guild_week_breaks = info.boss_week.guild_week_breaks or 0,
         guild_week_score = info.boss_week.guild_week_score or 0,
@@ -1133,7 +1153,7 @@ function Guild.SetElder(op_uid, target_uid, appoint)
             return { code = ErrorCode.GuildElderLimitReached }
         end
         target.duty_id = EGuildDuty.eGD_Elder
-        target.duty_rights = DEFAULT_ELDER_RIGHTS
+        target.duty_rights = (info.elder_rights ~= nil) and (info.elder_rights & 31) or DEFAULT_ELDER_RIGHTS
         target.duty_appoint_ts = now
     else
         target.duty_id = EGuildDuty.eGD_Disciple
@@ -1169,7 +1189,7 @@ function Guild.SetVicePresident(op_uid, target_uid, appoint)
             return { code = ErrorCode.GuildElderLimitReached }
         end
         target.duty_id = EGuildDuty.eGD_VicePresident
-        target.duty_rights = ALL_RIGHTS_MASK
+        target.duty_rights = (info.vice_president_rights ~= nil) and (info.vice_president_rights & 31) or (ALL_RIGHTS_MASK & 31)
         target.duty_appoint_ts = now
     else
         target.duty_id = EGuildDuty.eGD_Disciple
@@ -1227,6 +1247,34 @@ function Guild.SetRights(op_uid, target_uid, rights_mask)
     target.duty_rights = (tonumber(rights_mask) or 0) & ALL_RIGHTS_MASK
     push_to_users(get_online_uids(info), "PBGuildMemberChangeSyncCmd", { op = 2, member = target })
     return { code = ErrorCode.None }
+end
+
+--- V12.6 (11.A): 按职务模板统一配置副宗主/长老默认权限并同步刷新所有在职成员
+function Guild.SetDutyRights(op_uid, duty_id, rights_mask)
+    local scope <close> = lock()
+    local info = scripts.GuildModel.MutGetGuildInfoDB()
+    if not info or info.president_uid ~= op_uid then
+        return { code = ErrorCode.GuildNoPermission }
+    end
+    local did = tonumber(duty_id) or 0
+    if did ~= EGuildDuty.eGD_Elder and did ~= EGuildDuty.eGD_VicePresident then
+        return { code = ErrorCode.GuildNoPermission }
+    end
+    local safe_mask = (tonumber(rights_mask) or 0) & 31
+    if did == EGuildDuty.eGD_VicePresident then
+        info.vice_president_rights = safe_mask
+    else
+        info.elder_rights = safe_mask
+    end
+    local online = get_online_uids(info)
+    for _, m in pairs(info.members or {}) do
+        if m.duty_id == did then
+            m.duty_rights = safe_mask
+            push_to_users(online, "PBGuildMemberChangeSyncCmd", { op = 2, member = m })
+        end
+    end
+    scripts.GuildModel.Save(false)
+    return { code = ErrorCode.None, duty_id = did, rights_mask = safe_mask }
 end
 
 function Guild.ModifyNotice(op_uid, notice)
@@ -2107,7 +2155,8 @@ function Guild.GetWarSignupInfo(uid)
         return nil
     end
     check_roll_week(info, os.time())
-    local altar_lv = (info.buildings and info.buildings[EGuildBuildingType.eGB_SpiritAltar]) or 1
+    -- 二期预留: 三宗战场祭坛等级(复用建筑 5 号槽位)
+    local altar_lv = (info.buildings and info.buildings[EGuildBuildingType.eGB_DivinationPavilion]) or 1
     local member = info.members and info.members[uid]
     local has_cmd = (info.president_uid == uid) or (member and ((member.duty_rights or 0) & 32) ~= 0)
 
