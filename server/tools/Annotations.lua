@@ -5866,7 +5866,6 @@
 ---@field GuildModel GuildModel
 ---@field GuildRecord GuildRecord
 ---@field GuildShop GuildShop
----@field GuildTask GuildTask
 ---@field GuildTreasury GuildTreasury
 
 

@@ -1011,6 +1011,7 @@ function GuildProxy.PBGuildGetRecordsReqCmd(req)
 end
 
 function GuildProxy.PBGuildApplyJoinReqCmd(req)
+    return with_guild_op_lock("apply_join", "PBGuildApplyJoinRspCmd", req, function()
     check_resets()
     local attr = get_user_attr()
     if (attr.guild_id or 0) ~= 0 then
@@ -1028,14 +1029,18 @@ function GuildProxy.PBGuildApplyJoinReqCmd(req)
     context.guild_id = 0
     local res = cluster.call(gnode, gaddr, "Guild.ApplyJoin", context.uid, attr.nick_name, attr.account_level)
     return r2c("PBGuildApplyJoinRspCmd", res or { code = ErrorCode.ServerInternalError }, req)
+    end)
 end
 
 function GuildProxy.PBGuildAnswerApplyReqCmd(req)
+    return with_guild_op_lock("answer_apply", "PBGuildAnswerApplyRspCmd", req, function()
     local res = call_guild("Guild.AnswerApply", context.uid, req.msg.target_uid, req.msg.agree)
     return r2c("PBGuildAnswerApplyRspCmd", res or { code = ErrorCode.ServerInternalError }, req)
+    end)
 end
 
 function GuildProxy.PBGuildInviteReqCmd(req)
+    return with_guild_op_lock("invite_member", "PBGuildInviteRspCmd", req, function()
     local target_uid = req.msg.target_uid
     local res = call_guild("Guild.Invite", context.uid, target_uid)
     if not res or res.code ~= ErrorCode.None then
@@ -1044,6 +1049,7 @@ function GuildProxy.PBGuildInviteReqCmd(req)
     pcall(cluster.send, CmdEnum.FixedNodeId.MANAGER, "usermgr", "Usermgr.SendToUser",
         target_uid, "GuildProxy.OnGuildInviteReceived", res.invite)
     return r2c("PBGuildInviteRspCmd", { code = ErrorCode.None }, req)
+    end)
 end
 
 function GuildProxy.PBGuildAnswerInviteReqCmd(req)
@@ -1088,13 +1094,17 @@ function GuildProxy.PBGuildAnswerInviteReqCmd(req)
 end
 
 function GuildProxy.PBGuildSetElderReqCmd(req)
+    return with_guild_op_lock("set_elder", "PBGuildSetElderRspCmd", req, function()
     local res = call_guild("Guild.SetElder", context.uid, req.msg.target_uid, req.msg.appoint)
     return r2c("PBGuildSetElderRspCmd", res or { code = ErrorCode.ServerInternalError }, req)
+    end)
 end
 
 function GuildProxy.PBGuildTransferReqCmd(req)
+    return with_guild_op_lock("transfer_guild", "PBGuildTransferRspCmd", req, function()
     local res = call_guild("Guild.Transfer", context.uid, req.msg.target_uid)
     return r2c("PBGuildTransferRspCmd", res or { code = ErrorCode.ServerInternalError }, req)
+    end)
 end
 
 function GuildProxy.PBGuildAnswerTransferReqCmd(req)
@@ -1105,13 +1115,17 @@ function GuildProxy.PBGuildAnswerTransferReqCmd(req)
 end
 
 function GuildProxy.PBGuildExpelReqCmd(req)
+    return with_guild_op_lock("expel_member", "PBGuildExpelRspCmd", req, function()
     local res = call_guild("Guild.Expel", context.uid, req.msg.target_uid)
     return r2c("PBGuildExpelRspCmd", res or { code = ErrorCode.ServerInternalError }, req)
+    end)
 end
 
 function GuildProxy.PBGuildSetDutyRightsReqCmd(req)
+    return with_guild_op_lock("set_duty_rights", "PBGuildSetDutyRightsRspCmd", req, function()
     local res = call_guild("Guild.SetDutyRights", context.uid, req.msg.duty_id, req.msg.rights_mask)
     return r2c("PBGuildSetDutyRightsRspCmd", res or { code = ErrorCode.ServerInternalError }, req)
+    end)
 end
 
 function GuildProxy.PBGuildQuitReqCmd(req)
@@ -1228,18 +1242,24 @@ function GuildProxy.PBGuildModifyBadgeReqCmd(req)
 end
 
 function GuildProxy.PBGuildSetVicePresidentReqCmd(req)
+    return with_guild_op_lock("set_vice_president", "PBGuildSetVicePresidentRspCmd", req, function()
     local res = call_guild("Guild.SetVicePresident", context.uid, req.msg.target_uid, req.msg.appoint)
     return r2c("PBGuildSetVicePresidentRspCmd", res or { code = ErrorCode.ServerInternalError }, req)
+    end)
 end
 
 function GuildProxy.PBGuildModifyJoinSettingReqCmd(req)
+    return with_guild_op_lock("modify_join_setting", "PBGuildModifyJoinSettingRspCmd", req, function()
     local res = call_guild("Guild.ModifyJoinSetting", context.uid, req.msg.join_mode or 0, req.msg.min_level or 10, req.msg.recruit_notice)
     return r2c("PBGuildModifyJoinSettingRspCmd", res or { code = ErrorCode.ServerInternalError }, req)
+    end)
 end
 
 function GuildProxy.PBGuildBatchAnswerApplyReqCmd(req)
+    return with_guild_op_lock("batch_answer_apply", "PBGuildBatchAnswerApplyRspCmd", req, function()
     local res = call_guild("Guild.BatchAnswerApply", context.uid, req.msg.agree)
     return r2c("PBGuildBatchAnswerApplyRspCmd", res or { code = ErrorCode.ServerInternalError }, req)
+    end)
 end
 
 function GuildProxy.PBGuildClaimWeekChestReqCmd(req)
@@ -1300,13 +1320,17 @@ function GuildProxy.PBGuildClaimWeekChestReqCmd(req)
 end
 
 function GuildProxy.PBGuildModifyNoticeReqCmd(req)
+    return with_guild_op_lock("modify_notice", "PBGuildModifyNoticeRspCmd", req, function()
     local res = call_guild("Guild.ModifyNotice", context.uid, req.msg.notice or "")
     return r2c("PBGuildModifyNoticeRspCmd", res or { code = ErrorCode.ServerInternalError }, req)
+    end)
 end
 
 function GuildProxy.PBGuildUpgradeBuildingReqCmd(req)
+    return with_guild_op_lock("upgrade_building", "PBGuildUpgradeBuildingRspCmd", req, function()
     local res = call_guild("Guild.UpgradeBuilding", context.uid, req.msg.building_id)
     return r2c("PBGuildUpgradeBuildingRspCmd", res or { code = ErrorCode.ServerInternalError }, req)
+    end)
 end
 
 -- ============================================================================
@@ -1915,8 +1939,10 @@ end
 -- ============================================================================
 
 function GuildProxy.PBGuildSetSupplyStipendReqCmd(req)
+    return with_guild_op_lock("set_supply_stipend", "PBGuildSetSupplyStipendRspCmd", req, function()
     local res = call_guild("Guild.SetSupplyStipend", context.uid, req.msg.stipend_tier or 0)
     return r2c("PBGuildSetSupplyStipendRspCmd", res or { code = ErrorCode.ServerInternalError }, req)
+    end)
 end
 
 function GuildProxy.PBGuildClaimSupplyReqCmd(req)

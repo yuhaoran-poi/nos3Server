@@ -595,12 +595,6 @@ end
 -- 查询接口
 -- ============================================================================
 
-function Guild.GetSimpleInfo()
-    local info = scripts.GuildModel.GetGuildInfoDB()
-    if not info then return nil end
-    return build_simple_info(info)
-end
-
 function Guild.GetBuildingLevels()
     local info = scripts.GuildModel.GetGuildInfoDB()
     if not info then return { [1] = 1, [2] = 1, [3] = 1, [4] = 1, [5] = 1 } end
