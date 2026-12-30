@@ -626,201 +626,16 @@ end
 
 function Ghost.PBGhostWearEquipReqCmd(req)
     -- v13决策8.A: 旧鬼宠八卦牌已废弃，保留协议壳防崩并统一拦截引导至人类角色诡器槽位11
-    if true then
-        return context.S2C(context.net_id, CmdCode["PBGhostWearEquipRspCmd"],
-            { code = ErrorCode.ItemTypeMismatch, error = "旧鬼宠八卦牌已废弃，请使用人类角色诡器槽位11", uid = req.msg.uid or context.uid },
-            req.msg_context.stub_id)
-    end
-    -- 参数验证
-    if not req.msg.ghost_uniqid
-        or not req.msg.equip_config_id
-        or not req.msg.equip_uniqid
-        or not req.msg.pos
-        or req.msg.pos <= 0 then
-        return context.S2C(context.net_id, CmdCode["PBGhostWearEquipRspCmd"],
-            { code = ErrorCode.ParamInvalid, error = "无效请求参数", uid = req.msg.uid }, req.msg_context.stub_id)
-    end
-
-    local ghosts = scripts.UserModel.GetGhosts()
-    if not ghosts then
-        return context.S2C(context.net_id, CmdCode["PBGhostWearEquipRspCmd"],
-            { code = ErrorCode.ServerInternalError, error = "数据加载出错", uid = context.uid }, req.msg_context.stub_id)
-    end
-
-    local ghost_info = ghosts.ghost_list[req.msg.ghost_uniqid]
-    if not ghost_info then
-        return context.S2C(context.net_id, CmdCode["PBGhostWearEquipRspCmd"],
-            { code = ErrorCode.GhostNotExist, error = "鬼宠不存在", uid = context.uid }, req.msg_context.stub_id)
-    end
-
-    local errcode, item_data = scripts.Bag.GetOneItemData(req.msg.bag_name, req.msg.pos)
-    if errcode ~= ErrorCode.None or not item_data then
-        return context.S2C(context.net_id, CmdCode["PBGhostWearEquipRspCmd"],
-            { code = errcode, error = "装备不存在", uid = context.uid }, req.msg_context.stub_id)
-    end
-    if item_data.common_info.config_id ~= req.msg.equip_config_id
-        or item_data.common_info.uniqid ~= req.msg.equip_uniqid then
-        return context.S2C(context.net_id, CmdCode["PBGhostWearEquipRspCmd"],
-            { code = ErrorCode.ItemNotExist, error = "装备不存在", uid = context.uid }, req.msg_context.stub_id)
-    end
-
-    local del_unique_items = {}
-    del_unique_items[item_data.common_info.uniqid] = {
-        config_id = item_data.common_info.config_id,
-        uniqid = item_data.common_info.uniqid,
-        pos = req.msg.pos,
-    }
-    local bag_change_log = {}
-    local err_code = ErrorCode.None
-
-    local item_small_type, takeoff_item_data = Ghost.GetGhostEquipment(ghost_info, item_data.common_info.config_id,
-        req.msg.equip_idx)
-    if item_small_type ~= ItemDefine.EItemSmallType.GhostDiagrams then
-        return context.S2C(context.net_id, CmdCode["PBGhostWearEquipRspCmd"],
-            { code = ErrorCode.ItemNotExist, error = "装备不存在", uid = context.uid }, req.msg_context.stub_id)
-    end
-    -- 检测八卦牌位置是否正确
-    local uniqitem_cfg = GameCfg.UniqueItem[item_data.common_info.config_id]
-    if not uniqitem_cfg or uniqitem_cfg.type5 ~= req.msg.equip_idx then
-        return context.S2C(context.net_id, CmdCode["PBGhostWearEquipRspCmd"],
-            { code = ErrorCode.ConfigError, error = "八卦牌配置不存在", uid = context.uid }, req.msg_context.stub_id)
-    end
-
-    -- 扣除道具消耗
-    err_code = scripts.Bag.DelItems(req.msg.bag_name, {}, del_unique_items, bag_change_log)
-    if err_code ~= ErrorCode.None then
-        scripts.Bag.RollBackWithChange(bag_change_log)
-        return context.S2C(context.net_id, CmdCode["PBGhostWearEquipRspCmd"],
-            { code = err_code, error = "更换装备失败", uid = context.uid }, req.msg_context.stub_id)
-    end
-
-    if takeoff_item_data then
-        local takeoff_items = {}
-        table.insert(takeoff_items, takeoff_item_data)
-        -- 添加道具
-        err_code = scripts.Bag.AddItems(req.msg.bag_name, {}, takeoff_items, bag_change_log)
-        if err_code ~= ErrorCode.None then
-            scripts.Bag.RollBackWithChange(bag_change_log)
-            return context.S2C(context.net_id, CmdCode["PBGhostWearEquipRspCmd"],
-                { code = err_code, error = "更换装备失败", uid = context.uid }, req.msg_context.stub_id)
-        end
-    end
-
-    -- 鬼宠穿戴新装备
-    Ghost.ChangeEquipment(ghost_info, item_data.common_info.config_id, req.msg.equip_idx, item_data)
-
-    -- 保存数据并同步给客户端
-    -- local save_bags = {}
-    -- for bagType, _ in pairs(bag_change_log) do
-    --     save_bags[bagType] = 1
-    -- end
-    -- --local retxx = LuaPanda and LuaPanda.BP and LuaPanda.BP()
-    -- scripts.Bag.SaveAndLog(save_bags, bag_change_log)
-    scripts.Bag.SaveAndLog(bag_change_log, ItemDef.ChangeReason.GhostWearEquip, 0, ghost_info.config_id,
-    req.msg.ghost_uniqid)
-
-    local change_ghosts = {
-        ghost = {},
-        image = {},
-    }
-    change_ghosts.ghost[req.msg.ghost_uniqid] = "WearEquipment"
-    Ghost.SaveAndLog(change_ghosts)
-
-    local rsp_msg = {
-        code = ErrorCode.None,
-        error = "",
-        uid = req.msg.uid,
-        ghost_uniqid = req.msg.ghost_uniqid,
-        bag_name = req.msg.bag_name,
-        pos = req.msg.pos,
-        equip_config_id = req.msg.equip_config_id,
-        equip_uniqid = req.msg.equip_uniqid,
-        equip_idx = req.msg.equip_idx,
-    }
-    return context.S2C(context.net_id, CmdCode["PBGhostWearEquipRspCmd"], rsp_msg, req.msg_context.stub_id)
+    return context.S2C(context.net_id, CmdCode["PBGhostWearEquipRspCmd"],
+        { code = ErrorCode.ItemTypeMismatch, error = "旧鬼宠八卦牌已废弃，请使用人类角色诡器槽位11", uid = req.msg.uid or context.uid },
+        req.msg_context.stub_id)
 end
 
 function Ghost.PBGhostTakeOffEquipReqCmd(req)
     -- v13决策8.A: 旧鬼宠八卦牌已废弃，保留协议壳防崩并统一拦截引导至人类角色诡器槽位11
-    if true then
-        return context.S2C(context.net_id, CmdCode["PBGhostTakeOffEquipRspCmd"],
-            { code = ErrorCode.ItemTypeMismatch, error = "旧鬼宠八卦牌已废弃，请使用人类角色诡器槽位11", uid = req.msg.uid or context.uid },
-            req.msg_context.stub_id)
-    end
-    local ghosts = scripts.UserModel.GetGhosts()
-    if not ghosts then
-        return context.S2C(context.net_id, CmdCode["PBGhostTakeOffEquipRspCmd"],
-            { code = ErrorCode.ServerInternalError, error = "数据加载出错", uid = context.uid }, req.msg_context.stub_id)
-    end
-
-    local ghost_info = ghosts.ghost_list[req.msg.ghost_uniqid]
-    if not ghost_info then
-        return context.S2C(context.net_id, CmdCode["PBGhostTakeOffEquipRspCmd"],
-            { code = ErrorCode.GhostNotExist, error = "角色不存在", uid = context.uid }, req.msg_context.stub_id)
-    end
-
-    local bag_change_log = {}
-    local err_code = ErrorCode.None
-    local item_small_type, takeoff_item_data = Ghost.GetGhostEquipment(ghost_info, req.msg.takeoff_config_id,
-        req.msg.takeoff_idx)
-    if item_small_type == ItemDefine.EItemSmallType.HumanDiagrams then
-        -- 检测八卦牌位置是否正确
-        local uniqitem_cfg = GameCfg.UniqueItem[req.msg.takeoff_config_id]
-        if not uniqitem_cfg or uniqitem_cfg.type5 ~= req.msg.takeoff_idx then
-            return context.S2C(context.net_id, CmdCode["PBGhostTakeOffEquipRspCmd"],
-                { code = ErrorCode.ConfigError, error = "八卦牌配置不存在", uid = context.uid }, req.msg_context.stub_id)
-        end
-    end
-
-    -- 判断卸下的装备是否一致
-    if not takeoff_item_data
-        or not takeoff_item_data.common_info
-        or takeoff_item_data.common_info.config_id ~= req.msg.takeoff_config_id
-        or takeoff_item_data.common_info.uniqid ~= req.msg.takeoff_uniqid then
-        return context.S2C(context.net_id, CmdCode["PBGhostTakeOffEquipRspCmd"],
-            { code = ErrorCode.ItemNotExist, error = "装备不存在", uid = context.uid }, req.msg_context.stub_id)
-    end
-
-    local takeoff_items = {}
-    table.insert(takeoff_items, takeoff_item_data)
-    -- 添加道具
-    err_code = scripts.Bag.AddItems(req.msg.bag_name, {}, takeoff_items, bag_change_log)
-    if err_code ~= ErrorCode.None then
-        scripts.Bag.RollBackWithChange(bag_change_log)
-        return context.S2C(context.net_id, CmdCode["PBGhostTakeOffEquipRspCmd"],
-            { code = err_code, error = "更换装备失败", uid = context.uid }, req.msg_context.stub_id)
-    end
-
-    -- 角色卸下新装备
-    Ghost.ChangeEquipment(ghost_info, req.msg.takeoff_config_id, req.msg.takeoff_idx, nil)
-
-    -- 保存数据并同步给客户端
-    -- local save_bags = {}
-    -- for bagType, _ in pairs(bag_change_log) do
-    --     save_bags[bagType] = 1
-    -- end
-    -- scripts.Bag.SaveAndLog(save_bags, bag_change_log)
-    scripts.Bag.SaveAndLog(bag_change_log, ItemDef.ChangeReason.GhostTakeoffEquip, 0, ghost_info.config_id,
-    req.msg.ghost_uniqid)
-
-    local change_ghosts = {
-        ghost = {},
-        image = {},
-    }
-    change_ghosts.ghost[req.msg.ghost_uniqid] = "TakeOffEquipment"
-    Ghost.SaveAndLog(change_ghosts)
-
-    local rsp_msg = {
-        code = ErrorCode.None,
-        error = "",
-        uid = req.msg.uid,
-        ghost_uniqid = req.msg.ghost_uniqid,
-        bag_name = req.msg.bag_name,
-        takeoff_config_id = req.msg.takeoff_config_id,
-        takeoff_uniqid = req.msg.takeoff_uniqid,
-        takeoff_idx = req.msg.takeoff_idx,
-    }
-    return context.S2C(context.net_id, CmdCode["PBGhostTakeOffEquipRspCmd"], rsp_msg, req.msg_context.stub_id)
+    return context.S2C(context.net_id, CmdCode["PBGhostTakeOffEquipRspCmd"],
+        { code = ErrorCode.ItemTypeMismatch, error = "旧鬼宠八卦牌已废弃，请使用人类角色诡器槽位11", uid = req.msg.uid or context.uid },
+        req.msg_context.stub_id)
 end
 
 function Ghost.PBGhostWearSkinReqCmd(req)
@@ -1052,104 +867,6 @@ function Ghost.PBRefreshMonsterTagsReqCmd(req)
             uid = context.uid,
             mode_difficulty_id = req.msg.mode_difficulty_id,
         }, req.msg_context.stub_id)
-end
-
-local function old_PBRefreshMonsterTags_disabled_noop(req)
-    if not req.msg.mode_difficulty_id then
-        return context.S2C(context.net_id, CmdCode.PBRefreshMonsterTagsRspCmd,
-            {
-                code = ErrorCode.ParamInvalid,
-                error = "参数错误",
-                uid = context.uid,
-                mode_difficulty_id = req.msg.mode_difficulty_id,
-            }, req.msg_context.stub_id)
-    end
-
-    local ghosts = scripts.UserModel.GetGhosts()
-    if not ghosts then
-        return context.S2C(context.net_id, CmdCode.PBRefreshMonsterTagsRspCmd,
-            {
-                code = ErrorCode.ServerInternalError,
-                error = "",
-                uid = context.uid,
-                mode_difficulty_id = req.msg.mode_difficulty_id,
-            }, req.msg_context.stub_id)
-    end
-
-    local cur_cfg = GameCfg.GameTagPool[req.msg.mode_difficulty_id]
-    if not cur_cfg then
-        moon.error("mode_difficulty_id cfg not found", req.msg.mode_difficulty_id)
-        return context.S2C(context.net_id, CmdCode.PBRefreshMonsterTagsRspCmd,
-            {
-                code = ErrorCode.ConfigError,
-                error = "配置错误",
-                uid = context.uid,
-                mode_difficulty_id = req.msg.mode_difficulty_id,
-            }, req.msg_context.stub_id)
-    end
-
-    -- 字段名对齐proto: PBRefreshMonsterTagsRspCmd无chapter_id/difficulty/tags字段,
-    -- 之前写的tags客户端收不到(now_tags), chapter_id/difficulty同样被丢弃
-    local rsp_msg = {
-        code = ErrorCode.None,
-        error = "",
-        uid = req.msg.uid,
-        mode_difficulty_id = req.msg.mode_difficulty_id,
-        now_tags = { tags = {} },
-    }
-
-    local cost_items = {}
-    local cost_coins = {}
-    ItemDefine.GetItemsFromCfg(cur_cfg.tagcost, 1, true, cost_items, cost_coins)
-    -- 检测道具是否足够
-    rsp_msg.code = scripts.Bag.CheckItemsEnough(BagDef.BagType.Cangku, cost_items, {})
-    if rsp_msg.code ~= ErrorCode.None then
-        rsp_msg.error = "道具不足"
-        return context.S2C(context.net_id, CmdCode.PBRefreshMonsterTagsRspCmd, rsp_msg, req.msg_context.stub_id)
-    end
-    rsp_msg.code = scripts.Bag.CheckCoinsEnough(cost_coins)
-    if rsp_msg.code ~= ErrorCode.None then
-        rsp_msg.error = "货币不足"
-        return context.S2C(context.net_id, CmdCode.PBRefreshMonsterTagsRspCmd, rsp_msg, req.msg_context.stub_id)
-    end
-
-    local tag_code, new_tags = Ghost.GetNewModeTags(cur_cfg)
-    if tag_code ~= ErrorCode.None or not new_tags then
-        rsp_msg.code = tag_code
-        rsp_msg.error = "刷新词条失败"
-        return context.S2C(context.net_id, CmdCode.PBRefreshMonsterTagsRspCmd, rsp_msg, req.msg_context.stub_id)
-    end
-
-    local bag_change_log = {}
-    -- 扣除道具消耗
-    if table.size(cost_items) > 0 then
-        rsp_msg.code = scripts.Bag.DelItems(req.msg.bag_name, cost_items, {}, bag_change_log)
-        if rsp_msg.code ~= ErrorCode.None then
-            scripts.Bag.RollBackWithChange(bag_change_log)
-            return context.S2C(context.net_id, CmdCode.PBRefreshMonsterTagsRspCmd, rsp_msg, req.msg_context.stub_id)
-        end
-    end
-    if table.size(cost_coins) > 0 then
-        rsp_msg.code = scripts.Bag.DealCoins(cost_coins, bag_change_log)
-        if rsp_msg.code ~= ErrorCode.None then
-            scripts.Bag.RollBackWithChange(bag_change_log)
-            return context.S2C(context.net_id, CmdCode.PBRefreshMonsterTagsRspCmd, rsp_msg, req.msg_context.stub_id)
-        end
-    end
-
-    ghosts.mode_monster_tags[cur_cfg.id] = { tags = new_tags }
-    rsp_msg.now_tags = { tags = new_tags }
-
-    Ghost.SaveGhostsNow()
-    scripts.Bag.SaveAndLog(bag_change_log, ItemDef.ChangeReason.RefreshMonsterTags)
-    context.S2C(context.net_id, CmdCode.PBRefreshMonsterTagsRspCmd, rsp_msg, req.msg_context.stub_id)
-
-    local mode_monster_tags = Ghost.GetNowModeTags()
-    clusterd.send(3999, "roommgr", "Roommgr.UpdatePlayerModeTags", {
-        roomid = context.roomid,
-        uid = context.uid,
-        mode_monster_tags = mode_monster_tags,
-    })
 end
 
 -- ==================== 灵宠系统 v2 核心实现 ====================
@@ -2936,12 +2653,22 @@ function Ghost.PBGhostGalleryOpReqCmd(req)
         local bag_log = {}
         local add_list = {}
         local claimed_slots = {}
+        local cleaned_orphan = false
         for i = 1, (ghosts.unlocked_gallery_slot or 1) do
             local s = ghosts.gallery_slots[i]
             if s and s.ghost_uniqid > 0 and s.mode == GhostDef.HallMode.Patrol and now_ts >= (s.patrol_end_ts or 0) then
                 local g = ghosts.ghost_list[s.ghost_uniqid]
-                calc_patrol_rewards(g, s.patrol_tier_idx or 1, rewards)
-                table.insert(claimed_slots, s)
+                if g then
+                    calc_patrol_rewards(g, s.patrol_tier_idx or 1, rewards)
+                    table.insert(claimed_slots, s)
+                else
+                    s.ghost_uniqid = 0
+                    s.mode = GhostDef.HallMode.Rest
+                    s.patrol_end_ts = 0
+                    s.patrol_tier_idx = 0
+                    s.incense_end_ts = 0
+                    cleaned_orphan = true
+                end
             end
         end
         for cid, cnt in pairs(rewards) do
@@ -3006,6 +2733,7 @@ function Ghost.PBGhostGalleryOpReqCmd(req)
                 slot.mode = GhostDef.HallMode.Rest
                 slot.patrol_end_ts = 0
                 slot.patrol_tier_idx = 0
+                slot.incense_end_ts = 0
             end
         else
             local g = ghosts.ghost_list[gid]
@@ -3156,6 +2884,15 @@ function Ghost.PBGhostGalleryOpReqCmd(req)
             return reply(ErrorCode.GhostHallPatrolNotDone, "夜游未完成")
         end
         local g = ghosts.ghost_list[slot.ghost_uniqid]
+        if not g then
+            slot.ghost_uniqid = 0
+            slot.mode = GhostDef.HallMode.Rest
+            slot.patrol_end_ts = 0
+            slot.patrol_tier_idx = 0
+            slot.incense_end_ts = 0
+            Ghost.SyncAndSave({}, {}, true)
+            return reply(ErrorCode.GhostNotExist, "灵宠不存在，已自动重置席位")
+        end
         calc_patrol_rewards(g, slot.patrol_tier_idx or 1, rewards)
         local add_list = {}
         for cid, cnt in pairs(rewards) do table.insert(add_list, { id = cid, count = cnt }) end
