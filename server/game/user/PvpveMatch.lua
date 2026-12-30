@@ -113,25 +113,6 @@ local function ensure_safebox_attr()
     return attr
 end
 
-local function calc_item_unit_weight(config_id)
-    local cfg = (GameCfg.Item and GameCfg.Item[config_id]) or nil
-    if cfg and cfg.item_weight and cfg.item_weight > 0 then
-        return math.floor(cfg.item_weight)
-    end
-    return 0
-end
-
-local function calc_safebox_used_weight(sb_bag)
-    local total = 0
-    for _, it in pairs((sb_bag and sb_bag.items) or {}) do
-        local c = it and it.common_info
-        if c and (c.config_id or 0) > 0 and (c.item_count or 0) > 0 then
-            total = total + calc_item_unit_weight(c.config_id) * math.floor(c.item_count)
-        end
-    end
-    return total
-end
-
 local function mark_user_attr_dirty()
     -- UserModel.MutGetUserAttr() 已标记 UserModel.dirty=true，不存在独立的 UserAttr 模块，严禁 AddDirtyModule("UserAttr") 导致 UserModel.Save() 崩溃丢档
     if scripts.UserModel and scripts.UserModel.MutGetUserAttr then
@@ -534,6 +515,7 @@ function PvpveMatch.PBPvpveStartMatchReqCmd(req)
         end
     end
 
+    context.pvpve_offline_cancelled = nil
     local enq_res, enq_err = clusterd.call(3999, "pvpvematchmgr", "PVPVEMatchMgr.EnqueueTicket", {
         pool_id = rule_cfg.mode_id,
         roomid = roomid,
@@ -542,6 +524,21 @@ function PvpveMatch.PBPvpveStartMatchReqCmd(req)
         players = players,
     })
     context.pvpve_pending_start = nil
+    if context.pvpve_offline_cancelled then
+        context.pvpve_offline_cancelled = nil
+        if enq_res and enq_res.code == ErrorCode.None then
+            pcall(clusterd.send, 3999, "pvpvematchmgr", "PVPVEMatchMgr.CancelTicket", {
+                uid = context.uid,
+                roomid = roomid,
+            })
+        end
+        context.pvpve_in_queue = nil
+        context.pvpve_locked = nil
+        context.pvpve_starting_match = nil
+        unlock_members(locked_members, was_implicit)
+        clusterd.send(3999, "roommgr", "Roommgr.PvpveReleaseRoom", { roomid = roomid, reason = "master_disconnect_mid_enqueue" })
+        return
+    end
     if enq_err or not enq_res or enq_res.code ~= ErrorCode.None then
         moon.error(string.format("[PVPVE] EnqueueTicket failed uid=%d roomid=%d err=%s code=%s msg=%s",
             context.uid, roomid, tostring(enq_err), tostring(enq_res and enq_res.code), tostring(enq_res and enq_res.error)))
@@ -756,10 +753,15 @@ function PvpveMatch.Offline()
         local ps = context.pvpve_pending_start
         context.pvpve_pending_start = nil
         context.pvpve_starting_match = nil
-        unlock_members(ps.locked_members or { context.uid }, ps.was_implicit)
+        context.pvpve_offline_cancelled = true
         if ps.roomid and ps.roomid > 0 then
+            pcall(clusterd.send, 3999, "pvpvematchmgr", "PVPVEMatchMgr.CancelTicket", {
+                uid = context.uid,
+                roomid = ps.roomid,
+            })
             clusterd.send(3999, "roommgr", "Roommgr.PvpveReleaseRoom", { roomid = ps.roomid, reason = "master_disconnect_mid_start" })
         end
+        unlock_members(ps.locked_members or { context.uid }, ps.was_implicit)
         context.pvpve_in_queue = nil
         context.pvpve_locked = nil
         context.lock_item_role = 0

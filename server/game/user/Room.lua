@@ -1873,12 +1873,8 @@ function Room.GameSettle(settle_info)
     end
 
     -- PVPVE: 乾坤匣物品已随结算并入仓库/邮件，清空局外匣内残留（防双倍刷物）
-    if is_pvpve_settle and scripts.PvpveMatch then
-        if scripts.PvpveMatch.ClearSafeBoxBagAfterSettle then
-            scripts.PvpveMatch.ClearSafeBoxBagAfterSettle()
-        elseif settle_info.safebox_bag and scripts.PvpveMatch.SyncSafeBoxBagFromSettle then
-            scripts.PvpveMatch.SyncSafeBoxBagFromSettle(settle_info.safebox_bag)
-        end
+    if is_pvpve_settle and scripts.PvpveMatch and scripts.PvpveMatch.ClearSafeBoxBagAfterSettle then
+        scripts.PvpveMatch.ClearSafeBoxBagAfterSettle()
     end
 
     if table.size(bag_change_log) > 0 then

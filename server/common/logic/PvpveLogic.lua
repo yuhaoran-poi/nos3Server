@@ -38,7 +38,6 @@ PvpveLogic.RULE_CFG = {
         newbie_enabled = true,
         newbie_max_matches = 5,     -- PVPVE 对局 <5 局即进新手保护软池（不受共用总段位分影响）
         gear_soft_split = 0,
-        reborn_count = 2,
     },
     ["5001_2"] = {
         mode_id = "5001_2",
@@ -56,7 +55,6 @@ PvpveLogic.RULE_CFG = {
         newbie_enabled = false,
         newbie_max_matches = 0,
         gear_soft_split = 50000000, -- 高级场前15s战备软分层：5000万
-        reborn_count = 1,
     },
 }
 
@@ -138,7 +136,6 @@ function PvpveLogic.LoadFromGameCfg(game_cfg)
             cfg.score_mult = cc_val("PVPVE_ScoreMultPct_" .. diff, math.floor(cfg.score_mult * 100 + 0.5)) / 100.0
             cfg.booty_t1 = cc_val("PVPVE_BootyT1_" .. diff, cfg.booty_t1)
             cfg.booty_t2 = cc_val("PVPVE_BootyT2_" .. diff, cfg.booty_t2)
-            cfg.reborn_count = cc_val("PVPVE_RebornCount_" .. diff, cfg.reborn_count)
             if diff == 1 then
                 cfg.heaven_soft_cap = cc_val("PVPVE_HeavenSoftCap_1", cfg.heaven_soft_cap)
                 cfg.newbie_max_matches = newbie_max

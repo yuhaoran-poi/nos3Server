@@ -3414,6 +3414,7 @@ end
 function Roommgr.CheckStuckRooms()
     local now = moon.time()
     local stuck = {}
+    local pvpve_check_ids = {}
     for roomid, room in pairs(context.rooms) do
         if room.room_data.state == 1 and not context.waitds_roomids[roomid] then
             if not context.roomid_addr_dsnode[roomid] then
@@ -3428,10 +3429,17 @@ function Roommgr.CheckStuckRooms()
             if age > 3600 then
                 stuck[#stuck + 1] = { roomid = roomid, reason = "pvpve_state2_timeout" }
             elseif age > 120 then
-                local ok_act, act_res = pcall(clusterd.call, 3999, "pvpvematchmgr", "PVPVEMatchMgr.HasRoomActivity", roomid)
-                if ok_act and type(act_res) == "table" and act_res.active == false then
-                    stuck[#stuck + 1] = { roomid = roomid, reason = "pvpve_state2_orphan" }
-                end
+                pvpve_check_ids[#pvpve_check_ids + 1] = roomid
+            end
+        end
+    end
+    -- 离开 pairs 遍历后再执行 yielding 查询，避免并发增删房间导致 invalid key to 'next'
+    local addr_pvpve = (#pvpve_check_ids > 0) and moon.queryservice("pvpvematchmgr") or 0
+    if addr_pvpve and addr_pvpve > 0 then
+        for _, rid in ipairs(pvpve_check_ids) do
+            local ok_act, act_res = pcall(moon.call, "lua", addr_pvpve, "PVPVEMatchMgr.HasRoomActivity", rid)
+            if ok_act and type(act_res) == "table" and act_res.active == false then
+                stuck[#stuck + 1] = { roomid = rid, reason = "pvpve_state2_orphan" }
             end
         end
     end
@@ -4029,6 +4037,9 @@ end
 
 -- PVPVE: 入队锁定大厅房间（未建房单排自动创建 1 人隐式私有房, state=2）
 function Roommgr.PvpveLockRoomForMatch(req)
+    if context.ban_game_modes and context.ban_game_modes[6] then
+        return { code = ErrorCode.GameModeBan, error = "游戏模式被禁用" }
+    end
     local uid = req.uid
     local roomid = req.roomid or 0
     if roomid == 0 then

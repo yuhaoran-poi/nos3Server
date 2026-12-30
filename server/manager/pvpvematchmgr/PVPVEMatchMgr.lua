@@ -1148,6 +1148,13 @@ function PVPVEMatchMgr.GetMatchCreateData(req)
     return { code = ErrorCode.None, error = "success", roomid = mid, room_str = crypt.base64encode(pbdata) }
 end
 
+local function get_custody_owner(entry)
+    if type(entry) == "table" then
+        return tonumber(entry.uid) or 0
+    end
+    return tonumber(entry)
+end
+
 -- 单人提前撤离/淘汰通知：立即释放该成员与其已全员离场的大厅小队 + uniqid 守恒核查
 function PVPVEMatchMgr.OnPlayerExitMatch(msg)
     local mid = msg.match_id or msg.roomid
@@ -1185,12 +1192,12 @@ function PVPVEMatchMgr.OnPlayerExitMatch(msg)
     if msg.uniqids and type(msg.uniqids) == "table" then
         for _, uq in ipairs(msg.uniqids) do
             local key = tostring(uq)
-            local prev_owner = m.uniqid_custody[key]
-            if prev_owner and prev_owner ~= uid then
+            local prev_uid = get_custody_owner(m.uniqid_custody[key])
+            if prev_uid and prev_uid ~= uid then
                 moon.error(string.format("[AntiCheat][PVPVE_UNIQID_DUP] match=%d uniqid=%s prev=%d cur=%d",
-                    mid, key, prev_owner, uid))
-            else
-                m.uniqid_custody[key] = uid
+                    mid, key, prev_uid, uid))
+            elseif prev_uid == nil then
+                m.uniqid_custody[key] = { uid = uid, token = "exit_notify" }
             end
         end
     end
@@ -1265,8 +1272,7 @@ function PVPVEMatchMgr.PlayEnd(msg)
                 if type(entry) == "table" and entry.uniqid then
                     local key = tostring(entry.uniqid)
                     local entry_uid = tonumber(entry.uid) or 0
-                    local prev = m.uniqid_custody[key]
-                    local prev_uid = type(prev) == "table" and (tonumber(prev.uid) or 0) or tonumber(prev)
+                    local prev_uid = get_custody_owner(m.uniqid_custody[key])
                     if prev_uid ~= nil and prev_uid ~= entry_uid then
                         moon.error(string.format("[AntiCheat][PVPVE_UNIQID_DUP_END] match=%d uniqid=%s prev=%d cur=%d",
                             mid, key, prev_uid, entry_uid))
@@ -1346,7 +1352,7 @@ function PVPVEMatchMgr.PlayEnd(msg)
     return { code = ErrorCode.None }
 end
 
--- 运行期熔断开关热调（4 个核心开关）
+-- 运行期熔断开关热调（3 个核心开关）
 function PVPVEMatchMgr.SetRuntimeConfig(key, value)
     if context.runtime_cfg[key] == nil then
         return false, "unknown key"
