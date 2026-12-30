@@ -747,6 +747,7 @@ function Guild.GetDetail(uid)
 end
 
 function Guild.GetDailyDonateCategory()
+    local scope <close> = lock()
     local info = scripts.GuildModel.GetGuildInfoDB()
     if not info or info.status ~= EGuildStatus.eGS_Normal then
         return { code = ErrorCode.GuildNotExist }
@@ -817,6 +818,7 @@ function Guild.GetRecords(page, page_size)
 end
 
 function Guild.MemberOnline(uid, online, nickname, account_lv)
+    local scope <close> = lock()
     local info = scripts.GuildModel.GetGuildInfoDB()
     if not info or not info.members[uid] then
         return
@@ -2611,6 +2613,7 @@ function Guild.DivinationInteract(uid, target_uid, op)
 end
 
 function Guild.GetDivinationResonance(uid)
+    local scope <close> = lock()
     local info = scripts.GuildModel.GetGuildInfoDB()
     if not info or info.status ~= EGuildStatus.eGS_Normal then
         return { code = ErrorCode.GuildNotExist }
