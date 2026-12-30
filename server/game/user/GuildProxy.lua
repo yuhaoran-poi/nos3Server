@@ -1047,6 +1047,7 @@ function GuildProxy.PBGuildInviteReqCmd(req)
 end
 
 function GuildProxy.PBGuildAnswerInviteReqCmd(req)
+    return with_guild_op_lock("answer_invite", "PBGuildAnswerInviteRspCmd", req, function()
     check_resets()
     local target_gid = req.msg.guild_id
     local found_idx = nil
@@ -1083,6 +1084,7 @@ function GuildProxy.PBGuildAnswerInviteReqCmd(req)
     mark_ext_dirty()
     apply_guild_joined(res.guild_id, res.guild_name, res.badge_char, res.show_uid, res.duty_id, res.badge_frame_id or 0)
     return r2c("PBGuildAnswerInviteRspCmd", { code = ErrorCode.None }, req)
+    end)
 end
 
 function GuildProxy.PBGuildSetElderReqCmd(req)
@@ -1096,8 +1098,10 @@ function GuildProxy.PBGuildTransferReqCmd(req)
 end
 
 function GuildProxy.PBGuildAnswerTransferReqCmd(req)
+    return with_guild_op_lock("answer_transfer", "PBGuildAnswerTransferRspCmd", req, function()
     local res = call_guild("Guild.AnswerTransfer", context.uid, req.msg.accept)
     return r2c("PBGuildAnswerTransferRspCmd", res or { code = ErrorCode.ServerInternalError }, req)
+    end)
 end
 
 function GuildProxy.PBGuildExpelReqCmd(req)
@@ -1111,6 +1115,7 @@ function GuildProxy.PBGuildSetDutyRightsReqCmd(req)
 end
 
 function GuildProxy.PBGuildQuitReqCmd(req)
+    return with_guild_op_lock("quit_guild", "PBGuildQuitRspCmd", req, function()
     local res = call_guild("Guild.Quit", context.uid)
     if res and res.code == ErrorCode.None then
         if res.unlocked_uniqids and #res.unlocked_uniqids > 0 then
@@ -1121,14 +1126,18 @@ function GuildProxy.PBGuildQuitReqCmd(req)
         apply_guild_left(true)
     end
     return r2c("PBGuildQuitRspCmd", res or { code = ErrorCode.ServerInternalError }, req)
+    end)
 end
 
 function GuildProxy.PBGuildDismissReqCmd(req)
+    return with_guild_op_lock("dismiss_guild", "PBGuildDismissRspCmd", req, function()
     local res = call_guild("Guild.Dismiss", context.uid, req.msg.confirm_name or "")
     return r2c("PBGuildDismissRspCmd", res or { code = ErrorCode.ServerInternalError }, req)
+    end)
 end
 
 function GuildProxy.PBGuildModifyNameReqCmd(req)
+    return with_guild_op_lock("modify_name", "PBGuildModifyNameRspCmd", req, function()
     local attr = get_user_attr()
     if (attr.guild_id or 0) == 0 then
         return r2c("PBGuildModifyNameRspCmd", { code = ErrorCode.GuildNotInGuild }, req)
@@ -1146,23 +1155,36 @@ function GuildProxy.PBGuildModifyNameReqCmd(req)
     end
     local cost_coin = GuildDef.GetBaseConst("CreateCostCoinId", COIN_STONE)
     local cost_num = GuildDef.GetBaseConst("RenameCostNum", 3000)
-    if get_effective_coin_count(cost_coin) < cost_num then
+    -- V12.6 (7.A): 违规宗门名（以 ReserveNamePrefix 开头）首次改名免费
+    local cur_gname = attr.guild_name or ""
+    if prefix ~= "" and cur_gname:sub(1, #prefix) == prefix then
+        cost_num = 0
+    end
+    if cost_num > 0 and get_effective_coin_count(cost_coin) < cost_num then
         return r2c("PBGuildModifyNameRspCmd", { code = ErrorCode.CoinNotEnough }, req)
     end
-    local pay_code, change_log = add_coins({ [cost_coin] = -cost_num }, ItemDef.ChangeReason.GuildRename)
-    if pay_code ~= ErrorCode.None then
-        return r2c("PBGuildModifyNameRspCmd", { code = pay_code }, req)
+    local change_log = nil
+    if cost_num > 0 then
+        local pay_code
+        pay_code, change_log = add_coins({ [cost_coin] = -cost_num }, ItemDef.ChangeReason.GuildRename)
+        if pay_code ~= ErrorCode.None then
+            return r2c("PBGuildModifyNameRspCmd", { code = pay_code }, req)
+        end
     end
     local res = call_guild("Guild.ModifyName", context.uid, req.msg.new_name or "")
     if not res or res.code ~= ErrorCode.None then
-        scripts.Bag.RollBackWithChange(change_log)
-        scripts.Bag.SaveAndLog(change_log, ItemDef.ChangeReason.GuildRename, false)
+        if change_log then
+            scripts.Bag.RollBackWithChange(change_log)
+            scripts.Bag.SaveAndLog(change_log, ItemDef.ChangeReason.GuildRename, false)
+        end
         return r2c("PBGuildModifyNameRspCmd", res or { code = ErrorCode.ServerInternalError }, req)
     end
     return r2c("PBGuildModifyNameRspCmd", { code = ErrorCode.None }, req)
+    end)
 end
 
 function GuildProxy.PBGuildModifyBadgeReqCmd(req)
+    return with_guild_op_lock("modify_badge", "PBGuildModifyBadgeRspCmd", req, function()
     local attr = get_user_attr()
     if (attr.guild_id or 0) == 0 then
         return r2c("PBGuildModifyBadgeRspCmd", { code = ErrorCode.GuildNotInGuild }, req)
@@ -1177,6 +1199,11 @@ function GuildProxy.PBGuildModifyBadgeReqCmd(req)
     end
     local cost_coin = GuildDef.GetBaseConst("CreateCostCoinId", COIN_STONE)
     local cost_num = GuildDef.GetBaseConst("BadgeModifyCostNum", 1000)
+    -- V12.6 (1.A): 仅切换已解锁宗印边框且未更改单字时免费
+    local cur_badge = attr.guild_badge_char or ""
+    if (req.msg.new_badge_char or "") == cur_badge then
+        cost_num = 0
+    end
     if cost_num > 0 and get_effective_coin_count(cost_coin) < cost_num then
         return r2c("PBGuildModifyBadgeRspCmd", { code = ErrorCode.CoinNotEnough }, req)
     end
@@ -1197,6 +1224,7 @@ function GuildProxy.PBGuildModifyBadgeReqCmd(req)
         return r2c("PBGuildModifyBadgeRspCmd", res or { code = ErrorCode.ServerInternalError }, req)
     end
     return r2c("PBGuildModifyBadgeRspCmd", { code = ErrorCode.None }, req)
+    end)
 end
 
 function GuildProxy.PBGuildSetVicePresidentReqCmd(req)
@@ -2460,6 +2488,7 @@ function GuildProxy.PBGuildDivinationDrawReqCmd(req)
 end
 
 function GuildProxy.PBGuildDivinationInteractReqCmd(req)
+    return with_guild_op_lock("div_interact", "PBGuildDivinationInteractRspCmd", req, function()
     check_resets()
     local attr = get_user_attr()
     if (attr.guild_id or 0) == 0 then
@@ -2482,6 +2511,7 @@ function GuildProxy.PBGuildDivinationInteractReqCmd(req)
         add_lingbi = res.add_lingbi or 0,
         target_incense = res.target_incense or 0,
     }, req)
+    end)
 end
 
 function GuildProxy.PBGuildDivinationClaimResonanceReqCmd(req)
