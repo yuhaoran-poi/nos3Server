@@ -39,6 +39,25 @@ local GuildProxy = {}
 -- 内部工具函数
 -- ============================================================================
 
+local user_op_locks = {}
+
+--- V12.6 (1.A): 用户级协程防重入互斥锁（杜绝 call_guild 挂起期间并发穿透领奖/抽签/捐献/上架/购买）
+local function with_guild_op_lock(op_key, rsp_name, req, fn)
+    local uid = context.uid or 0
+    local lock_key = tostring(uid) .. ":" .. tostring(op_key)
+    if user_op_locks[lock_key] then
+        return r2c(rsp_name, { code = ErrorCode.ServerBusy or ErrorCode.OperationNotPermit }, req)
+    end
+    user_op_locks[lock_key] = true
+    local ok, ret = xpcall(fn, debug.traceback)
+    user_op_locks[lock_key] = nil
+    if not ok then
+        moon.error(string.format("[GuildProxy] lock=%s error: %s", lock_key, tostring(ret)))
+        return r2c(rsp_name, { code = ErrorCode.ServerInternalError }, req)
+    end
+    return ret
+end
+
 local function get_user_attr()
     return scripts.UserModel.GetUserAttr()
 end
@@ -735,6 +754,7 @@ end
 -- ============================================================================
 
 function GuildProxy.PBGuildCreateGuildReqCmd(req)
+    return with_guild_op_lock("create_guild", "PBGuildCreateGuildRspCmd", req, function()
     check_resets()
     local attr = get_user_attr()
     if (attr.guild_id or 0) ~= 0 then
@@ -803,6 +823,7 @@ function GuildProxy.PBGuildCreateGuildReqCmd(req)
     context.guild_node = res.guild_node
     context.addr_guild = res.addr_guild
     return r2c("PBGuildCreateGuildRspCmd", { code = ErrorCode.None, info = res.info }, req)
+    end)
 end
 
 function GuildProxy.PBGuildSearchReqCmd(req)
@@ -1265,6 +1286,7 @@ end
 -- ============================================================================
 
 function GuildProxy.PBGuildDonateReqCmd(req)
+    return with_guild_op_lock("donate", "PBGuildDonateRspCmd", req, function()
     check_resets()
     local attr = get_user_attr()
     if (attr.guild_id or 0) == 0 then
@@ -1407,9 +1429,10 @@ function GuildProxy.PBGuildDonateReqCmd(req)
         new_exp = res.new_exp or 0,
         new_exp_overflow = res.new_exp_overflow or 0,
         new_fund = res.new_fund or 0,
-        new_reserve_fund = res.new_reserve_fund or 0,
+        new_reserve_fund = 0,
         used_cnt = used_cnt,
     }, req)
+    end)
 end
 
 -- ============================================================================
@@ -1515,6 +1538,7 @@ function GuildProxy.PBGuildRerollMissionReqCmd(req)
 end
 
 function GuildProxy.PBGuildClaimMissionReqCmd(req)
+    return with_guild_op_lock("mission_claim", "PBGuildClaimMissionRspCmd", req, function()
     check_resets()
     local mission_id = req.msg.mission_id
     local target_m = nil
@@ -1553,8 +1577,9 @@ function GuildProxy.PBGuildClaimMissionReqCmd(req)
         code = ErrorCode.None,
         add_contrib = final_contrib,
         new_fund = res.new_fund or 0,
-        new_reserve_fund = res.new_reserve_fund or 0,
+        new_reserve_fund = 0,
     }, req)
+    end)
 end
 
 -- ============================================================================
@@ -1619,6 +1644,7 @@ function GuildProxy.PBGuildShopGetListReqCmd(req)
 end
 
 function GuildProxy.PBGuildShopBuyReqCmd(req)
+    return with_guild_op_lock("shop_buy", "PBGuildShopBuyRspCmd", req, function()
     check_resets()
     local cfg_id = req.msg.cfg_id
     local raw_cnt = tonumber(req.msg.count)
@@ -1729,6 +1755,7 @@ function GuildProxy.PBGuildShopBuyReqCmd(req)
         new_bought_cnt = quota_tbl[cfg_id],
         remain_coin = scripts.Bag.GetCoinCount(cost_coin_id),
     }, req)
+    end)
 end
 
 -- ============================================================================
@@ -1865,6 +1892,7 @@ function GuildProxy.PBGuildSetSupplyStipendReqCmd(req)
 end
 
 function GuildProxy.PBGuildClaimSupplyReqCmd(req)
+    return with_guild_op_lock("supply_claim", "PBGuildClaimSupplyRspCmd", req, function()
     check_resets()
     local attr = get_user_attr()
     if (attr.guild_id or 0) == 0 then
@@ -1894,6 +1922,7 @@ function GuildProxy.PBGuildClaimSupplyReqCmd(req)
         total_lingbi = res.total_lingbi or 0,
         total_boxes = res.total_boxes or 0,
     }, req)
+    end)
 end
 
 --- 由 Room.GameSettle 在确认同宗组队通关后调用，累计真实可用的协战领奖次数
@@ -1908,6 +1937,7 @@ function GuildProxy.OnTeamAssistMatchCleared()
 end
 
 function GuildProxy.PBGuildClaimTeamAssistReqCmd(req)
+    return with_guild_op_lock("team_assist", "PBGuildClaimTeamAssistRspCmd", req, function()
     check_resets()
     local attr = get_user_attr()
     if (attr.guild_id or 0) == 0 then
@@ -1963,6 +1993,7 @@ function GuildProxy.PBGuildClaimTeamAssistReqCmd(req)
         add_stones = stones_each,
         add_contrib = contrib_each,
     }, req)
+    end)
 end
 
 local function find_cangku_antique(target_cfg_id, target_uniq_id)
@@ -2033,6 +2064,7 @@ local function set_cangku_uniq_lock(uniq_id, locked)
 end
 
 function GuildProxy.PBGuildAppraisePutReqCmd(req)
+    return with_guild_op_lock("appraise", "PBGuildAppraisePutRspCmd", req, function()
     check_resets()
     local attr = get_user_attr()
     if (attr.guild_id or 0) == 0 then
@@ -2122,9 +2154,11 @@ function GuildProxy.PBGuildAppraisePutReqCmd(req)
         lock_divination_if_active()
     end
     return r2c("PBGuildAppraisePutRspCmd", { code = ErrorCode.None, item = res.item }, req)
+    end)
 end
 
 function GuildProxy.PBGuildAppraiseHelpReqCmd(req)
+    return with_guild_op_lock("appraise", "PBGuildAppraiseHelpRspCmd", req, function()
     check_resets()
     local attr = get_user_attr()
     if (attr.guild_id or 0) == 0 then
@@ -2153,9 +2187,11 @@ function GuildProxy.PBGuildAppraiseHelpReqCmd(req)
         item = res.item,
         add_contrib = add_c,
     }, req)
+    end)
 end
 
 function GuildProxy.PBGuildAppraiseTakeReqCmd(req)
+    return with_guild_op_lock("appraise", "PBGuildAppraiseTakeRspCmd", req, function()
     check_resets()
     local is_withdraw = req.msg.withdraw and true or false
     local res = call_guild("Guild.AppraiseTake", context.uid, req.msg.shelf_id or 0, is_withdraw)
@@ -2334,9 +2370,11 @@ function GuildProxy.PBGuildAppraiseTakeReqCmd(req)
         final_price = rsp_final_price,
         real_antique_id = rsp_real_id,
     }, req)
+    end)
 end
 
 function GuildProxy.PBGuildDivinationDrawReqCmd(req)
+    return with_guild_op_lock("div_draw", "PBGuildDivinationDrawRspCmd", req, function()
     check_resets()
     local attr = get_user_attr()
     if (attr.guild_id or 0) == 0 then
@@ -2418,6 +2456,7 @@ function GuildProxy.PBGuildDivinationDrawReqCmd(req)
         paid_used = guild_ext.divination_paid_used or 0,
         resonance_pts = res.resonance_pts or 0,
     }, req)
+    end)
 end
 
 function GuildProxy.PBGuildDivinationInteractReqCmd(req)
@@ -2446,6 +2485,7 @@ function GuildProxy.PBGuildDivinationInteractReqCmd(req)
 end
 
 function GuildProxy.PBGuildDivinationClaimResonanceReqCmd(req)
+    return with_guild_op_lock("div_resonance", "PBGuildDivinationClaimResonanceRspCmd", req, function()
     check_resets()
     local attr = get_user_attr()
     if (attr.guild_id or 0) == 0 then
@@ -2501,6 +2541,7 @@ function GuildProxy.PBGuildDivinationClaimResonanceReqCmd(req)
         code = ErrorCode.None,
         new_mask = guild_ext.divination_resonance_mask,
     }, req)
+    end)
 end
 
 return GuildProxy
