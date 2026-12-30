@@ -2700,7 +2700,9 @@ function Ghost.PBGhostGalleryOpReqCmd(req)
             end
             scripts.Bag.SaveAndLog(bag_log, ItemDef.ChangeReason.GhostHallPatrolReward)
         end
-        Ghost.SyncAndSave({}, {}, true)
+        if #add_list > 0 or cleaned_orphan then
+            Ghost.SyncAndSave({}, {}, true)
+        end
         return reply(ErrorCode.None, "")
     end
 
@@ -3024,6 +3026,11 @@ function Ghost.PBGhostActiveSkillSwitchReqCmd(req)
     if not g then
         return context.S2C(context.net_id, CmdCode.PBGhostActiveSkillSwitchRspCmd, {
             code = ErrorCode.GhostNotExist, error = "灵宠不存在",
+        }, stub_id)
+    end
+    if g.pet_state == GhostDef.PetState.Gallery then
+        return context.S2C(context.net_id, CmdCode.PBGhostActiveSkillSwitchRspCmd, {
+            code = ErrorCode.GhostInGallery, error = "养灵殿中的灵宠不可切换主动技能，请先移出",
         }, stub_id)
     end
     local skill_ids = req.msg.skill_ids or {}
