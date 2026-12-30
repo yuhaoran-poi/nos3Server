@@ -472,12 +472,51 @@ local function query_cb(rsp_data)
     return true, gs.labels["agones.dev/sdk-clb_address"]
 end
 
+local function ready_waitds_match(mid, ds_address, ds_ip)
+    context.waitds_matches[mid] = nil
+    local m = context.active_matches[mid]
+    if m and not m.ending then
+        m.ds_address = ds_address
+        m.ds_ip = ds_ip
+        m.ds_dispatch_ts = moon.time()
+        m.escrow.state = "MATCH_RUNNING"
+        save_escrow(mid, m.escrow)
+        for squad_idx, sq in ipairs(m.squads or {}) do
+            for _, tk in ipairs(sq.tickets or {}) do
+                sync_ticket_state(tk, 4, 0, mid, squad_idx, "", "正在进入诡域...")
+            end
+        end
+        dispatch_enter_ds_staggered(m, ds_address, ds_ip)
+    end
+end
+
+local function fail_waitds_match(mid, reason)
+    local m = context.active_matches[mid]
+    if m and not m.ending then
+        if (reason == "DS_NEVER_CONNECTED" or reason == "DS_CONNECT_TIMEOUT") and m.ds_connected then
+            return
+        end
+        m.ending = true
+        local ds_addr = context.match_addr_dsnode and context.match_addr_dsnode[mid]
+        if ds_addr then
+            pcall(clusterd.send, ds_addr.nid, ds_addr.addr_dsnode, "DsNode.Exit", { silent = true })
+        end
+        refund_all_escrow(mid, reason)
+        for _, uid in ipairs(m.uids or {}) do
+            send_user_cmd(uid, "User.OutPlay", { roomid = mid })
+        end
+        for _, tk in ipairs(m.all_tickets or {}) do
+            sync_ticket_state(tk, 5, 0, mid, 0, reason, "服务器分配异常，门票已自动退回")
+        end
+        release_match_resources(mid, reason)
+    end
+end
+
 local function check_waitds_matches()
     local now = moon.time()
     local to_fail = {}
-    local to_ready = {}
 
-    -- Snapshot keys before yielding on httpc calls to avoid mutation during pairs()
+    -- Snapshot keys before spawning async httpc polls to avoid mutation during pairs()
     local mids = {}
     for mid, _ in pairs(context.waitds_matches) do
         table.insert(mids, mid)
@@ -489,63 +528,86 @@ local function check_waitds_matches()
         end
         if (now - v.start_ts) >= DS_CONNECT_TIMEOUT_SEC then
             table.insert(to_fail, { mid = mid, reason = "DS_CONNECT_TIMEOUT" })
-        elseif (now - v.last_poll_ts) >= 5 then
+        elseif not v.polling and (now - v.last_poll_ts) >= 5 then
             v.last_poll_ts = now
-            if v.status == 0 then
-                if not context.conf.allocate_url or context.conf.allocate_url == "" then
-                    moon.error("[PVPVE] allocate_url missing in service conf!")
-                    v.failcnt = v.failcnt + 1
-                else
-                    local resp = httpc.post(context.conf.allocate_url, v.allocate_data)
-                    local ok, rsp_data = pcall(json.decode, (resp and resp.body) or "")
-                    if ok then
-                        local aok, ret = allocate_cb(rsp_data)
-                        if aok and ret then
-                            v.ds_ip = ret.ds_ip
-                            v.region = ret.region
-                            v.status = 1
-                            v.failcnt = 0
-                        else
+            v.polling = true
+            local poll_status = v.status
+            local alloc_url = context.conf.allocate_url
+            local query_url = context.conf.query_url
+            local alloc_data = v.allocate_data
+            local poll_region = v.region
+            moon.async(function()
+                local ok_poll, err_poll = xpcall(function()
+                    if poll_status == 0 then
+                        if not alloc_url or alloc_url == "" then
+                            moon.error("[PVPVE] allocate_url missing in service conf!")
                             v.failcnt = v.failcnt + 1
-                            moon.error(string.format("[PVPVE][AGONES_ALLOC] match=%d status=0 failcnt=%d http_status=%s body=%s",
-                                mid, v.failcnt, tostring(resp and resp.status_code), tostring(resp and resp.body):sub(1, 240)))
-                        end
-                    else
-                        v.failcnt = v.failcnt + 1
-                        moon.error(string.format("[PVPVE][AGONES_ALLOC_JSON] match=%d status=0 failcnt=%d http_status=%s body=%s",
-                            mid, v.failcnt, tostring(resp and resp.status_code), tostring(resp and resp.body):sub(1, 240)))
-                    end
-                end
-            elseif v.status == 1 then
-                if not context.conf.query_url or context.conf.query_url == "" then
-                    moon.error("[PVPVE] query_url missing in service conf!")
-                    v.failcnt = v.failcnt + 1
-                else
-                    local get_url = tostring(context.conf.query_url) .. "?name=" .. tostring(v.region)
-                    local resp = httpc.get(get_url)
-                    local ok, rsp_data = pcall(json.decode, (resp and resp.body) or "")
-                    if ok then
-                        local qok, ds_addr = query_cb(rsp_data)
-                        if qok and ds_addr then
-                            v.ds_address = ds_addr
-                            v.status = 2
-                            table.insert(to_ready, { mid = mid, ds_address = ds_addr, ds_ip = v.ds_ip })
                         else
-                            v.failcnt = v.failcnt + 1
-                            moon.error(string.format("[PVPVE][AGONES_QUERY] match=%d region=%s failcnt=%d http_status=%s body=%s",
-                                mid, tostring(v.region), v.failcnt, tostring(resp and resp.status_code), tostring(resp and resp.body):sub(1, 240)))
+                            local resp = httpc.post(alloc_url, alloc_data)
+                            if context.waitds_matches[mid] ~= v then
+                                return
+                            end
+                            local ok, rsp_data = pcall(json.decode, (resp and resp.body) or "")
+                            if ok then
+                                local aok, ret = allocate_cb(rsp_data)
+                                if aok and ret then
+                                    v.ds_ip = ret.ds_ip
+                                    v.region = ret.region
+                                    v.status = 1
+                                    v.failcnt = 0
+                                else
+                                    v.failcnt = v.failcnt + 1
+                                    moon.error(string.format("[PVPVE][AGONES_ALLOC] match=%d status=0 failcnt=%d http_status=%s body=%s",
+                                        mid, v.failcnt, tostring(resp and resp.status_code), tostring(resp and resp.body):sub(1, 240)))
+                                end
+                            else
+                                v.failcnt = v.failcnt + 1
+                                moon.error(string.format("[PVPVE][AGONES_ALLOC_JSON] match=%d status=0 failcnt=%d http_status=%s body=%s",
+                                    mid, v.failcnt, tostring(resp and resp.status_code), tostring(resp and resp.body):sub(1, 240)))
+                            end
                         end
-                    else
-                        v.failcnt = v.failcnt + 1
-                        moon.error(string.format("[PVPVE][AGONES_QUERY_JSON] match=%d region=%s failcnt=%d http_status=%s body=%s",
-                            mid, tostring(v.region), v.failcnt, tostring(resp and resp.status_code), tostring(resp and resp.body):sub(1, 240)))
+                    elseif poll_status == 1 then
+                        if not query_url or query_url == "" then
+                            moon.error("[PVPVE] query_url missing in service conf!")
+                            v.failcnt = v.failcnt + 1
+                        else
+                            local get_url = tostring(query_url) .. "?name=" .. tostring(poll_region)
+                            local resp = httpc.get(get_url)
+                            if context.waitds_matches[mid] ~= v then
+                                return
+                            end
+                            local ok, rsp_data = pcall(json.decode, (resp and resp.body) or "")
+                            if ok then
+                                local qok, ds_addr = query_cb(rsp_data)
+                                if qok and ds_addr then
+                                    v.ds_address = ds_addr
+                                    v.status = 2
+                                    ready_waitds_match(mid, ds_addr, v.ds_ip)
+                                    return
+                                else
+                                    v.failcnt = v.failcnt + 1
+                                    moon.error(string.format("[PVPVE][AGONES_QUERY] match=%d region=%s failcnt=%d http_status=%s body=%s",
+                                        mid, tostring(poll_region), v.failcnt, tostring(resp and resp.status_code), tostring(resp and resp.body):sub(1, 240)))
+                                end
+                            else
+                                v.failcnt = v.failcnt + 1
+                                moon.error(string.format("[PVPVE][AGONES_QUERY_JSON] match=%d region=%s failcnt=%d http_status=%s body=%s",
+                                    mid, tostring(poll_region), v.failcnt, tostring(resp and resp.status_code), tostring(resp and resp.body):sub(1, 240)))
+                            end
+                        end
                     end
+                    if context.waitds_matches[mid] == v then
+                        local max_fail = (v.status == 0) and 5 or 22
+                        if v.failcnt >= max_fail then
+                            fail_waitds_match(mid, "AGONES_ALLOC_FAIL")
+                        end
+                    end
+                end, debug.traceback)
+                v.polling = false
+                if not ok_poll then
+                    moon.error(string.format("[PVPVE][AGONES_POLL_ERR] match=%d err=%s", mid, tostring(err_poll)))
                 end
-            end
-            local max_fail = (v.status == 0) and 5 or 22
-            if v.failcnt >= max_fail then
-                table.insert(to_fail, { mid = mid, reason = "AGONES_ALLOC_FAIL" })
-            end
+            end)
         end
         ::continue_waitds::
     end
@@ -584,45 +646,8 @@ local function check_waitds_matches()
         end
     end
 
-    for _, r in ipairs(to_ready) do
-        context.waitds_matches[r.mid] = nil
-        local m = context.active_matches[r.mid]
-        if m and not m.ending then
-            m.ds_address = r.ds_address
-            m.ds_ip = r.ds_ip
-            m.ds_dispatch_ts = moon.time()
-            m.escrow.state = "MATCH_RUNNING"
-            save_escrow(r.mid, m.escrow)
-            for squad_idx, sq in ipairs(m.squads or {}) do
-                for _, tk in ipairs(sq.tickets or {}) do
-                    sync_ticket_state(tk, 4, 0, r.mid, squad_idx, "", "正在进入诡域...")
-                end
-            end
-            dispatch_enter_ds_staggered(m, r.ds_address, r.ds_ip)
-        end
-    end
-
     for _, f in ipairs(to_fail) do
-        local m = context.active_matches[f.mid]
-        if m and not m.ending then
-            if (f.reason == "DS_NEVER_CONNECTED" or f.reason == "DS_CONNECT_TIMEOUT") and m.ds_connected then
-                goto continue_fail_item
-            end
-            m.ending = true
-            local ds_addr = context.match_addr_dsnode and context.match_addr_dsnode[f.mid]
-            if ds_addr then
-                pcall(clusterd.send, ds_addr.nid, ds_addr.addr_dsnode, "DsNode.Exit", { silent = true })
-            end
-            refund_all_escrow(f.mid, f.reason)
-            for _, uid in ipairs(m.uids or {}) do
-                send_user_cmd(uid, "User.OutPlay", { roomid = f.mid })
-            end
-            for _, tk in ipairs(m.all_tickets or {}) do
-                sync_ticket_state(tk, 5, 0, f.mid, 0, f.reason, "服务器分配异常，门票已自动退回")
-            end
-            release_match_resources(f.mid, f.reason)
-        end
-        ::continue_fail_item::
+        fail_waitds_match(f.mid, f.reason)
     end
 end
 
@@ -890,7 +915,7 @@ local function launch_match_countdown_3s(pool_id, squads, audit_hits)
                 for _, tk in ipairs(all_tickets) do
                     clear_ticket_maps(tk)
                     pcall(release_lobby_room, tk.roomid, "launch_exception")
-                    pcall(sync_ticket_state, tk, 5, 0, preview_mid, 0, "launch_exception", "匹配启动异常，已退票并解锁")
+                    pcall(sync_ticket_state, tk, 5, 0, 0, 0, "launch_exception", "匹配启动异常，已退票并解锁")
                 end
             end
         end

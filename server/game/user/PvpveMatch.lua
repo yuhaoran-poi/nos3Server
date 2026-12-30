@@ -350,7 +350,7 @@ function PvpveMatch.UnlockSquadMember()
 end
 
 local function unlock_members(member_uids, was_implicit)
-    local ok, online_map = pcall(clusterd.call, 3999, "usermgr", "Usermgr.getOnlineUsers", member_uids)
+    local other_uids = {}
     for _, mu in ipairs(member_uids or {}) do
         if mu == context.uid then
             if not context.match_id then
@@ -362,9 +362,18 @@ local function unlock_members(member_uids, was_implicit)
                 context.roomid = nil
                 context.pvpve_implicit_room = nil
             end
-        elseif ok and online_map and online_map[mu] then
+        else
+            table.insert(other_uids, mu)
+        end
+    end
+    if #other_uids == 0 then
+        return
+    end
+    local ok, online_map = pcall(clusterd.call, 3999, "usermgr", "Usermgr.getOnlineUsers", other_uids)
+    if ok and online_map then
+        for _, mu in ipairs(other_uids) do
             local info = online_map[mu]
-            if info.nid and info.nid ~= 0 and info.addr_user and info.addr_user ~= 0 then
+            if info and info.nid and info.nid ~= 0 and info.addr_user and info.addr_user ~= 0 then
                 send_user_node(info, "PvpveMatch.UnlockSquadMember")
             end
         end
@@ -607,6 +616,11 @@ function PvpveMatch.PBPvpveStartMatchReqCmd(req)
 end
 
 function PvpveMatch.PBPvpveCancelMatchReqCmd(req)
+    if context.pvpve_starting_match or context.pvpve_pending_start then
+        return context.S2C(context.net_id, CmdCode.PBPvpveCancelMatchRspCmd, {
+            code = ErrorCode.LockItemRole, error = "正在校验战备并入队，请稍后再试",
+        }, req.msg_context.stub_id)
+    end
     local msg = req.msg or {}
     local req_roomid = (msg.roomid and msg.roomid > 0) and msg.roomid or (context.roomid or 0)
     local res, err = clusterd.call(3999, "pvpvematchmgr", "PVPVEMatchMgr.CancelTicket", {
@@ -618,7 +632,12 @@ function PvpveMatch.PBPvpveCancelMatchReqCmd(req)
             code = ErrorCode.ServerInternalError, error = "取消匹配失败",
         }, req.msg_context.stub_id)
     end
-    if res.code == ErrorCode.None or (res.code == ErrorCode.PvpveNotInQueue and not context.match_id and (context.pvpve_locked or context.pvpve_in_queue)) then
+    if res.code == ErrorCode.None
+        or (res.code == ErrorCode.PvpveNotInQueue
+            and not context.match_id
+            and not context.pvpve_starting_match
+            and not context.pvpve_pending_start
+            and (context.pvpve_locked or context.pvpve_in_queue)) then
         context.pvpve_in_queue = nil
         context.pvpve_locked = nil
         context.lock_item_role = 0
