@@ -4605,7 +4605,7 @@ G
 *�
 
 *�"#bproto3
-�+
+�+
 common.protoghost.proto"�
 PBMessagePack
 net_id (RnetId
@@ -4676,7 +4676,7 @@ surplusCnt
 Buff_RoleExpPct	
 Buff_DeathLoss
 
-Buff_EvacLossJ�
+Buff_EvacLossJ�
   X
 
   
@@ -4831,7 +4831,7 @@ u
 	&)+
 4
 
-'("' [PVPVE] uid->逻辑小队编号(1..4)
+'("' [PVPVE] uid->逻辑小队编号(1..6)
 
 
 
@@ -4852,8 +4852,8 @@ u
 (
 
 (
-Z
-)2"M [PVPVE] uid->乾坤匣安全箱最大负重(万分位: 50000/150000/320000)
+[
+)2"N [PVPVE] uid->乾坤匣安全箱最大负重(万分位: 100000/250000/450000)
 
 
 )
