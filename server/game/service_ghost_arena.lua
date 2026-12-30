@@ -516,6 +516,59 @@ local function alloc_inst_id()
     return id
 end
 
+-- 5A: 基于 Unix 秒级高位时间戳的单调 64-bit ID，彻底杜绝服务重启后与 DS ConsumedTicketIds / 历史 replay_id 撞车
+local function alloc_monotonic_id(field_name)
+    local base = (math.floor(moon.time() or os.time()) << 20)
+    local cur = state[field_name] or 0
+    if cur <= base then
+        cur = base + 1
+    else
+        cur = cur + 1
+    end
+    state[field_name] = cur
+    return cur
+end
+
+-- 6A: 浊煞内丹(1013)升星合并层数(封顶6)与已吞噬尸料属性，并同步刷新 absorbed_json
+local function merge_swallow_pill_stats(dst, src)
+    if not dst or dst.piece_id ~= 1013 then
+        return
+    end
+    local function decode_absorbed(inst)
+        if not inst then return {} end
+        if type(inst.absorbed_stats) == "table" then
+            local copy = {}
+            for k, v in pairs(inst.absorbed_stats) do
+                if type(v) == "number" then copy[k] = v end
+            end
+            return copy
+        end
+        if type(inst.absorbed_json) == "string" and inst.absorbed_json ~= "" then
+            local dok, decoded = pcall(json.decode, inst.absorbed_json)
+            if dok and type(decoded) == "table" then
+                local copy = {}
+                for k, v in pairs(decoded) do
+                    if type(v) == "number" then copy[k] = v end
+                end
+                return copy
+            end
+        end
+        return {}
+    end
+    local merged = decode_absorbed(dst)
+    local total_stacks = dst.stacks or 0
+    if src then
+        local src_abs = decode_absorbed(src)
+        for k, v in pairs(src_abs) do
+            merged[k] = (merged[k] or 0) + v
+        end
+        total_stacks = total_stacks + (src.stacks or 0)
+    end
+    dst.stacks = math.min(6, total_stacks)
+    dst.absorbed_stats = merged
+    dst.absorbed_json = (next(merged) ~= nil) and json.encode(merged) or ""
+end
+
 -- 方案 C: 四层混合漏斗匹配 (L0:R8榜前Top-10镜像 / L1:同轮×同段位桶×±25%战力 / L2:邻桶±40% / L3:同轮综合最近 / L4:GhostArenaBot冷启动)
 local function pick_opponent(round, my_uid, my_score, my_power, last_opp_uid)
     local r = math.max(1, math.min(8, round or 1))
@@ -877,8 +930,17 @@ function handlers.StartRun(uid, pet_snapshots, pet_slots, core_slot)
         }
     end
 
-    local run_id = state.next_run_id
-    state.next_run_id = state.next_run_id + 1
+    -- 7A: 阵眼主将不变量兜底(防止 proto3 默认 core_slot=0 与 pet_slots={1,3,5} 不匹配导致全队无阵眼)
+    local has_core = false
+    for _, p in ipairs(init_pets) do
+        if p.is_core then has_core = true break end
+    end
+    if not has_core and #init_pets > 0 then
+        init_pets[1].is_core = true
+        chosen_core = init_pets[1].slot_idx
+    end
+
+    local run_id = alloc_monotonic_id("next_run_id")
     local run = {
         run_id = run_id,
         round = 1,
@@ -951,6 +1013,9 @@ function handlers.ShopOp(uid, msg)
             if inst.piece_id == item.piece_id and inst.star == 1 then
                 run.gold = run.gold - item.cost
                 inst.star = 2
+                if inst.piece_id == 1013 then
+                    merge_swallow_pill_stats(inst, nil)
+                end
                 merged = true
                 break
             end
@@ -1044,6 +1109,9 @@ function handlers.ShopOp(uid, msg)
             return { code = ErrorCode.ParamInvalid, error = "升星材料不匹配", run_state = run }
         end
         a.star = a.star + 1
+        if a.piece_id == 1013 then
+            merge_swallow_pill_stats(a, b)
+        end
         table.remove(run.pieces, bi)
 
     elseif op == 7 then -- 13 组跨件正交相邻合炼
@@ -1299,6 +1367,15 @@ function handlers.ShopOp(uid, msg)
             run.core_slot = target_slot
         end
         for _, p in ipairs(run.pets) do p.is_core = (p.slot_idx == run.core_slot) end
+        -- 7A: 阵眼不变量兜底，确保全队有且仅有 1 只阵眼主将
+        local has_core = false
+        for _, p in ipairs(run.pets) do
+            if p.is_core then has_core = true break end
+        end
+        if not has_core then
+            moving.is_core = true
+            run.core_slot = moving.slot_idx
+        end
 
     elseif op == 17 then -- 一键整理
         local ok = GhostArenaSim.auto_pack_bag(run.unlock_mask, run.pieces, GameCfg.GhostArenaPiece)
@@ -1472,8 +1549,7 @@ function handlers.BattleRound(uid, player_name)
     local assign_public = eligible_public and (state.public_stage == nil)
     local bet_prep = (assign_public and is_bet_enabled()) and BET_PREP_SEC or 0
 
-    local ticket_id = state.next_ticket_id
-    state.next_ticket_id = state.next_ticket_id + 1
+    local ticket_id = alloc_monotonic_id("next_ticket_id")
     state.pending_tickets[ticket_id] = {
         uid = uid, run_id = run.run_id, round = run.round, opp = opp, my_power = my_power,
         player_name = player_name or ("玩家" .. tostring(uid)),
@@ -1680,8 +1756,7 @@ function handlers.SettleFromDs(ticket_id, uid, winner, duration_ticks)
         push_top_pool_snapshot(snap)
     end
 
-    local replay_id = state.next_replay_id
-    state.next_replay_id = state.next_replay_id + 1
+    local replay_id = alloc_monotonic_id("next_replay_id")
     local replay = {
         replay_id = replay_id, ts = moon.time(), round = run.round,
         winner = safe_winner, duration_ticks = math.max(1, duration_ticks or 1),

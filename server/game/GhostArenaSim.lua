@@ -7,6 +7,7 @@
 --   全属性攻击(wx_atk) / 全属性防御(wx_def) / 全伤害加成(final_pct) / 受到伤害(taken_pct)
 --   敌方受到伤害(taken_enemy_pct) / 半血斩杀(exec_pct) / 移动速率(speed_pct) / 生命回复(hp_regen_pm)
 
+local ok_json, json = pcall(require, "json")
 local GhostArenaSim = {}
 
 GhostArenaSim.ROWS = 4
@@ -587,9 +588,17 @@ function GhostArenaSim.solve_bag(pieces, talent_id, mid_event_id, weekly_affix_i
         end
         local res = {}
         add_kv_stats(res, kv, mult)
-        -- 浊煞内丹已吞噬尸料属性
-        if type(inst.absorbed_stats) == "table" then
-            add_kv_stats(res, inst.absorbed_stats, 1.0)
+        -- 浊煞内丹已吞噬尸料属性 (支持从 absorbed_json 自动反序列化兜底)
+        local absorbed = inst.absorbed_stats
+        if type(absorbed) ~= "table" and type(inst.absorbed_json) == "string" and inst.absorbed_json ~= "" and ok_json and json and json.decode then
+            local dok, decoded = pcall(json.decode, inst.absorbed_json)
+            if dok and type(decoded) == "table" then
+                absorbed = decoded
+                inst.absorbed_stats = decoded
+            end
+        end
+        if type(absorbed) == "table" then
+            add_kv_stats(res, absorbed, 1.0)
         end
         return res, kv, stars_lit
     end

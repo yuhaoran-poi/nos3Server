@@ -394,30 +394,50 @@ function GhostArena.PBGhostArenaPlaceBetReqCmd(req)
             code = ErrorCode.ServerInternalError, error = "斗灵台服务未启动",
         }, stub_id)
     end
-    local cost_coins = { [1] = { coin_id = 1, coin_count = -amt } }
-    local err_c = scripts.Bag.CheckCoinsEnough(cost_coins)
-    if err_c ~= ErrorCode.None then
+    if context._arena_bet_inflight then
         return context.S2C(context.net_id, CmdCode.PBGhostArenaPlaceBetRspCmd, {
-            code = err_c, error = "灵币不足",
+            code = ErrorCode.ParamInvalid, error = "押注请求处理中，请稍候",
         }, stub_id)
     end
-    local bag_log = {}
-    local err_dc = scripts.Bag.DealCoins(cost_coins, bag_log)
-    if err_dc ~= ErrorCode.None then
-        scripts.Bag.RollBackWithChange(bag_log)
-        return context.S2C(context.net_id, CmdCode.PBGhostArenaPlaceBetRspCmd, {
-            code = err_dc, error = "扣款失败",
-        }, stub_id)
+    local function do_place_bet()
+        local cost_coins = { [1] = { coin_id = 1, coin_count = -amt } }
+        local err_c = scripts.Bag.CheckCoinsEnough(cost_coins)
+        if err_c ~= ErrorCode.None then
+            return {
+                code = err_c, error = "灵币不足",
+            }
+        end
+        local bag_log = {}
+        local err_dc = scripts.Bag.DealCoins(cost_coins, bag_log)
+        if err_dc ~= ErrorCode.None then
+            scripts.Bag.RollBackWithChange(bag_log)
+            return {
+                code = err_dc, error = "扣款失败",
+            }
+        end
+        local ok_call, res = pcall(moon.call, "lua", addr, "PlaceBet", context.uid, req.msg.ticket_id or 0, req.msg.side or 0, tier)
+        if not ok_call or not res or res.code ~= ErrorCode.None then
+            scripts.Bag.RollBackWithChange(bag_log)
+            return (ok_call and res) or {
+                code = ErrorCode.ServerInternalError, error = "押注失败",
+            }
+        end
+        scripts.Bag.SaveAndLog(bag_log, ItemDef.ChangeReason.GhostArenaReward)
+        return res
     end
-    local res = moon.call("lua", addr, "PlaceBet", context.uid, req.msg.ticket_id or 0, req.msg.side or 0, tier)
-    if not res or res.code ~= ErrorCode.None then
-        scripts.Bag.RollBackWithChange(bag_log)
-        return context.S2C(context.net_id, CmdCode.PBGhostArenaPlaceBetRspCmd, res or {
-            code = ErrorCode.ServerInternalError, error = "押注失败",
-        }, stub_id)
+    context._arena_bet_inflight = true
+    local ok_exec, bet_res
+    if context.with_econ_lock then
+        ok_exec, bet_res = pcall(context.with_econ_lock, do_place_bet)
+    else
+        ok_exec, bet_res = pcall(do_place_bet)
     end
-    scripts.Bag.SaveAndLog(bag_log, ItemDef.ChangeReason.GhostArenaReward)
-    return context.S2C(context.net_id, CmdCode.PBGhostArenaPlaceBetRspCmd, res, stub_id)
+    context._arena_bet_inflight = nil
+    if not ok_exec then
+        moon.error("[GhostArena] PlaceBet error uid=", context.uid, "err=", bet_res)
+        bet_res = { code = ErrorCode.ServerInternalError, error = "押注异常" }
+    end
+    return context.S2C(context.net_id, CmdCode.PBGhostArenaPlaceBetRspCmd, bet_res, stub_id)
 end
 
 -- v13.1: 押注派奖回调

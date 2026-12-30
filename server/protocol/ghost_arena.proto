@@ -49,7 +49,7 @@ message PBArenaRunState {
     repeated int32 pending_choices = 15; // 待选3选1候选ID(秘卷/奇遇/藏宝阁)
     int32 core_slot                = 16; // v2.0: 阵眼主将所在3D槽位(0..5)
     int32 talisman_id              = 17; // v2.0: 御主锦囊符(1定身符/2霹雳弹/3回春符)
-    int32 active_wish              = 18; // v2.0: 香火祈愿(0无/1..6流派/7法宝/8尸料)
+    int32 active_wish              = 18; // v2.0: 香火祈愿(0无/1..6流派/7法宝/8尸料/9寻配祈愿)
     int32 streak                   = 19; // v2.0: 连胜(+) / 连败(-)
     int32 free_refresh             = 20; // v2.0: 免费刷新剩余次数
     bool  in_endless               = 21; // v2.0: 是否已踏入无尽论道 R6-R8
@@ -106,7 +106,7 @@ message PBGhostArenaStartRunRspCmd {
     PBArenaRunState run_state = 3;
 }
 
-// 3. 整备期统一操作 (op=1买 2卖 3刷新 4锁 5移位旋转 6升星 7神兵合成 8扩格 9选秘卷 10选奇遇 11放弃 12祈愿 13切锦囊符 14选R4藏宝阁 15R5抉择 16调3D阵型与设阵眼 17一键整理)
+// 3. 整备期统一操作 (op=1买 2卖 3刷新 4锁 5移位旋转 6升星 7神兵合成 8扩格 9选秘卷 10选奇遇 11放弃 12祈愿 13切锦囊符 14选R4藏宝阁 15R5抉择 16调3D阵型与设阵眼 17一键整理 18单件原子换手)
 message PBGhostArenaShopOpReqCmd {
     int64 uid         = 1;
     int32 op          = 2;
@@ -173,7 +173,7 @@ message PBArenaUnitMod {
     int32 hp_regen_pm        = 44; // 生命回复万分比/秒
     int32 damage_share_pm    = 45; // 锁魂玄铁链伤害分摊万分比(2200=22%)
     bool  is_core            = 46; // 是否阵眼主将
-    int32 race_id            = 47; // 种族ID(1鬼/2尸/3恶/4怪/5魔/6妖)
+    int32 race_id            = 47; // 种族ID(1鬼/2尸/3怪/4妖/5精/6魔/10恶，对齐GhostInfo.race_type)
     int32 personality_id     = 48; // 性格ID(0..47)
     int32 start_hp_loss_pct  = 49; // v2.0: 阵眼开场自扣生命上限百分比(如断头闸刀30/尸王玺20)
     bool  has_revive6_ramp   = 50; // v2.0: 还魂续命6件每5s叠加+10%全伤害加成(上限6层)
