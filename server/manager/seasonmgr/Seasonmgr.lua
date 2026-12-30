@@ -46,6 +46,22 @@ end
 function Seasonmgr.Start()
     Seasonmgr.now_season_id = Database.getmaxseasonid(context.addr_db_game)
 
+    -- 兼容未在 main_mgr.lua 注册 invitemgr 的环境
+    if moon.queryservice("invitemgr") == 0 then
+        local conf = context.conf or {}
+        local addr = moon.new_service({
+            unique = true,
+            name = "invitemgr",
+            file = "manager/service_invitemgr.lua",
+            threadid = conf.threadid or 15,
+            websocket = false,
+        })
+        assert(addr and addr > 0, "[Seasonmgr] auto-bootstrap invitemgr failed")
+        assert(moon.call("lua", addr, "Init"))
+        assert(moon.call("lua", addr, "Start"))
+        moon.info("[Seasonmgr] auto-bootstrapped invitemgr addr=", addr)
+    end
+
     return true
 end
 

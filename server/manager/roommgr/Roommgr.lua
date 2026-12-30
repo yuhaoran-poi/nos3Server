@@ -4160,6 +4160,27 @@ function Roommgr.PvpveReleaseRoom(req)
 end
 
 function Roommgr.Start()
+    -- 兼容未在 main_mgr.lua 注册 pvpvematchmgr 的环境：直接复用 roommgr 的现网 Agones/Fleet/Mgr 地址自动拉起
+    if moon.queryservice("pvpvematchmgr") == 0 then
+        local conf = context.conf or {}
+        local addr = moon.new_service({
+            unique = true,
+            name = "pvpvematchmgr",
+            file = "manager/service_pvpve_matchmgr.lua",
+            threadid = conf.threadid or 7,
+            websocket = false,
+            match_startid = 100000001,
+            allocate_url = conf.allocate_url,
+            query_url = conf.query_url,
+            fleet = conf.fleet,
+            mgr_host_ip = conf.mgr_host_ip,
+            mgr_host_port = conf.mgr_host_port,
+        })
+        assert(addr and addr > 0, "[Roommgr] auto-bootstrap pvpvematchmgr failed")
+        assert(moon.call("lua", addr, "Init"))
+        assert(moon.call("lua", addr, "Start"))
+        moon.info("[Roommgr] auto-bootstrapped pvpvematchmgr addr=", addr, "fleet=", tostring(conf.fleet))
+    end
     return true
 end
 
