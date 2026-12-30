@@ -3202,6 +3202,34 @@ end
 -- 单 chunk 内合并为 1 条 INSERT...ON DUPLICATE KEY UPDATE
 local UPDATERECORD_BATCH_SIZE = 50
 
+local KNOWN_TRADE_RECORD_ERR_CODES = {
+    POOL_EMPTY = "POOL_EMPTY",
+    POOL_EMPTY_AFTER_RETRY = "POOL_EMPTY_AFTER_RETRY",
+    MYSQL_ERROR = "MYSQL_ERROR",
+    QUERY_EXCEPTION = "QUERY_EXCEPTION",
+    INVALID_SQL = "INVALID_SQL",
+    SOCKET = "SOCKET",
+}
+
+local function classify_trade_record_chunk_error(res, err)
+    if err ~= nil then
+        if type(err) == "table" and type(err.code) == "string" then
+            return KNOWN_TRADE_RECORD_ERR_CODES[err.code] or "DB_RPC_ERROR"
+        end
+        return "DB_RPC_ERROR"
+    end
+    if type(res) ~= "table" then
+        return "EMPTY_RESULT"
+    end
+    if res.badresult or res.errno or res.code then
+        if type(res.code) == "string" then
+            return KNOWN_TRADE_RECORD_ERR_CODES[res.code] or "DB_BAD_RESULT"
+        end
+        return "DB_BAD_RESULT"
+    end
+    return nil
+end
+
 function _M.updatetraderecordlist(addr, record_data_list, conditions_list)
     if not record_data_list or #record_data_list == 0 then
         return true
@@ -3210,7 +3238,7 @@ function _M.updatetraderecordlist(addr, record_data_list, conditions_list)
 
     local total = #record_data_list
     local offset = 1
-    local any_fail = false
+    local failed_ids = nil
 
     while offset <= total do
         local chunk_end = math.min(offset + UPDATERECORD_BATCH_SIZE - 1, total)
@@ -3254,16 +3282,47 @@ function _M.updatetraderecordlist(addr, record_data_list, conditions_list)
               condition5 = VALUES(condition5);
         ]], table.concat(values_parts, ","))
 
-        -- 批量也走重试,任一 chunk 失败不影响已成功的
-        local res, err = _M._call_with_pool_retry(addr, cmd, 3, "updatetraderecordlist")
-        if err then
-            any_fail = true
+        -- 保留原双返回值路径退避;真实驱动单值 badresult 表直接判失败留至下轮补写,不追加同步等待;
+        -- 仅当真实驱动明确返回单值 POOL_EMPTY 时,保留当前块与后续未尝试块并结束本轮,避免持锁连撞多块空池
+        local ok_call, res, err = pcall(_M._call_with_pool_retry, addr, cmd, 3, "updatetraderecordlist")
+        local err_reason = nil
+        if not ok_call then
+            err_reason = "CALL_EXCEPTION"
+        else
+            err_reason = classify_trade_record_chunk_error(res, err)
+        end
+        if err_reason then
+            local pool_exhausted = ok_call and err == nil and type(res) == "table"
+                and res.badresult == true and res.code == "POOL_EMPTY"
+            local failed_count = chunk_end - offset + 1
+            local skipped_count = pool_exhausted and (total - chunk_end) or 0
+            if not ok_call or err == nil then
+                if pool_exhausted then
+                    moon.error(string.format(
+                        "[updatetraderecordlist] chunk failed: reason=%s failed_count=%d skipped_count=%d",
+                        err_reason, failed_count, skipped_count))
+                else
+                    moon.error(string.format("[updatetraderecordlist] chunk failed: reason=%s count=%d",
+                        err_reason, failed_count))
+                end
+            end
+            failed_ids = failed_ids or {}
+            local mark_end = pool_exhausted and total or chunk_end
+            for i = offset, mark_end do
+                failed_ids[record_data_list[i].trade_config_id] = 1
+            end
+            if pool_exhausted then
+                break
+            end
         end
 
         offset = chunk_end + 1
     end
 
-    return not any_fail
+    if failed_ids then
+        return false, failed_ids
+    end
+    return true
 end
 
 function _M.gettraderecordwithids(addr, ids, sort_describe)
