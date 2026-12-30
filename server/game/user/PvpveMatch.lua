@@ -419,6 +419,11 @@ function PvpveMatch.PBPvpveStartMatchReqCmd(req)
     end
 
     local gw_ok, gw_active = pcall(clusterd.call, 3999, "guildwarmgr", "QueryActiveMatchByUid", context.uid)
+    if context.exiting or context.pvpve_offline_cancelled then
+        context.pvpve_offline_cancelled = nil
+        context.pvpve_starting_match = nil
+        return
+    end
     if gw_ok and gw_active and (gw_active.match_id or 0) > 0 then
         return finish_start_fail(ErrorCode.PvpveAlreadyInQueue, "当前正在宗门战中，不可发起 PVPVE 匹配", false)
     end
@@ -808,20 +813,22 @@ function PvpveMatch.ClaimPendingRefunds()
 end
 
 function PvpveMatch.Offline()
-    -- 房主在 PBPvpveStartMatchReqCmd 途中掉线（已锁房/预锁队员但尚未 EnqueueTicket），立即兜底解锁与释放房间
-    if context.pvpve_pending_start then
+    -- 房主在 PBPvpveStartMatchReqCmd 途中掉线（含首段 QueryActiveMatchByUid yield 或已锁房/预锁队员），立即兜底解锁与释放房间
+    if context.pvpve_pending_start or context.pvpve_starting_match then
         local ps = context.pvpve_pending_start
         context.pvpve_pending_start = nil
         context.pvpve_starting_match = nil
         context.pvpve_offline_cancelled = true
-        if ps.roomid and ps.roomid > 0 then
-            pcall(clusterd.send, 3999, "pvpvematchmgr", "PVPVEMatchMgr.CancelTicket", {
-                uid = context.uid,
-                roomid = ps.roomid,
-            })
-            clusterd.send(3999, "roommgr", "Roommgr.PvpveReleaseRoom", { roomid = ps.roomid, reason = "master_disconnect_mid_start" })
+        if ps then
+            if ps.roomid and ps.roomid > 0 then
+                pcall(clusterd.send, 3999, "pvpvematchmgr", "PVPVEMatchMgr.CancelTicket", {
+                    uid = context.uid,
+                    roomid = ps.roomid,
+                })
+                clusterd.send(3999, "roommgr", "Roommgr.PvpveReleaseRoom", { roomid = ps.roomid, reason = "master_disconnect_mid_start" })
+            end
+            unlock_members(ps.locked_members or { context.uid }, ps.was_implicit)
         end
-        unlock_members(ps.locked_members or { context.uid }, ps.was_implicit)
         context.pvpve_in_queue = nil
         context.pvpve_locked = nil
         context.lock_item_role = 0
