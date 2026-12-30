@@ -4506,6 +4506,16 @@ function User.PBUseUniqItemReqCmd(req)
                 }, req.msg_context.stub_id)
             end
         elseif uniqitem_cfg.use_type == 11 then
+            if context.lock_item_role == 1 then
+                return context.S2C(context.net_id, CmdCode.PBUseUniqItemRspCmd, {
+                    code = ErrorCode.LockItemRole,
+                    error = "对局锁定期间不可解封灵宠",
+                    uid = context.uid,
+                    use_item_id = req.msg.use_item_id,
+                    use_uniqid = req.msg.use_uniqid,
+                    use_pos = req.msg.use_pos,
+                }, req.msg_context.stub_id)
+            end
             -- 封灵魂瓮解封: 扣瓮前仅做校验，真正发宠在 Bag.DelItems 成功之后保证原子性
             local err_code = scripts.Ghost.CanUnsealFromUrn(item_data)
             if err_code ~= ErrorCode.None then
