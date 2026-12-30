@@ -188,6 +188,13 @@ function InviteFriend.Online()
             if rawget(CmdCode, "PBInviteInfoSyncCmd") then
                 context.S2C(context.net_id, CmdCode.PBInviteInfoSyncCmd, { uid = uid, info = view }, 0)
             end
+            -- 登录校准等级(兼容离线补偿/GM调级未经过 AddAccountExp 的情况；内部按 last_reported_level 去重)
+            if (view.inviter_uid or 0) > 0 then
+                local _, my_lv = query_self_basic()
+                if (my_lv or 0) > 0 then
+                    InviteFriend.OnAccountLevelUp(my_lv)
+                end
+            end
         end
     end)
 end
