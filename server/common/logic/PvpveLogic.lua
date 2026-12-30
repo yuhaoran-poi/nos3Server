@@ -598,7 +598,7 @@ function PvpveLogic.TryFormOneMatch(tickets, used, anchor, now_ts, pool_mode)
                 elseif b then
                     add_squad({ anchor, b }, false)
                 else
-                    add_squad({ anchor }, false)
+                    add_squad({ anchor }, true)
                 end
             end
         end

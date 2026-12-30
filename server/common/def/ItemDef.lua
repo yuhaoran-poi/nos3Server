@@ -118,7 +118,7 @@ local ItemDef = {
         -- PVPVE 模式(98..101)
         PvpveEntryFee = 98,            --PVPVE 入场费扣除
         PvpveRefund = 99,              --PVPVE 入场费退回
-        PvpveSafeBoxTake = 100,        --PVPVE 乾坤匣取回仓库
+        PvpveSafeBoxTake = 100,        --[DEPRECATED] PVPVE 乾坤匣取回仓库（已改为局外纯档位管理，出局自动入库/发邮件）
         PvpveSafeBoxBuy = 101,         --PVPVE 乾坤匣解锁/续费
     },
     TabooWordInlay = {

@@ -541,6 +541,12 @@ function User.Login(req)
     if req.pull then --服务器主动拉起玩家
         return scripts.UserModel.Get().authkey
     end
+    if type(req.addr) == "string" and req.addr ~= "" then
+        local ip = req.addr:match("^%[([^%]]+)%]") or req.addr:match("^([^:]+)")
+        if ip and ip ~= "" then
+            context.client_ip = ip
+        end
+    end
     if state.online then
         context.batch_invoke("Offline")
     end

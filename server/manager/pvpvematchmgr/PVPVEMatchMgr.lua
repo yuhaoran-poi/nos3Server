@@ -644,22 +644,19 @@ local function launch_match_countdown_3s(pool_id, squads, audit_hits)
     table.insert(context.launch_ts_window, now)
     context.pending_match_cnt = (context.pending_match_cnt or 0) + 1
 
-    local preview_mid = alloc_match_id()
-    -- Zero-yield sync notification so TryFormMatches never yields mid-loop
     moon.async(function()
+        local preview_mid = alloc_match_id()
         for squad_idx, sq in ipairs(squads) do
             for _, tk in ipairs(sq.tickets) do
                 sync_ticket_state(tk, 2, 3, preview_mid, squad_idx, "", "")
             end
         end
-    end)
 
-    if audit_hits and #audit_hits > 0 then
-        moon.warn(string.format("[AntiCheat][PVPVE_COLLISION] match=%d pool=%s hits=%s",
-            preview_mid, pool_id, json.encode(audit_hits)))
-    end
+        if audit_hits and #audit_hits > 0 then
+            moon.warn(string.format("[AntiCheat][PVPVE_COLLISION] match=%d pool=%s hits=%s",
+                preview_mid, pool_id, json.encode(audit_hits)))
+        end
 
-    moon.async(function()
         moon.sleep(COUNTDOWN_MS)
         local dec_pending = function()
             if (context.pending_match_cnt or 0) > 0 then
@@ -911,7 +908,7 @@ function PVPVEMatchMgr.TryFormMatches(now_ts)
 
         local used = {}
         for _, anchor in ipairs(tickets) do
-            if not used[anchor.id] then
+            if not used[anchor.id] and context.tickets[anchor.id] and not anchor.locked then
                 -- 熔断：并发上限 / 每分钟发车限流（含正在倒计时/等待分配的对局）
                 local active_cnt = table.size(context.active_matches) + (context.pending_match_cnt or 0)
                 if active_cnt >= context.runtime_cfg.pvpve_max_concurrent_matches then

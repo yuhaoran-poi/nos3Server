@@ -395,6 +395,7 @@ function PvpveMatch.PBPvpveStartMatchReqCmd(req)
         }, req.msg_context.stub_id)
     end
     context.pvpve_starting_match = true
+    context.pvpve_offline_cancelled = nil
 
     local function finish_start_fail(code, err_str, release_lock)
         if release_lock then
@@ -442,16 +443,34 @@ function PvpveMatch.PBPvpveStartMatchReqCmd(req)
     local equip_val = val_res.equip_val
     local user_attr = val_res.user_attr
 
-    -- 锁定大厅 Room（未建房时由 Roommgr 创建 1 人隐式私有房）
+    -- 锁定大厅 Room（未建房时由 Roommgr 创建 1 人隐式私有房）；在 yield 前先行登记 pending_start 防途中掉线漏解锁
     local brief_data = scripts.User.GetUsrRoomBriefData and scripts.User.GetUsrRoomBriefData() or nil
+    local pre_roomid = context.roomid or msg.roomid or 0
+    context.pvpve_pending_start = { roomid = pre_roomid, was_implicit = false, locked_members = { context.uid } }
     local lock_res, lock_err = clusterd.call(3999, "roommgr", "Roommgr.PvpveLockRoomForMatch", {
         uid = context.uid,
-        roomid = context.roomid or msg.roomid or 0,
+        roomid = pre_roomid,
         chapter = chapter,
         difficulty = difficulty,
         self_info = brief_data,
     })
+    if context.exiting or context.pvpve_offline_cancelled then
+        local lock_ok_mid = (not lock_err and lock_res and lock_res.code == ErrorCode.None)
+        local cancel_roomid = (lock_ok_mid and lock_res.roomid) or pre_roomid
+        local cancel_implicit = (lock_ok_mid and lock_res.is_implicit == true) or false
+        context.pvpve_pending_start = nil
+        context.pvpve_offline_cancelled = nil
+        context.pvpve_in_queue = nil
+        context.pvpve_locked = nil
+        context.pvpve_starting_match = nil
+        unlock_members({ context.uid }, cancel_implicit)
+        if lock_ok_mid and cancel_roomid and cancel_roomid > 0 then
+            clusterd.send(3999, "roommgr", "Roommgr.PvpveReleaseRoom", { roomid = cancel_roomid, reason = "master_disconnect_mid_lock" })
+        end
+        return
+    end
     if lock_err or not lock_res or lock_res.code ~= ErrorCode.None then
+        context.pvpve_pending_start = nil
         moon.error(string.format("[PVPVE] PvpveLockRoomForMatch failed uid=%d err=%s code=%s msg=%s",
             context.uid, tostring(lock_err), tostring(lock_res and lock_res.code), tostring(lock_res and lock_res.error)))
         return finish_start_fail(
@@ -482,6 +501,16 @@ function PvpveMatch.PBPvpveStartMatchReqCmd(req)
 
     if #other_uids > 0 then
         local uok, online_map = pcall(clusterd.call, 3999, "usermgr", "Usermgr.getOnlineUsers", other_uids)
+        if context.exiting or context.pvpve_offline_cancelled then
+            context.pvpve_pending_start = nil
+            context.pvpve_offline_cancelled = nil
+            context.pvpve_in_queue = nil
+            context.pvpve_locked = nil
+            context.pvpve_starting_match = nil
+            unlock_members(locked_members, was_implicit)
+            clusterd.send(3999, "roommgr", "Roommgr.PvpveReleaseRoom", { roomid = roomid, reason = "master_disconnect_mid_prepare" })
+            return
+        end
         for _, mu in ipairs(other_uids) do
             local info = uok and online_map and online_map[mu] or nil
             if not info or not info.nid or info.nid == 0 or not info.addr_user or info.addr_user == 0 then
@@ -497,6 +526,19 @@ function PvpveMatch.PBPvpveStartMatchReqCmd(req)
             local mres, merr = call_user_node(info, "PvpveMatch.PrepareSquadMember", {
                 chapter = chapter, difficulty = difficulty,
             })
+            if context.exiting or context.pvpve_offline_cancelled then
+                if not merr and mres and mres.code == ErrorCode.None then
+                    table.insert(locked_members, mu)
+                end
+                context.pvpve_pending_start = nil
+                context.pvpve_offline_cancelled = nil
+                context.pvpve_in_queue = nil
+                context.pvpve_locked = nil
+                context.pvpve_starting_match = nil
+                unlock_members(locked_members, was_implicit)
+                clusterd.send(3999, "roommgr", "Roommgr.PvpveReleaseRoom", { roomid = roomid, reason = "master_disconnect_mid_prepare" })
+                return
+            end
             if merr or not mres or mres.code ~= ErrorCode.None or not mres.player then
                 moon.error(string.format("[PVPVE] PrepareSquadMember failed master=%d member=%d err=%s code=%s msg=%s",
                     context.uid, mu, tostring(merr), tostring(mres and mres.code), tostring(mres and mres.error)))
@@ -515,7 +557,6 @@ function PvpveMatch.PBPvpveStartMatchReqCmd(req)
         end
     end
 
-    context.pvpve_offline_cancelled = nil
     local enq_res, enq_err = clusterd.call(3999, "pvpvematchmgr", "PVPVEMatchMgr.EnqueueTicket", {
         pool_id = rule_cfg.mode_id,
         roomid = roomid,
@@ -524,7 +565,7 @@ function PvpveMatch.PBPvpveStartMatchReqCmd(req)
         players = players,
     })
     context.pvpve_pending_start = nil
-    if context.pvpve_offline_cancelled then
+    if context.exiting or context.pvpve_offline_cancelled then
         context.pvpve_offline_cancelled = nil
         if enq_res and enq_res.code == ErrorCode.None then
             pcall(clusterd.send, 3999, "pvpvematchmgr", "PVPVEMatchMgr.CancelTicket", {

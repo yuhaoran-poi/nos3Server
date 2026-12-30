@@ -1216,6 +1216,15 @@ function RankLogic.GetBoardReward(category, uid, window)
         reward_id = reward_id + 5
     elseif category == RankDef.Category.GUILD_BOSS then
         reward_id = reward_id + 10
+    elseif category == RankDef.Category.PVPVE_BOOTY
+        or category == RankDef.Category.PVPVE_KILL
+        or category == RankDef.Category.PVPVE_GRADE then
+        local best_board = best.rank_type and GameCfg.RankBoard and GameCfg.RankBoard[best.rank_type]
+        if window == RankDef.WindowType.SEASON or (not window and best_board and best_board.window == RankDef.WindowType.SEASON) then
+            reward_id = reward_id + 20
+        else
+            reward_id = reward_id + 15
+        end
     end
     local reward_pool_cfg = GameCfg.RankingListRewardPool[reward_id]
     if not reward_pool_cfg then
