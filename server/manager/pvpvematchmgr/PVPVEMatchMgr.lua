@@ -645,221 +645,261 @@ local function launch_match_countdown_3s(pool_id, squads, audit_hits)
     context.pending_match_cnt = (context.pending_match_cnt or 0) + 1
 
     moon.async(function()
-        local preview_mid = alloc_match_id()
-        for squad_idx, sq in ipairs(squads) do
-            for _, tk in ipairs(sq.tickets) do
-                sync_ticket_state(tk, 2, 3, preview_mid, squad_idx, "", "")
-            end
-        end
-
-        if audit_hits and #audit_hits > 0 then
-            moon.warn(string.format("[AntiCheat][PVPVE_COLLISION] match=%d pool=%s hits=%s",
-                preview_mid, pool_id, json.encode(audit_hits)))
-        end
-
-        moon.sleep(COUNTDOWN_MS)
-        local dec_pending = function()
-            if (context.pending_match_cnt or 0) > 0 then
-                context.pending_match_cnt = context.pending_match_cnt - 1
-            end
-        end
-
-        local rule_cfg = PvpveLogic.RULE_CFG[pool_id]
-        local fee = (rule_cfg and rule_cfg.entry_fee) or 0
-        local escrow = {
-            match_id = preview_mid,
-            pool_id = pool_id,
-            state = "ESCROW_LOCKING",
-            create_ts = moon.time(),
-            entries = {},
-        }
-        -- Persist escrow BEFORE deducting coins so Mgr crash mid-deduct can always recover!
-        save_escrow(preview_mid, escrow)
-
-        -- 按大厅小队原子扣票；若某队掉线/余额不足，仅踢出异常队并退回已扣者，其余健康队秒回队头！
-        local failed_tickets = {}
-        local healthy_tickets = {}
-        for _, tk in ipairs(all_tickets) do
-            local tk_ok = true
-            local tk_paid_uids = {}
-            for _, p in ipairs(tk.players) do
-                local res, err = call_user_cmd(p.uid, "PvpveMatch.EscrowDeductTicket", preview_mid, fee)
-                if res and res.ok then
-                    table.insert(tk_paid_uids, p.uid)
-                    escrow.entries[tostring(p.uid)] = { fee = fee, paid = true, refunded = false, settled = false }
-                    save_escrow(preview_mid, escrow)
-                else
-                    tk_ok = false
-                    moon.warn(string.format("[PVPVE] ticket deduct fail match=%d uid=%d err=%s",
-                        preview_mid, p.uid, tostring(err or (res and res.error))))
-                    break
+        local preview_mid = 0
+        local escrow = nil
+        local match_registered = false
+        local pending_decremented = false
+        local function dec_pending()
+            if not pending_decremented then
+                pending_decremented = true
+                if (context.pending_match_cnt or 0) > 0 then
+                    context.pending_match_cnt = context.pending_match_cnt - 1
                 end
             end
-            if tk_ok then
-                table.insert(healthy_tickets, tk)
-            else
-                -- 回滚该异常队内已扣成员（逐人持久化防止崩溃双退；退款与待退队列均失败时保留托管账本供重启恢复）
-                for _, puid in ipairs(tk_paid_uids) do
-                    local refunded_now, queued_ok = refund_player_ticket(puid, preview_mid, fee, "squad_deduct_rollback")
-                    if refunded_now or queued_ok then
-                        escrow.entries[tostring(puid)] = nil
-                        save_escrow(preview_mid, escrow)
-                    end
-                end
-                table.insert(failed_tickets, tk)
-            end
         end
 
-        if #failed_tickets > 0 then
-            -- 退回健康队已扣费用；仅将全员在线退款成功的健康队秒回队头，离线异常队移至 failed_tickets
-            local requeue_ok_tickets = {}
-            local all_rollback_resolved = true
-            for _, tk in ipairs(healthy_tickets) do
-                local tk_online_ok = true
+        local ok_launch, err_launch = xpcall(function()
+            preview_mid = alloc_match_id()
+            for squad_idx, sq in ipairs(squads) do
+                for _, tk in ipairs(sq.tickets) do
+                    sync_ticket_state(tk, 2, 3, preview_mid, squad_idx, "", "")
+                end
+            end
+
+            if audit_hits and #audit_hits > 0 then
+                moon.warn(string.format("[AntiCheat][PVPVE_COLLISION] match=%d pool=%s hits=%s",
+                    preview_mid, pool_id, json.encode(audit_hits)))
+            end
+
+            moon.sleep(COUNTDOWN_MS)
+
+            local rule_cfg = PvpveLogic.RULE_CFG[pool_id]
+            local fee = (rule_cfg and rule_cfg.entry_fee) or 0
+            escrow = {
+                match_id = preview_mid,
+                pool_id = pool_id,
+                state = "ESCROW_LOCKING",
+                create_ts = moon.time(),
+                entries = {},
+            }
+            -- Persist escrow BEFORE deducting coins so Mgr crash mid-deduct can always recover!
+            save_escrow(preview_mid, escrow)
+
+            -- 按大厅小队原子扣票；若某队掉线/余额不足，仅踢出异常队并退回已扣者，其余健康队秒回队头！
+            local failed_tickets = {}
+            local healthy_tickets = {}
+            for _, tk in ipairs(all_tickets) do
+                local tk_ok = true
+                local tk_paid_uids = {}
                 for _, p in ipairs(tk.players) do
-                    local refunded_ok, queued_ok = refund_player_ticket(p.uid, preview_mid, fee, "other_squad_failed")
-                    if not refunded_ok then
-                        tk_online_ok = false
+                    local res, err = call_user_cmd(p.uid, "PvpveMatch.EscrowDeductTicket", preview_mid, fee)
+                    if res and res.ok then
+                        table.insert(tk_paid_uids, p.uid)
+                        escrow.entries[tostring(p.uid)] = { fee = fee, paid = true, refunded = false, settled = false }
+                        save_escrow(preview_mid, escrow)
+                    else
+                        tk_ok = false
+                        moon.warn(string.format("[PVPVE] ticket deduct fail match=%d uid=%d err=%s",
+                            preview_mid, p.uid, tostring(err or (res and res.error))))
+                        break
                     end
-                    if escrow.entries[tostring(p.uid)] then
-                        if refunded_ok or queued_ok then
-                            escrow.entries[tostring(p.uid)].refunded = true
+                end
+                if tk_ok then
+                    table.insert(healthy_tickets, tk)
+                else
+                    for _, puid in ipairs(tk_paid_uids) do
+                        local refunded_now, queued_ok = refund_player_ticket(puid, preview_mid, fee, "squad_deduct_rollback")
+                        if refunded_now or queued_ok then
+                            escrow.entries[tostring(puid)] = nil
                             save_escrow(preview_mid, escrow)
-                        else
-                            all_rollback_resolved = false
                         end
                     end
-                end
-                if tk_online_ok then
-                    table.insert(requeue_ok_tickets, tk)
-                else
                     table.insert(failed_tickets, tk)
                 end
             end
-            for _, entry in pairs(escrow.entries or {}) do
-                if entry and entry.paid and not entry.refunded and not entry.settled then
-                    all_rollback_resolved = false
-                    break
-                end
-            end
-            for _, tk in ipairs(requeue_ok_tickets) do
-                tk.locked = false
-                tk.state = "QUEUING"
-                context.tickets[tk.id] = tk
-                if tk.roomid and tk.roomid > 0 then context.room_ticket[tk.roomid] = tk.id end
-                for _, p in ipairs(tk.players) do context.uid_ticket[p.uid] = tk.id end
-                table.insert(context.pools[pool_id], 1, tk.id)
-                sync_ticket_state(tk, 1, 0, 0, 0, "requeue_priority", "有小队异常已优先回到队头")
-            end
-            escrow.state = all_rollback_resolved and "REFUNDED" or "REFUNDING"
-            escrow.refund_reason = "deduct_partial_fail"
-            save_escrow(preview_mid, escrow)
-            if all_rollback_resolved then
-                delete_escrow(preview_mid)
-            end
-            for _, tk in ipairs(failed_tickets) do
-                clear_ticket_maps(tk)
-                release_lobby_room(tk.roomid, "ticket_deduct_failed")
-                sync_ticket_state(tk, 5, 0, 0, 0, "ticket_deduct_failed", "门票扣除失败或队员掉线")
-            end
-            dec_pending()
-            return
-        end
 
-        -- 全部扣票成功 -> 落盘 ESCROW_LOCKED 账本
-        escrow.state = "ESCROW_LOCKED"
-        save_escrow(preview_mid, escrow)
-
-        local uids = {}
-        local uid_squad_id = {}
-        local uid_solo_flag = {}
-        local safebox_max_weight_map = {}
-        local lobby_rooms = {}
-        for squad_idx, sq in ipairs(squads) do
-            for _, tk in ipairs(sq.tickets) do
-                if tk.roomid and tk.roomid > 0 then
-                    lobby_rooms[tk.roomid] = {}
-                end
-                for _, p in ipairs(tk.players) do
-                    table.insert(uids, p.uid)
-                    uid_squad_id[p.uid] = squad_idx
-                    uid_solo_flag[p.uid] = sq.is_solo_entry and 1 or 0
-                    safebox_max_weight_map[p.uid] = p.safebox_max_weight or 100000
-                    context.uid_match[p.uid] = preview_mid
-                    if tk.roomid and tk.roomid > 0 then
-                        table.insert(lobby_rooms[tk.roomid], p.uid)
+            if #failed_tickets > 0 then
+                local requeue_ok_tickets = {}
+                local all_rollback_resolved = true
+                for _, tk in ipairs(healthy_tickets) do
+                    local tk_online_ok = true
+                    for _, p in ipairs(tk.players) do
+                        local refunded_ok, queued_ok = refund_player_ticket(p.uid, preview_mid, fee, "other_squad_failed")
+                        if not refunded_ok then
+                            tk_online_ok = false
+                        end
+                        if escrow.entries[tostring(p.uid)] then
+                            if refunded_ok or queued_ok then
+                                escrow.entries[tostring(p.uid)].refunded = true
+                                save_escrow(preview_mid, escrow)
+                            else
+                                all_rollback_resolved = false
+                            end
+                        end
+                    end
+                    if tk_online_ok then
+                        table.insert(requeue_ok_tickets, tk)
+                    else
+                        table.insert(failed_tickets, tk)
                     end
                 end
-                clear_ticket_maps(tk)
+                for _, entry in pairs(escrow.entries or {}) do
+                    if entry and entry.paid and not entry.refunded and not entry.settled then
+                        all_rollback_resolved = false
+                        break
+                    end
+                end
+                for _, tk in ipairs(requeue_ok_tickets) do
+                    tk.locked = false
+                    tk.state = "QUEUING"
+                    context.tickets[tk.id] = tk
+                    if tk.roomid and tk.roomid > 0 then context.room_ticket[tk.roomid] = tk.id end
+                    for _, p in ipairs(tk.players) do context.uid_ticket[p.uid] = tk.id end
+                    table.insert(context.pools[pool_id], 1, tk.id)
+                    sync_ticket_state(tk, 1, 0, 0, 0, "requeue_priority", "有小队异常已优先回到队头")
+                end
+                escrow.state = all_rollback_resolved and "REFUNDED" or "REFUNDING"
+                escrow.refund_reason = "deduct_partial_fail"
+                save_escrow(preview_mid, escrow)
+                if all_rollback_resolved then
+                    delete_escrow(preview_mid)
+                end
+                for _, tk in ipairs(failed_tickets) do
+                    clear_ticket_maps(tk)
+                    release_lobby_room(tk.roomid, "ticket_deduct_failed")
+                    sync_ticket_state(tk, 5, 0, 0, 0, "ticket_deduct_failed", "门票扣除失败或队员掉线")
+                end
+                dec_pending()
+                return
             end
-        end
 
-        local rolled_map_id, rolled_boss_id = roll_map_and_boss(rule_cfg.difficulty)
-        local match = {
-            match_id = preview_mid,
-            pool_id = pool_id,
-            difficulty = rule_cfg.difficulty,
-            map_id = rolled_map_id,
-            boss_id = rolled_boss_id,
-            squads = squads,
-            all_tickets = all_tickets,
-            uids = uids,
-            uid_squad_id = uid_squad_id,
-            uid_solo_flag = uid_solo_flag,
-            safebox_max_weight_map = safebox_max_weight_map,
-            lobby_rooms = lobby_rooms,
-            exited_uids = {},
-            evacuated_uids = {},
-            released_rooms = {},
-            uniqid_custody = {}, -- uniqid -> owner_uid (防复制账本)
-            escrow = escrow,
-            start_ts = moon.time(),
-        }
-        context.active_matches[preview_mid] = match
-        dec_pending()
-        record_recent_encounters(squads)
+            escrow.state = "ESCROW_LOCKED"
+            save_escrow(preview_mid, escrow)
 
-        for squad_idx, sq in ipairs(squads) do
-            for _, tk in ipairs(sq.tickets) do
-                sync_ticket_state(tk, 3, 0, preview_mid, squad_idx, "", "正在分配服务器...")
-            end
-        end
-
-        -- 仅当显式开启本地离线假 DS 开关 (MOCK_LOCAL_DS == true) 时下发 127.0.0.1；
-        -- TEST_MODE == true 仅用于跳过开放时段校验，仍走真实 Agones DS 分配
-        if serverconf.MOCK_LOCAL_DS == true then
-            local test_port = math.random(12000, 19999)
-            match.ds_address = "127.0.0.1-" .. tostring(test_port)
-            match.ds_ip = "127.0.0.1"
-            match.escrow.state = "MATCH_RUNNING"
-            save_escrow(preview_mid, match.escrow)
+            local uids = {}
+            local uid_squad_id = {}
+            local uid_solo_flag = {}
+            local safebox_max_weight_map = {}
+            local lobby_rooms = {}
             for squad_idx, sq in ipairs(squads) do
                 for _, tk in ipairs(sq.tickets) do
-                    sync_ticket_state(tk, 4, 0, preview_mid, squad_idx, "", "正在进入诡域...")
+                    if tk.roomid and tk.roomid > 0 then
+                        lobby_rooms[tk.roomid] = {}
+                    end
+                    for _, p in ipairs(tk.players) do
+                        table.insert(uids, p.uid)
+                        uid_squad_id[p.uid] = squad_idx
+                        uid_solo_flag[p.uid] = sq.is_solo_entry and 1 or 0
+                        safebox_max_weight_map[p.uid] = p.safebox_max_weight or 100000
+                        context.uid_match[p.uid] = preview_mid
+                        if tk.roomid and tk.roomid > 0 then
+                            table.insert(lobby_rooms[tk.roomid], p.uid)
+                        end
+                    end
+                    clear_ticket_maps(tk)
                 end
             end
-            dispatch_enter_ds_staggered(match, match.ds_address, match.ds_ip)
-            return
-        end
 
-        local ds_data = build_ds_create_data(match)
-        local _, pbdata = protocol.encodewithname("PBDsCreateData", ds_data)
-        local room_str = crypt.base64encode(pbdata)
-        local alloc_body = json.encode({
-            fleet = context.conf.pvpve_fleet or context.conf.fleet or "nos3-fleet-pvpve",
-            room = room_str,
-        })
-        context.waitds_matches[preview_mid] = {
-            status = 0,
-            failcnt = 0,
-            start_ts = moon.time(),
-            last_poll_ts = 0,
-            allocate_data = alloc_body,
-        }
+            local rolled_map_id, rolled_boss_id = roll_map_and_boss(rule_cfg.difficulty)
+            local match = {
+                match_id = preview_mid,
+                pool_id = pool_id,
+                difficulty = rule_cfg.difficulty,
+                map_id = rolled_map_id,
+                boss_id = rolled_boss_id,
+                squads = squads,
+                all_tickets = all_tickets,
+                uids = uids,
+                uid_squad_id = uid_squad_id,
+                uid_solo_flag = uid_solo_flag,
+                safebox_max_weight_map = safebox_max_weight_map,
+                lobby_rooms = lobby_rooms,
+                exited_uids = {},
+                evacuated_uids = {},
+                released_rooms = {},
+                uniqid_custody = {},
+                escrow = escrow,
+                start_ts = moon.time(),
+            }
+            context.active_matches[preview_mid] = match
+            match_registered = true
+            dec_pending()
+            record_recent_encounters(squads)
+
+            for squad_idx, sq in ipairs(squads) do
+                for _, tk in ipairs(sq.tickets) do
+                    sync_ticket_state(tk, 3, 0, preview_mid, squad_idx, "", "正在分配服务器...")
+                end
+            end
+
+            if serverconf.MOCK_LOCAL_DS == true then
+                local test_port = math.random(12000, 19999)
+                match.ds_address = "127.0.0.1-" .. tostring(test_port)
+                match.ds_ip = "127.0.0.1"
+                match.escrow.state = "MATCH_RUNNING"
+                save_escrow(preview_mid, match.escrow)
+                for squad_idx, sq in ipairs(squads) do
+                    for _, tk in ipairs(sq.tickets) do
+                        sync_ticket_state(tk, 4, 0, preview_mid, squad_idx, "", "正在进入诡域...")
+                    end
+                end
+                dispatch_enter_ds_staggered(match, match.ds_address, match.ds_ip)
+                return
+            end
+
+            local ds_data = build_ds_create_data(match)
+            local _, pbdata = protocol.encodewithname("PBDsCreateData", ds_data)
+            local room_str = crypt.base64encode(pbdata)
+            local alloc_body = json.encode({
+                fleet = context.conf.pvpve_fleet or context.conf.fleet or "nos3-fleet-pvpve",
+                room = room_str,
+            })
+            context.waitds_matches[preview_mid] = {
+                status = 0,
+                failcnt = 0,
+                start_ts = moon.time(),
+                last_poll_ts = 0,
+                allocate_data = alloc_body,
+            }
+        end, debug.traceback)
+
+        if not ok_launch then
+            moon.error(string.format("[PVPVE] launch_match_countdown_3s failed match=%d pool=%s err=%s",
+                preview_mid, tostring(pool_id), tostring(err_launch)))
+            dec_pending()
+            if not match_registered then
+                if escrow and escrow.entries then
+                    local all_refunded = true
+                    for uid_str, entry in pairs(escrow.entries) do
+                        if entry and entry.paid and not entry.refunded and not entry.settled then
+                            local r_ok, q_ok = refund_player_ticket(tonumber(uid_str) or 0, preview_mid, entry.fee or 0, "launch_exception")
+                            if r_ok or q_ok then
+                                entry.refunded = true
+                            else
+                                all_refunded = false
+                            end
+                        end
+                    end
+                    escrow.state = all_refunded and "REFUNDED" or "REFUNDING"
+                    escrow.refund_reason = "launch_exception"
+                    pcall(save_escrow, preview_mid, escrow)
+                    if all_refunded and preview_mid > 0 then
+                        pcall(delete_escrow, preview_mid)
+                    end
+                end
+                for _, tk in ipairs(all_tickets) do
+                    clear_ticket_maps(tk)
+                    pcall(release_lobby_room, tk.roomid, "launch_exception")
+                    pcall(sync_ticket_state, tk, 5, 0, preview_mid, 0, "launch_exception", "匹配启动异常，已退票并解锁")
+                end
+            end
+        end
     end)
 end
 
-local function drain_grace_expired_pools()
+local function drain_grace_expired_pools(reason, msg)
+    local drain_reason = reason or "open_window_closed"
+    local drain_msg = msg or "今日开放时段已结束，未扣票"
     for pool_id, list in pairs(context.pools) do
         local copy = {}
         for _, tid in ipairs(list) do table.insert(copy, tid) end
@@ -867,8 +907,8 @@ local function drain_grace_expired_pools()
             local tk = context.tickets[tid]
             if tk and not tk.locked then
                 remove_ticket_from_pool(tk)
-                release_lobby_room(tk.roomid, "open_window_closed")
-                sync_ticket_state(tk, 0, 0, 0, 0, "open_window_closed", "今日开放时段已结束，未扣票")
+                release_lobby_room(tk.roomid, drain_reason)
+                sync_ticket_state(tk, 0, 0, 0, 0, drain_reason, drain_msg)
             end
         end
     end
@@ -883,6 +923,7 @@ function PVPVEMatchMgr.TryFormMatches(now_ts)
     end
 
     if not context.runtime_cfg.pvpve_enabled then
+        drain_grace_expired_pools("pvpve_disabled", "诡域争锋玩法维护中，已取消匹配（未扣票）")
         return
     end
 
@@ -1079,7 +1120,7 @@ function PVPVEMatchMgr.GetMatchInfo(req)
     end
     return {
         code = ErrorCode.None,
-        is_open = is_open and 1 or 0,
+        is_open = (is_open and context.runtime_cfg.pvpve_enabled) and 1 or 0,
         next_open_ts = next_open_ts,
         stop_match_ts = stop_match_ts,
         cur_state = cur_state,
@@ -1354,8 +1395,14 @@ function PVPVEMatchMgr.SetRuntimeConfig(key, value)
     if context.runtime_cfg[key] == nil then
         return false, "unknown key"
     end
+    if type(value) ~= type(context.runtime_cfg[key]) then
+        return false, string.format("type mismatch: expect %s got %s", type(context.runtime_cfg[key]), type(value))
+    end
     context.runtime_cfg[key] = value
     moon.warn(string.format("[PVPVE][FUSE] %s = %s", tostring(key), tostring(value)))
+    if key == "pvpve_enabled" and value == false then
+        drain_grace_expired_pools("pvpve_disabled", "诡域争锋玩法维护中，已取消匹配（未扣票）")
+    end
     return true
 end
 

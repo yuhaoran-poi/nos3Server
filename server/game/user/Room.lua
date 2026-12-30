@@ -285,7 +285,9 @@ function Room.OnRoomInfoSync(sync_msg)
                 clear_room_sync_markers()
                 mark_room_left(leave_roomid)
                 moon.info("OnMemberExit roomid", context.roomid, sync_msg.roomid)
-                context.lock_item_role = 0
+                if not context.match_id and not context.pvpve_locked and not context.pvpve_in_queue then
+                    context.lock_item_role = 0
+                end
                 if leave_roomid and leave_roomid > 0 then
                     local chat_ret = ChatLogic.LeaveRoomChannel(leave_roomid, context.uid)
                     if not chat_ret or chat_ret.code ~= ErrorCode.None then
@@ -321,7 +323,9 @@ function Room.OnRoomInfoSync(sync_msg)
                 context.roomid = nil
                 clear_room_sync_markers()
                 mark_room_left(leave_roomid)
-                context.lock_item_role = 0
+                if not context.match_id and not context.pvpve_locked and not context.pvpve_in_queue then
+                    context.lock_item_role = 0
+                end
                 -- 退出队伍频道
                 if leave_roomid and leave_roomid > 0 then
                     local chat_ret = ChatLogic.LeaveRoomChannel(leave_roomid, context.uid)
@@ -363,7 +367,9 @@ function Room.OnRoomInfoSync(sync_msg)
             context.roomid = nil
             clear_room_sync_markers()
             mark_room_left(leave_roomid)
-            context.lock_item_role = 0
+            if not context.match_id and not context.pvpve_locked and not context.pvpve_in_queue then
+                context.lock_item_role = 0
+            end
             if leave_roomid and leave_roomid > 0 then
                 local chat_ret = ChatLogic.LeaveRoomChannel(leave_roomid, context.uid)
                 if not chat_ret or chat_ret.code ~= ErrorCode.None then
@@ -409,7 +415,9 @@ function Room.OnRoomInfoSync(sync_msg)
             return
         end
         moon.info("OnGameStartFailed uid roomid", context.uid, sync_msg.roomid)
-        context.lock_item_role = 0
+        if not context.match_id and not context.pvpve_locked and not context.pvpve_in_queue then
+            context.lock_item_role = 0
+        end
         local target_state = context.roomid and UserAttrDef.ONLINE_STATE.IN_ROOM or UserAttrDef.ONLINE_STATE.ONLINE
         local update_user_attr = {}
         update_user_attr[ProtoEnum.UserAttrType.is_online] = target_state
@@ -425,7 +433,9 @@ function Room.OnRoomInfoSync(sync_msg)
             return
         end
         moon.info("OnGameEnd uid roomid", context.uid, sync_msg.roomid)
-        context.lock_item_role = 0
+        if not context.match_id and not context.pvpve_locked and not context.pvpve_in_queue then
+            context.lock_item_role = 0
+        end
         local cur_attr = scripts.UserModel and scripts.UserModel.GetUserAttr and scripts.UserModel.GetUserAttr() or nil
         if cur_attr and cur_attr.is_online == UserAttrDef.ONLINE_STATE.IN_GAME then
             local target_state = context.roomid and UserAttrDef.ONLINE_STATE.IN_ROOM or UserAttrDef.ONLINE_STATE.ONLINE
@@ -649,7 +659,9 @@ function Room.PBExitRoomReqCmd(req)
             context.roomid = nil
             clear_room_sync_markers()
             mark_room_left(leave_roomid)
-            context.lock_item_role = 0
+            if not context.match_id and not context.pvpve_locked and not context.pvpve_in_queue then
+                context.lock_item_role = 0
+            end
         end
         -- 退出队伍频道
         if leave_roomid and leave_roomid > 0 then
@@ -1428,7 +1440,9 @@ function Room.PBCheckReturnRoomReqCmd(req)
                 context.lock_item_role = 1
             end
         else
-            context.lock_item_role = 0
+            if not context.match_id and not context.pvpve_locked and not context.pvpve_in_queue then
+                context.lock_item_role = 0
+            end
         end
 
         local records = scripts.Season.GetBattleRecord()
@@ -1465,7 +1479,9 @@ function Room.PBCheckReturnRoomReqCmd(req)
         if context.roomid == prev_roomid then
             context.roomid = nil
             clear_room_sync_markers()
-            context.lock_item_role = 0
+            if not context.match_id and not context.pvpve_locked and not context.pvpve_in_queue then
+                context.lock_item_role = 0
+            end
         end
     end
     return context.S2C(context.net_id, CmdCode["PBCheckReturnRoomRspCmd"], res, req.msg_context.stub_id)
@@ -2549,6 +2565,8 @@ function Room.GameSettle(settle_info)
                     pvp_assists = math.tointeger(settle_info.pvp_assists) or 0,
                     pvp_yangqi_breaks = math.tointeger(settle_info.pvp_yangqi_breaks) or 0,
                     loot_value_from_pvp = math.tointeger(settle_info.loot_value_from_pvp) or 0,
+                    squad_rank = math.tointeger(settle_info.squad_rank) or 0,
+                    durability_capped = math.tointeger(settle_info.durability_capped) or 0,
                     safebox_bag = settle_info.safebox_bag,
                     booty_coins = settle_info.booty_coins or {},
                 }

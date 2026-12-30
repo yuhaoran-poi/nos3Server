@@ -1031,11 +1031,10 @@ function PvpveMatch.PBPvpveSafeBoxOpReqCmd(req)
         if context.match_id or context.lock_item_role == 1 then
             return { code = ErrorCode.LockItemRole, msg = "匹配或对局中不可操作局外乾坤匣" }
         end
-        local active_tier, max_w, used_w, is_readonly, _, _, attr = resolve_safebox_state(now)
+        local active_tier, max_w, _, _, _, _, attr = resolve_safebox_state(now)
         if not attr then
             return { code = ErrorCode.ServerInternalError, msg = "乾坤匣数据未初始化" }
         end
-        local sb_bag = attr.safebox_bag
 
         if op_type == 1 or op_type == 2 or op_type == 3 then
             -- [DEPRECATED] 局外乾坤匣已改为纯档位管理（物品仅限局内放入，出局自动并入仓库/邮件）

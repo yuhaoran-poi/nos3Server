@@ -5438,6 +5438,8 @@ function User.PBGetBattleReportByIdReqCmd(req)
                     pvp_assists = math.tointeger(si.pvp_assists) or 0,
                     pvp_yangqi_breaks = math.tointeger(si.pvp_yangqi_breaks) or 0,
                     loot_value_from_pvp = math.tointeger(si.loot_value_from_pvp) or 0,
+                    squad_rank = math.tointeger(si.squad_rank) or 0,
+                    durability_capped = math.tointeger(si.durability_capped) or 0,
                     safebox_bag = si.safebox_bag,
                     booty_coins = si.booty_coins or {},
                 }
