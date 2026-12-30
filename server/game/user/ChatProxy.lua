@@ -28,6 +28,7 @@ local STRANGER_BROADCAST_WINDOW_SEC = 60
 local STRANGER_SAME_MSG_MAX_TARGETS = 8
 local STRANGER_TOTAL_TARGETS_MAX = 15
 local MAX_TRACKED_REPEAT_SCOPES = 32
+local MAX_CHAT_EMOJIS_PER_MSG = 6
 local chat_lock = queue()
 
 -- 转义 ASCII 尖括号防止 UE URichTextBlock 吞字或注入富文本标签；有附件时保留合法 <Item id="N"></>
@@ -185,6 +186,18 @@ function ChatProxy.PBChatReqCmd(req)
     if msg_len > ChatWordLimit or #msg_content > ChatWordLimit * 4 or (msg_attach and #msg_attach > 16384) then
         context.R2C(CmdCode.PBChatRspCmd, { code = ErrorCode.ChatWordLimit }, req)
         return { code = ErrorCode.ChatWordLimit }
+    end
+
+    -- 防表情刷屏：单条消息最多允许包含 MAX_CHAT_EMOJIS_PER_MSG 个 {#id} 表情短码
+    if msg_content ~= "" then
+        local emoji_count = 0
+        for _ in msg_content:gmatch("{#[%w_]+}") do
+            emoji_count = emoji_count + 1
+            if emoji_count > MAX_CHAT_EMOJIS_PER_MSG then
+                context.R2C(CmdCode.PBChatRspCmd, { code = ErrorCode.ChatWordLimit }, req)
+                return { code = ErrorCode.ChatWordLimit }
+            end
+        end
     end
 
     -- 富文本标签安全转义（必须在长度校验后、组装 PBChatMsgInfo 前执行）
