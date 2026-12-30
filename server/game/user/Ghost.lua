@@ -816,6 +816,16 @@ end
 
 function Ghost.PBGhostWearSkinReqCmd(req)
     Ghost.EnsureDefaults()
+    if context.lock_item_role == 1 then
+        return context.S2C(context.net_id, CmdCode["PBGhostWearSkinRspCmd"],
+            {
+                code = ErrorCode.LockItemRole,
+                error = "变更操作被锁定",
+                uid = context.uid,
+                ghost_config_id = req.msg.ghost_config_id,
+                skin = req.msg.skin
+            }, req.msg_context.stub_id)
+    end
     local ghosts = scripts.UserModel.GetGhosts()
     if not ghosts then
         return context.S2C(context.net_id, CmdCode["PBGhostWearSkinRspCmd"],
@@ -1963,6 +1973,11 @@ function Ghost.PBGhostFeedQualityReqCmd(req)
         }, stub_id)
     end
     normalize_ghost(main_g)
+    if main_g.pet_state == GhostDef.PetState.Gallery then
+        return context.S2C(context.net_id, CmdCode.PBGhostFeedQualityRspCmd, {
+            code = ErrorCode.GhostInGallery, error = "养灵殿灵宠不可提品",
+        }, stub_id)
+    end
     if main_g.quality >= 7 then
         return context.S2C(context.net_id, CmdCode.PBGhostFeedQualityRspCmd, {
             code = ErrorCode.GhostQualityMax, error = "已达最高品阶",
@@ -1975,6 +1990,11 @@ function Ghost.PBGhostFeedQualityReqCmd(req)
     if #food_list + #urn_list <= 0 then
         return context.S2C(context.net_id, CmdCode.PBGhostFeedQualityRspCmd, {
             code = ErrorCode.ParamInvalid, error = "请选择副宠材料",
+        }, stub_id)
+    end
+    if #food_list + #urn_list > 20 then
+        return context.S2C(context.net_id, CmdCode.PBGhostFeedQualityRspCmd, {
+            code = ErrorCode.ParamInvalid, error = "单次提品最多投入20只材料",
         }, stub_id)
     end
 
@@ -2142,6 +2162,11 @@ function Ghost.PBGhostFuseReqCmd(req)
         }, stub_id)
     end
     normalize_ghost(main_g)
+    if main_g.pet_state == GhostDef.PetState.Gallery then
+        return context.S2C(context.net_id, CmdCode.PBGhostFuseRspCmd, {
+            code = ErrorCode.GhostInGallery, error = "养灵殿灵宠不可融合",
+        }, stub_id)
+    end
 
     local sub_g = ghosts.ghost_list[sub_id]
     local is_urn = false
@@ -2291,16 +2316,6 @@ function Ghost.PBGhostLearnSkillBookReqCmd(req)
         }, stub_id)
     end
     normalize_ghost(g)
-    if g.pet_state == GhostDef.PetState.Battle or ghosts.battle_ghost_uniqid == g.uniqid then
-        return context.S2C(context.net_id, CmdCode.PBGhostLearnSkillBookRspCmd, {
-            code = ErrorCode.GhostInBattle, error = "出战中灵宠不可打书，请先下阵",
-        }, stub_id)
-    end
-    if g.pet_state == GhostDef.PetState.Gallery then
-        return context.S2C(context.net_id, CmdCode.PBGhostLearnSkillBookRspCmd, {
-            code = ErrorCode.GhostInGallery, error = "养灵殿温养中灵宠不可打书，请先移出",
-        }, stub_id)
-    end
     local book_id = req.msg.book_item_id or 0
     local attr_group, book_tier = get_skill_book_meta(book_id)
     if not attr_group then
@@ -2335,7 +2350,7 @@ function Ghost.PBGhostLearnSkillBookReqCmd(req)
     end
 
     local cost_items = { [book_id] = { id = book_id, count = -1, pos = 0 } }
-    local need_lock_cost = (#lock_list > 0) and (#g.pet_passives >= g.unlocked_passive_slots)
+    local need_lock_cost = (#lock_list > 0)
     if need_lock_cost then
         local lock_cnt = rule and rule.skill_lock_costs and rule.skill_lock_costs[#lock_list]
         if lock_cnt and lock_cnt > 0 then
@@ -2347,10 +2362,32 @@ function Ghost.PBGhostLearnSkillBookReqCmd(req)
             end
         end
     end
+    local cost_coins = {}
+    ItemDefine.GetItemsFromCfg({ [32] = 50 }, 1, true, {}, cost_coins)
+    local err_c = scripts.Bag.CheckCoinsEnough(cost_coins)
+    if err_c ~= ErrorCode.None then
+        return context.S2C(context.net_id, CmdCode.PBGhostLearnSkillBookRspCmd, {
+            code = err_c, error = "精魄不足",
+        }, stub_id)
+    end
     local err_i = scripts.Bag.CheckItemsEnough(BagDef.BagType.Cangku, cost_items, {})
     if err_i ~= ErrorCode.None then
         return context.S2C(context.net_id, CmdCode.PBGhostLearnSkillBookRspCmd, {
             code = err_i, error = "技能书或锁技符不足",
+        }, stub_id)
+    end
+    local open_cnt = math.max(0, (g.unlocked_passive_slots or 6) - #g.pet_passives)
+    local candidates = {}
+    for i = 1, #g.pet_passives do
+        if not locked_set[i] then
+            table.insert(candidates, i)
+        end
+    end
+    local unlocked_cnt = #candidates
+    local total_weight = open_cnt + unlocked_cnt
+    if total_weight <= 0 then
+        return context.S2C(context.net_id, CmdCode.PBGhostLearnSkillBookRspCmd, {
+            code = ErrorCode.GhostSkillLockLimit, error = "没有可开格或可覆盖的未锁槽位",
         }, stub_id)
     end
     local bag_log = {}
@@ -2361,25 +2398,22 @@ function Ghost.PBGhostLearnSkillBookReqCmd(req)
             code = err_d, error = "扣除材料失败",
         }, stub_id)
     end
+    local err_dc = scripts.Bag.DealCoins(cost_coins, bag_log)
+    if err_dc ~= ErrorCode.None then
+        scripts.Bag.RollBackWithChange(bag_log)
+        return context.S2C(context.net_id, CmdCode.PBGhostLearnSkillBookRspCmd, {
+            code = err_dc, error = "扣费失败",
+        }, stub_id)
+    end
 
     local new_sk = { book_item_id = book_id, attr_group = attr_group, tier = book_tier }
     local replaced_slot = -1
-    if #g.pet_passives < g.unlocked_passive_slots then
+    local roll = math.random(1, total_weight)
+    if roll <= open_cnt then
         table.insert(g.pet_passives, new_sk)
+        replaced_slot = -1
     else
-        local candidates = {}
-        for i = 1, #g.pet_passives do
-            if not locked_set[i] then
-                table.insert(candidates, i)
-            end
-        end
-        if #candidates == 0 then
-            scripts.Bag.RollBackWithChange(bag_log)
-            return context.S2C(context.net_id, CmdCode.PBGhostLearnSkillBookRspCmd, {
-                code = ErrorCode.GhostSkillLockLimit, error = "没有可覆盖的未锁槽位",
-            }, stub_id)
-        end
-        local pick_i = candidates[math.random(1, #candidates)]
+        local pick_i = candidates[math.random(1, unlocked_cnt)]
         g.pet_passives[pick_i] = new_sk
         replaced_slot = pick_i - 1
     end
@@ -2407,11 +2441,6 @@ function Ghost.PBGhostRestoreLifeReqCmd(req)
         }, stub_id)
     end
     normalize_ghost(g)
-    if g.pet_state == GhostDef.PetState.Battle or ghosts.battle_ghost_uniqid == g.uniqid then
-        return context.S2C(context.net_id, CmdCode.PBGhostRestoreLifeRspCmd, {
-            code = ErrorCode.GhostInBattle, error = "出战中灵宠不可延寿，请先下阵",
-        }, stub_id)
-    end
     if g.pet_state == GhostDef.PetState.Gallery then
         return context.S2C(context.net_id, CmdCode.PBGhostRestoreLifeRspCmd, {
             code = ErrorCode.GhostInGallery, error = "养灵殿温养中灵宠不可延寿，请先移出",
@@ -2620,10 +2649,24 @@ function Ghost.PBGhostLockOrRenameReqCmd(req)
             }, stub_id)
         end
         if name ~= "" then
-            local ulen = utf8.len(name)
-            if not ulen or ulen < 1 or ulen > 12 or #name > 36 then
+            if string.find(name, "%s") then
                 return context.S2C(context.net_id, CmdCode.PBGhostLockOrRenameRspCmd, {
-                    code = ErrorCode.GhostNicknameInvalid, error = "昵称长度需为1~12字",
+                    code = ErrorCode.GhostNicknameInvalid, error = "昵称不可包含空格",
+                }, stub_id)
+            end
+            local ok_utf8, ulen = pcall(utf8.len, name)
+            if not ok_utf8 or not ulen or ulen < 1 then
+                return context.S2C(context.net_id, CmdCode.PBGhostLockOrRenameRspCmd, {
+                    code = ErrorCode.GhostNicknameInvalid, error = "昵称编码非法",
+                }, stub_id)
+            end
+            local width = 0
+            for _, cp in utf8.codes(name) do
+                width = width + ((cp <= 127) and 1 or 2)
+            end
+            if width < 1 or width > 12 then
+                return context.S2C(context.net_id, CmdCode.PBGhostLockOrRenameRspCmd, {
+                    code = ErrorCode.GhostNicknameInvalid, error = "昵称限中文6字或英文12字符内",
                 }, stub_id)
             end
             if WordFilter.ContainsSensitive(name) then
