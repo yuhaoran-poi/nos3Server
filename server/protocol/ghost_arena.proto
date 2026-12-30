@@ -137,25 +137,25 @@ message PBArenaUnitMod {
     int32 armor              = 9;
     int32 atk_spd_pm         = 10; // 万分比(10000=1.0x)
     int32 init_shield        = 11;
-    int32 reflect_pm         = 12;
-    int32 lifesteal_pm       = 13;
+    int32 reflect_pm         = 12 [deprecated = true]; // v1遗留字段(保留wire兼容, 零PB强更)
+    int32 lifesteal_pm       = 13 [deprecated = true];
     int32 heal_in_pm         = 14;
-    int32 dmg_down_pm        = 15;
-    int32 cc_red_pm          = 16;
-    int32 cd_red_pm          = 17;
-    int32 revive_cnt         = 18;
-    int32 revive_hp_pm       = 19;
-    int32 thunder_pct        = 20;
-    int32 thunder_period_ms  = 21;
-    int32 poison_stacks      = 22;
-    int32 poison_dps_pm      = 23;
-    int32 heal_pct           = 24;
-    int32 heal_period_ms     = 25;
-    int32 bind_ms            = 26;
-    int32 silence_ms         = 27;
-    int32 on_skill_heal_pm   = 28;
-    int32 on_skill_shield_pm = 29;
-    int32 on_skill_thunder_pm = 30;
+    int32 dmg_down_pm        = 15 [deprecated = true];
+    int32 cc_red_pm          = 16 [deprecated = true];
+    int32 cd_red_pm          = 17 [deprecated = true];
+    int32 revive_cnt         = 18 [deprecated = true];
+    int32 revive_hp_pm       = 19 [deprecated = true];
+    int32 thunder_pct        = 20 [deprecated = true];
+    int32 thunder_period_ms  = 21 [deprecated = true];
+    int32 poison_stacks      = 22 [deprecated = true];
+    int32 poison_dps_pm      = 23 [deprecated = true];
+    int32 heal_pct           = 24 [deprecated = true];
+    int32 heal_period_ms     = 25 [deprecated = true];
+    int32 bind_ms            = 26 [deprecated = true];
+    int32 silence_ms         = 27 [deprecated = true];
+    int32 on_skill_heal_pm   = 28 [deprecated = true];
+    int32 on_skill_shield_pm = 29 [deprecated = true];
+    int32 on_skill_thunder_pm = 30 [deprecated = true];
     // --- v2.0 官方角色面板属性字段 (Tag 31..48, 保留1..30兼容) ---
     int32 def_flat           = 31; // 防御力
     int32 armor_piercing     = 32; // 固定破甲

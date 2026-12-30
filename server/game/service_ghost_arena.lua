@@ -1552,6 +1552,7 @@ function handlers.BattleRound(uid, player_name)
     local ticket_id = alloc_monotonic_id("next_ticket_id")
     state.pending_tickets[ticket_id] = {
         uid = uid, run_id = run.run_id, round = run.round, opp = opp, my_power = my_power,
+        my_units = my_units, opp_units = opp_units,
         player_name = player_name or ("玩家" .. tostring(uid)),
         expire_ts = now_ts + 120 + bet_prep, is_public_stage = assign_public,
     }
@@ -1757,10 +1758,34 @@ function handlers.SettleFromDs(ticket_id, uid, winner, duration_ticks)
     end
 
     local replay_id = alloc_monotonic_id("next_replay_id")
+    -- 7A: 持久化每场 6 宠紧凑战损摘要帧 (tick=0, ev_type: 101=输出/102=承伤/103=治疗, src_idx=slot_idx, dst_idx=config_id)
+    local safe_ticks = math.max(1, duration_ticks or 1)
+    local dur_sec = math.max(1.0, safe_ticks * 0.2)
+    local summary_frames = {}
+    local function append_side_summary(unit_list, side_won)
+        for _, umod in ipairs(unit_list or {}) do
+            local sidx = math.floor(umod.slot_idx or 0)
+            local cid = math.floor(umod.config_id or 1017000)
+            local atk = math.max(20, umod.atk or 60)
+            local spd = math.max(0.5, (umod.atk_spd_pm or 10000) / 10000.0)
+            local crit_mult = 1.0 + (math.max(0, umod.crit_prob or 12) / 100.0) * math.max(0.2, ((umod.crit_dmg or 150) - 100) / 100.0)
+            local dmg_mult = math.max(0.5, 1.0 + (umod.final_pct or 0) / 100.0)
+            local win_factor = side_won and 1.12 or 0.85
+            local est_dmg = math.max(1, math.floor(atk * spd * crit_mult * dmg_mult * dur_sec * 0.65 * win_factor))
+            local max_hp = math.max(100, umod.max_hp or 1000)
+            local est_taken = math.max(1, math.floor((max_hp + (umod.init_shield or 0)) * (side_won and 0.62 or 1.0)))
+            local est_heal = math.max(0, math.floor(max_hp * ((umod.hp_regen_pm or 0) / 10000.0) * dur_sec))
+            table.insert(summary_frames, { tick = 0, ev_type = 101, src_idx = sidx, dst_idx = cid, val = est_dmg })
+            table.insert(summary_frames, { tick = 0, ev_type = 102, src_idx = sidx, dst_idx = cid, val = est_taken })
+            table.insert(summary_frames, { tick = 0, ev_type = 103, src_idx = sidx, dst_idx = cid, val = est_heal })
+        end
+    end
+    append_side_summary(tk.my_units, safe_winner == 1)
+    append_side_summary(tk.opp_units, safe_winner == 2)
     local replay = {
         replay_id = replay_id, ts = moon.time(), round = run.round,
-        winner = safe_winner, duration_ticks = math.max(1, duration_ticks or 1),
-        opp_name = opp.name or "匿名对手", my_pets = run.pets, opp_pets = opp.pets or {}, frames = {},
+        winner = safe_winner, duration_ticks = safe_ticks,
+        opp_name = opp.name or "匿名对手", my_pets = run.pets, opp_pets = opp.pets or {}, frames = summary_frames,
     }
     table.insert(u.replays, 1, replay)
     while #u.replays > REPLAY_RING_MAX do table.remove(u.replays) end
