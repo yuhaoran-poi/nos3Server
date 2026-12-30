@@ -233,7 +233,7 @@ function InviteFriend.PBGetInviteInfoReqCmd(req)
     local ok, view = pcall(clusterd.call, MANAGER_NODE, "invitemgr", "Invitemgr.GetPlayerInviteView", context.uid)
     if not ok or not view then
         rsp.code = ErrorCode.ServerInternalError
-        rsp.error = "邀友服务暂不可用"
+        rsp.error = "__ERR__:ErrSrvUnavailable"
         return context.S2C(context.net_id, CmdCode.PBGetInviteInfoRspCmd, rsp, req.msg_context.stub_id)
     end
     update_inviter_cache(view)
@@ -247,7 +247,7 @@ function InviteFriend.PBBindInviterReqCmd(req)
     local inviter_uid = req.msg and req.msg.inviter_uid or 0
     if inviter_uid <= 0 or inviter_uid == context.uid then
         rsp.code = ErrorCode.ParamInvalid
-        rsp.error = "无效的邀请码"
+        rsp.error = "__ERR__:ErrSrvInvalidCode"
         return context.S2C(context.net_id, CmdCode.PBBindInviterRspCmd, rsp, req.msg_context.stub_id)
     end
 
@@ -260,7 +260,7 @@ function InviteFriend.PBBindInviterReqCmd(req)
     })
     if not target_attr or not target_attr.uid or target_attr.uid == 0 then
         rsp.code = ErrorCode.ParamInvalid
-        rsp.error = "该邀请码对应的玩家不存在"
+        rsp.error = "__ERR__:ErrSrvInviterNotFound"
         return context.S2C(context.net_id, CmdCode.PBBindInviterRspCmd, rsp, req.msg_context.stub_id)
     end
     local inviter_name = target_attr.nick_name or ""
@@ -271,7 +271,7 @@ function InviteFriend.PBBindInviterReqCmd(req)
     )
     if not ok then
         rsp.code = ErrorCode.ServerInternalError
-        rsp.error = "绑定失败，请稍后重试"
+        rsp.error = "__ERR__:ErrSrvBindFailed"
         return context.S2C(context.net_id, CmdCode.PBBindInviterRspCmd, rsp, req.msg_context.stub_id)
     end
 
@@ -288,7 +288,7 @@ function InviteFriend.PBRemoveInviteeReqCmd(req)
     local invitee_uid = req.msg and req.msg.invitee_uid or 0
     if invitee_uid <= 0 then
         rsp.code = ErrorCode.ParamInvalid
-        rsp.error = "参数错误"
+        rsp.error = "__ERR__:ErrSrvParamInvalid"
         return context.S2C(context.net_id, CmdCode.PBRemoveInviteeRspCmd, rsp, req.msg_context.stub_id)
     end
 
@@ -298,7 +298,7 @@ function InviteFriend.PBRemoveInviteeReqCmd(req)
     )
     if not ok then
         rsp.code = ErrorCode.ServerInternalError
-        rsp.error = "移除失败"
+        rsp.error = "__ERR__:ErrSrvRemoveFailed"
         return context.S2C(context.net_id, CmdCode.PBRemoveInviteeRspCmd, rsp, req.msg_context.stub_id)
     end
 
@@ -320,7 +320,7 @@ function InviteFriend.PBClaimInviteRewardReqCmd(req)
     )
     if not ok_c or code ~= ErrorCode.None or not res then
         rsp.code = ok_c and code or ErrorCode.ServerInternalError
-        rsp.error = err_msg or "领取失败"
+        rsp.error = err_msg or "__ERR__:ErrSrvClaimFailed"
         if ok_c and type(res) == "table" and res.view then
             rsp.info = res.view
         end
@@ -331,7 +331,7 @@ function InviteFriend.PBClaimInviteRewardReqCmd(req)
     if prep_code ~= ErrorCode.None then
         local _, rb_view = rollback_with_retry(context.uid, res.ops)
         rsp.code = prep_code
-        rsp.error = "奖励发放异常"
+        rsp.error = "__ERR__:ErrSrvGrantFailed"
         rsp.info = rb_view or res.view
         return context.S2C(context.net_id, CmdCode.PBClaimInviteRewardRspCmd, rsp, req.msg_context.stub_id)
     end
@@ -357,7 +357,7 @@ function InviteFriend.PBClaimInviteRewardReqCmd(req)
     if not granted_ok then
         local _, rb_view = rollback_with_retry(context.uid, res.ops)
         rsp.code = ErrorCode.ServerInternalError
-        rsp.error = "仓库与邮件均无法发放，请清理后重试"
+        rsp.error = "__ERR__:ErrSrvBagAndMailFull"
         rsp.info = rb_view or res.view
         return context.S2C(context.net_id, CmdCode.PBClaimInviteRewardRspCmd, rsp, req.msg_context.stub_id)
     end
