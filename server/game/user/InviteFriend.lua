@@ -115,8 +115,8 @@ local function send_rewards_by_mail(stack_items, unstack_items, deal_coins)
             }
         end
     end
-    local mail_cfg = CommonCfgDef.getConf("DungeonAwardEmailId")
-    local mail_cfg_id = (mail_cfg and mail_cfg.value) or 2000001
+    local mail_cfg = CommonCfgDef.getConf("ActivityExpireMail") or CommonCfgDef.getConf("ItemReturnMail")
+    local mail_cfg_id = (mail_cfg and mail_cfg.value) or 2000023
     if scripts.Mail and scripts.Mail.RecvImmediateMail then
         local sent = scripts.Mail.RecvImmediateMail(mail_cfg_id, mail_simple, unstack_items or {}, deal_coins or {}, nil, true)
         if sent then
