@@ -571,7 +571,43 @@ local RED_ANTIQUE_GUILD_TPLS = {
     "SysBroadcast_RedAntique_Guild_8",
 }
 
+local PRICE_CHANGE_EXCELLENT = 3 -- 鉴定价格变动: 1-降 2-平 3-升(优)
+local RED_ANTIQUE_EXCELLENT_TAG_COLOR = 7 -- 神话藏品(quality=5)鉴定为优时对应最高词条品质(粉)
+
+-- 校验古董全部鉴定词条是否均为「优」(全部鉴定历史为 3-升 且全部词条品质均为最高档 color=7)
+local function is_all_appraisal_excellent(ant, a_cfg)
+    local expected_num = tonumber(a_cfg and a_cfg.identifynum) or 0
+    if expected_num <= 0 then
+        return false
+    end
+    local history = ant.identify_histroy
+    if type(history) ~= "table" or #history ~= expected_num then
+        return false
+    end
+    for i = 1, expected_num do
+        if history[i] ~= PRICE_CHANGE_EXCELLENT then
+            return false
+        end
+    end
+    local tags = ant.tags
+    if type(tags) ~= "table" or #tags ~= expected_num then
+        return false
+    end
+    local all_tag_cfg = GameCfg and GameCfg.AllTag
+    if all_tag_cfg then
+        for i = 1, expected_num do
+            local tag = tags[i]
+            local tag_cfg = tag and tag.tag_id and all_tag_cfg[tag.tag_id] or nil
+            if not tag_cfg or tag_cfg.color ~= RED_ANTIQUE_EXCELLENT_TAG_COLOR then
+                return false
+            end
+        end
+    end
+    return true
+end
+
 -- 神话藏品鉴定成功全服系统频道播报（仅进聊天系统频道，不弹顶部跑马灯；附带可点击查看的藏品链接）
+-- 仅当神话藏品(quality=5)全部鉴定次数用尽、为真品且全部词条均鉴定为「优」时才播报
 -- @param item_data table 鉴定完成后的完整 PBItemData
 -- @param source_tag string|nil "self"=个人鉴定, "guild_appraise"=宗门鉴宝斋掌眼
 function AntiqueShowcase.BroadcastRedAntiqueAppraised(item_data, source_tag)
@@ -589,6 +625,9 @@ function AntiqueShowcase.BroadcastRedAntiqueAppraised(item_data, source_tag)
     end
     local final_price = (ant.price and ant.price.coin_count) or 0
     if final_price <= 0 then
+        return
+    end
+    if not is_all_appraisal_excellent(ant, a_cfg) then
         return
     end
 
