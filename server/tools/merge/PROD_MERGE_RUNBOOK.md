@@ -80,10 +80,11 @@ sleep 5
 ps -ef | grep -v grep | grep moon
 ```
 
-### 3.2 三服各自本地全量冷备（MySQL + Redis RDB + SHA256）
+### 3.2 三服各自本地全量冷备（先清旧演练备份，再做 MySQL + Redis RDB + SHA256）
 
 **在 S1 新加坡服执行：**
 ```bash
+rm -f /data/bak_merge/*
 cd /home/game/nos3/nos3Server/server
 export PATH="/www/server/redis/src:/www/server/mysql/bin:$PATH"
 ./tools/merge/00_backup_single.sh s1 "<S1_MY_PASS>" "<S1_RD_PASS>" 127.0.0.1 3306 root 127.0.0.1 3379
@@ -91,6 +92,7 @@ export PATH="/www/server/redis/src:/www/server/mysql/bin:$PATH"
 
 **在 S2 弗吉尼亚服执行：**
 ```bash
+rm -f /data/bak_merge/*
 cd /home/game/nos3/nos3Server/server
 export PATH="/www/server/redis/src:/www/server/mysql/bin:$PATH"
 ./tools/merge/00_backup_single.sh s2 "<S2_MY_PASS>" "<S2_RD_PASS>" 127.0.0.1 3306 root 127.0.0.1 3379
@@ -98,6 +100,7 @@ export PATH="/www/server/redis/src:/www/server/mysql/bin:$PATH"
 
 **在 S3 法兰克福服执行：**
 ```bash
+rm -f /data/bak_merge/*
 cd /home/game/nos3/nos3Server/server
 export PATH="/www/server/redis/src:/www/server/mysql/bin:$PATH"
 ./tools/merge/00_backup_single.sh s3 "<S3_MY_PASS>" "<S3_RD_PASS>" 127.0.0.1 3306 root 127.0.0.1 3379
@@ -248,20 +251,20 @@ cat tools/merge/output/merge_report.json
 
 ## 六、阶段 4：原子切入 S1（新加坡）& 验收开服（T+11 ~ T+15 分钟）
 
-### 6.1 目标 Redis 落盘 + 停 S1 生产 Redis
+### 6.1 目标 Redis 落盘 + 停 S1 生产 Redis（已实测确认：`/etc/redis/redis.conf`，RDB=`/var/lib/redis/dump.rdb`，`appendonly=no`）
 
 ```bash
-export PATH="/www/server/redis/src:/www/server/mysql/bin:$PATH"
 export LD_LIBRARY_PATH="$PWD/moon:${LD_LIBRARY_PATH:-}"
 
+# 1. 把合服目标 Redis(6384) 落盘为 dump.rdb
 redis-cli -p 6384 SAVE
 ls -lh /data/merge_redis/merged/dump.rdb
 
-# 停止 S1 生产 Redis（若使用 systemd 则改为 systemctl stop redis-server）
-/etc/init.d/redis stop
+# 2. 落盘并优雅停止 S1 生产 3379 Redis（确认 3379 进程已退出）
+redis-cli -p 3379 -a "<S1_RD_PASS>" --no-auth-warning SHUTDOWN SAVE
+sleep 1
+ps -ef | grep -v grep | grep "3379" || echo "S1 Redis(3379) 已停止"
 ```
-
-> **如果阶段 0 查到 S1 的 `appendonly = yes`**：停完 Redis 后，把原 AOF 文件（如 `/www/server/redis/appendonly.aof` 或 `appendonlydir/`）`mv` 移到 `/data/bak_merge/s1_aof_orig_bak`，并临时改 `redis.conf` 中 `appendonly no` 再启动，开服前执行一次 `redis-cli ... BGREWRITEAOF` 即可恢复 AOF（如果 `appendonly = no`，直接跳过）。
 
 ### 6.2 执行一键 MySQL + Redis 原子切服
 
@@ -269,8 +272,8 @@ ls -lh /data/merge_redis/merged/dump.rdb
 cd /home/game/nos3/nos3Server/server
 ./tools/merge/04_swap_to_s1.sh swap merge_config.lua \
     /data/merge_redis/merged/dump.rdb \
-    /www/server/redis/dump.rdb \
-    "chown redis:redis /www/server/redis/dump.rdb 2>/dev/null || true; /etc/init.d/redis start"
+    /var/lib/redis/dump.rdb \
+    "redis-server /etc/redis/redis.conf && sleep 1"
 ```
 
 ### 6.3 切服状态核对
@@ -281,7 +284,7 @@ redis-cli -p 3379 -a "<S1_RD_PASS>" --no-auth-warning DBSIZE
 redis-cli -p 6384 DBSIZE
 redis-cli -p 3379 -a "<S1_RD_PASS>" --no-auth-warning HLEN trade_product_data
 redis-cli -p 3379 -a "<S1_RD_PASS>" --no-auth-warning HLEN friend_relation
-ls -lh /www/server/redis/dump.rdb /www/server/redis/dump.rdb.s1_orig_bak
+ls -lh /var/lib/redis/dump.rdb /var/lib/redis/dump.rdb.s1_orig_bak
 ```
 
 ### 6.4 启动 S1（新加坡）并验收
@@ -314,17 +317,17 @@ find log -maxdepth 2 -name "*.log" -mmin -5 -exec grep -inE "error|traceback|fai
 
 ```bash
 cd /home/game/nos3/nos3Server/server
-export PATH="/www/server/redis/src:/www/server/mysql/bin:$PATH"
 export LD_LIBRARY_PATH="$PWD/moon:${LD_LIBRARY_PATH:-}"
 
 ./stop_server.sh
 sleep 5
 ps -ef | grep -v grep | grep moon
-/etc/init.d/redis stop
+redis-cli -p 3379 -a "<S1_RD_PASS>" --no-auth-warning SHUTDOWN NOSAVE
+sleep 1
 
 ./tools/merge/04_swap_to_s1.sh rollback merge_config.lua \
-    /www/server/redis/dump.rdb \
-    "chown redis:redis /www/server/redis/dump.rdb 2>/dev/null || true; /etc/init.d/redis start"
+    /var/lib/redis/dump.rdb \
+    "redis-server /etc/redis/redis.conf && sleep 1"
 
 ./tools/merge/04_swap_to_s1.sh status merge_config.lua
 redis-cli -p 3379 -a "<S1_RD_PASS>" --no-auth-warning DBSIZE
@@ -334,17 +337,16 @@ redis-cli -p 3379 -a "<S1_RD_PASS>" --no-auth-warning DBSIZE
 ### 预案 B（终极兜底，30 秒全量冷备重导）
 
 ```bash
-export PATH="/www/server/redis/src:/www/server/mysql/bin:$PATH"
 export MYSQL_PWD="<S1_MY_PASS>"
 
-/etc/init.d/redis stop
+redis-cli -p 3379 -a "<S1_RD_PASS>" --no-auth-warning SHUTDOWN NOSAVE
+sleep 1
 
 mysql -h 127.0.0.1 -P 3306 -u root -e "DROP DATABASE IF EXISTS mgame; CREATE DATABASE mgame CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;"
 zcat /data/bak_merge/s1.sql.gz | mysql -h 127.0.0.1 -P 3306 -u root mgame
 
-cp -f /data/bak_merge/s1.rdb /www/server/redis/dump.rdb
-chown redis:redis /www/server/redis/dump.rdb 2>/dev/null || true
-/etc/init.d/redis start
+cp -f /data/bak_merge/s1.rdb /var/lib/redis/dump.rdb
+redis-server /etc/redis/redis.conf && sleep 1
 ```
 
 ---
@@ -370,5 +372,5 @@ DROP DATABASE IF EXISTS mgame_s3;
 DROP DATABASE IF EXISTS mgame_merged;
 DROP DATABASE IF EXISTS mgame_s1_bak;
 "
-# 保留 merge_meta.uid_decision 审计表，以及 /data/bak_merge/ 原始冷备归档 30 天
+# 保留 merge_meta.uid_decision 审计表，以及 /data/bak_merge/ 和 /var/lib/redis/dump.rdb.s1_orig_bak 归档 30 天
 ```
