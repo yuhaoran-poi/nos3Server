@@ -226,6 +226,15 @@ function Ghost.SetGhostBattle(ghost_uniqid, sync_client)
         local update_user_attr = {}
         update_user_attr[ProtoEnum.UserAttrType.cur_show_ghost] = show_ghost
         scripts.User.SetUserAttr(update_user_attr, sync_client)
+    elseif not ghost_uniqid or ghost_uniqid == 0 then
+        ghosts.battle_ghost_id = 0
+        ghosts.battle_ghost_uniqid = 0
+        local show_ghost = GhostDef.newSimpleGhostData()
+        show_ghost.config_id = 0
+        show_ghost.skin_id = 0
+        local update_user_attr = {}
+        update_user_attr[ProtoEnum.UserAttrType.cur_show_ghost] = show_ghost
+        scripts.User.SetUserAttr(update_user_attr, sync_client)
     end
 end
 
@@ -1837,16 +1846,36 @@ function Ghost.GetBattleGhostInfo(is_pvpve)
                     end
                     local BASE_HP  = { 300, 650, 1200, 2000, 3200, 4800 }
                     local BASE_DEF = { 25,  55,  100,  170,  270,  400  }
-                    local STAR_ATK = { 12,  26,  48,   80,   128,  192  } -- 每星固定攻击 (5星满: 60..960)
-                    local STAR_YQ  = { 8,   17,  31,   52,   84,   126  } -- 每星固定韧性攻击 (5星满: 40..630)
+                    -- 对齐客户端 GhostRelic.json 的 0..5 星固定攻击与韧性攻击表 (index = img_star + 1)
+                    local STAR_ATK_TBL = {
+                        { 10,  20,  30,  40,  50,  60  },
+                        { 22,  43,  65,  87,  108, 130 },
+                        { 40,  80,  120, 160, 200, 240 },
+                        { 67,  133, 200, 267, 333, 400 },
+                        { 107, 213, 320, 427, 533, 640 },
+                        { 160, 320, 480, 640, 800, 960 },
+                    }
+                    local STAR_YQ_TBL = {
+                        { 7,   13,  20,  27,  33,  40  },
+                        { 14,  28,  43,  57,  71,  85  },
+                        { 26,  52,  78,  103, 129, 155 },
+                        { 43,  87,  130, 173, 217, 260 },
+                        { 70,  140, 210, 280, 350, 420 },
+                        { 105, 210, 315, 420, 525, 630 },
+                    }
                     local lv_mult = 1.0 + (img_lv - 1) * 0.02 -- 1级=100%, 60级=218%
                     local flat_hp  = math.floor(BASE_HP[tier_idx] * lv_mult)
                     local flat_def = math.floor(BASE_DEF[tier_idx] * lv_mult)
+                    local star_idx = math.max(1, math.min(6, img_star + 1))
+                    local flat_atk = STAR_ATK_TBL[tier_idx][star_idx] or 0
+                    local flat_yq  = STAR_YQ_TBL[tier_idx][star_idx] or 0
                     table.insert(relic_tags, { tag_id = 95011, val = flat_hp * 10000 })
                     table.insert(relic_tags, { tag_id = 95081, val = flat_def * 10000 })
-                    if img_star > 0 then
-                        table.insert(relic_tags, { tag_id = 95041, val = (STAR_ATK[tier_idx] * img_star) * 10000 })
-                        table.insert(relic_tags, { tag_id = 95061, val = (STAR_YQ[tier_idx] * img_star) * 10000 })
+                    if flat_atk > 0 then
+                        table.insert(relic_tags, { tag_id = 95041, val = flat_atk * 10000 })
+                    end
+                    if flat_yq > 0 then
+                        table.insert(relic_tags, { tag_id = 95061, val = flat_yq * 10000 })
                     end
                 end
             end
@@ -1878,8 +1907,7 @@ function Ghost.ApplyBattleSettle(ghost_change)
     if g.life <= 0 then
         g.pet_state = GhostDef.PetState.Dormant
         if ghosts.battle_ghost_uniqid == g.uniqid then
-            ghosts.battle_ghost_uniqid = 0
-            ghosts.battle_ghost_id = 0
+            Ghost.SetGhostBattle(0, false)
         end
     end
     Ghost.SyncAndSave({ g.uniqid }, {}, false)
@@ -1906,8 +1934,7 @@ function Ghost.PBGhostSetBattleReqCmd(req)
                 table.insert(changed, old_g.uniqid)
             end
         end
-        ghosts.battle_ghost_uniqid = 0
-        ghosts.battle_ghost_id = 0
+        Ghost.SetGhostBattle(0, true)
         Ghost.SyncAndSave(changed, {}, false)
         return context.S2C(context.net_id, CmdCode.PBGhostSetBattleRspCmd, {
             code = ErrorCode.None,
@@ -2453,7 +2480,7 @@ function Ghost.PBGhostRestoreLifeReqCmd(req)
     end
     local item_id = req.msg.item_id or 0
     local cnt = req.msg.item_count or 0
-    if item_id < 34201 or item_id > 34210 or cnt <= 0 then
+    if item_id < 34201 or item_id > 34210 or type(cnt) ~= "number" or cnt <= 0 or cnt ~= math.floor(cnt) then
         return context.S2C(context.net_id, CmdCode.PBGhostRestoreLifeRspCmd, {
             code = ErrorCode.ParamInvalid, error = "延寿丹参数非法",
         }, stub_id)
@@ -2514,6 +2541,11 @@ function Ghost.PBGhostDecomposeReqCmd(req)
     if #g_ids + #u_ids <= 0 then
         return context.S2C(context.net_id, CmdCode.PBGhostDecomposeRspCmd, {
             code = ErrorCode.ParamInvalid, error = "请选择分解目标",
+        }, stub_id)
+    end
+    if #g_ids + #u_ids > 50 then
+        return context.S2C(context.net_id, CmdCode.PBGhostDecomposeRspCmd, {
+            code = ErrorCode.ParamInvalid, error = "单次分解上限50个",
         }, stub_id)
     end
 
@@ -3232,7 +3264,14 @@ function Ghost.PBGhostActiveSkillSwitchReqCmd(req)
     for _, sid in ipairs((gcfg and gcfg.active_skills) or {}) do
         allowed[sid] = true
     end
+    local seen_sid = {}
     for _, sid in ipairs(skill_ids) do
+        if seen_sid[sid] then
+            return context.S2C(context.net_id, CmdCode.PBGhostActiveSkillSwitchRspCmd, {
+                code = ErrorCode.ParamInvalid, error = "主动技不可重复装备",
+            }, stub_id)
+        end
+        seen_sid[sid] = true
         if not allowed[sid] then
             return context.S2C(context.net_id, CmdCode.PBGhostActiveSkillSwitchRspCmd, {
                 code = ErrorCode.ParamInvalid, error = "非本灵宠可用主动技",
@@ -3261,7 +3300,7 @@ function Ghost.PBGhostMergeBookReqCmd(req)
 
     for bid, cnt in pairs(book_counts) do
         local ag, bt = get_skill_book_meta(bid)
-        if not ag or not cnt or cnt <= 0 or bt < 1 or bt > 6 then
+        if not ag or type(cnt) ~= "number" or cnt <= 0 or cnt ~= math.floor(cnt) or bt < 1 or bt > 6 then
             return context.S2C(context.net_id, CmdCode.PBGhostMergeBookRspCmd, {
                 code = ErrorCode.GhostBookMergeInvalid, error = "技能书品阶不合法(须同阶1..6)",
             }, stub_id)
@@ -3284,9 +3323,12 @@ function Ghost.PBGhostMergeBookReqCmd(req)
 
     local cost_cfg = GameCfg.CommonConfig and GameCfg.CommonConfig[142 + target_tier]
     local cost_coins = {}
-    local coin32_cost = (cost_cfg and cost_cfg.value) or 0
     if cost_cfg and cost_cfg.items then
         ItemDefine.GetItemsFromCfg(cost_cfg.items, 1, true, {}, cost_coins)
+    end
+    local coin32_cost = 0
+    if cost_coins[32] then
+        coin32_cost = math.abs(type(cost_coins[32]) == "table" and (cost_coins[32].coin_count or 0) or cost_coins[32])
     end
     local err_i = scripts.Bag.CheckItemsEnough(BagDef.BagType.Cangku, cost_items, {})
     if err_i ~= ErrorCode.None then
