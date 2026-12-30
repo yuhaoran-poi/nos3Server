@@ -3399,13 +3399,19 @@ function Roommgr.CheckStuckRooms()
                 stuck[#stuck + 1] = { roomid = roomid, reason = "play_timeout" }
             end
         elseif room.room_data.state == 2 and context.pvpve_lock_ts and context.pvpve_lock_ts[roomid] then
-            if now - context.pvpve_lock_ts[roomid] > 3600 then
+            local age = now - context.pvpve_lock_ts[roomid]
+            if age > 3600 then
                 stuck[#stuck + 1] = { roomid = roomid, reason = "pvpve_state2_timeout" }
+            elseif age > 120 then
+                local ok_act, act_res = pcall(clusterd.call, 3999, "pvpvematchmgr", "PVPVEMatchMgr.HasRoomActivity", roomid)
+                if ok_act and type(act_res) == "table" and act_res.active == false then
+                    stuck[#stuck + 1] = { roomid = roomid, reason = "pvpve_state2_orphan" }
+                end
             end
         end
     end
     for _, item in ipairs(stuck) do
-        if item.reason == "pvpve_state2_timeout" then
+        if item.reason == "pvpve_state2_timeout" or item.reason == "pvpve_state2_orphan" then
             Roommgr.PvpveReleaseRoom({ roomid = item.roomid, reason = item.reason })
         else
             force_end_play(item.roomid, "stuck:" .. item.reason)

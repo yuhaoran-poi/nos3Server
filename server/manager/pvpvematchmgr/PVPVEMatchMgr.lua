@@ -21,8 +21,9 @@ local context = ...
 local PVPVEMatchMgr = {}
 
 local ESCROW_KEY_PREFIX = "pvpve:escrow:"
+local MATCH_ID_SEQ_KEY = "pvpve:match_id_seq"
 local DS_CONNECT_TIMEOUT_SEC = 110
-local MAX_QUEUE_WAIT_SEC = 120 -- [TEMP TEST] 临时最长匹配等待时间 2 分钟（超时未成局自动撤队退回大厅，未扣票）
+local MAX_QUEUE_WAIT_SEC = (serverconf.TEST_MODE == true) and 120 or 300 -- 测试服 2 分钟快速撤队，正式服 5 分钟
 local STAGGER_STEP_MS = 400
 local MATCH_LOOP_MS = 2000
 local COUNTDOWN_MS = 3000
@@ -32,19 +33,6 @@ local MATCH_MAP_IDS = { 5501, 5502 }
 local function next_ticket_id()
     TICKET_COUNTER = TICKET_COUNTER + 1
     return string.format("pv_%d_%d", moon.time(), TICKET_COUNTER)
-end
-
-local function alloc_match_id()
-    local id = context.match_nowid
-    if not id or id < PvpveLogic.DS_ID_MIN or id >= PvpveLogic.DS_ID_MAX then
-        id = PvpveLogic.DS_ID_MIN
-    end
-    context.match_nowid = id + 1
-    return id
-end
-
-local function escrow_key(match_id)
-    return ESCROW_KEY_PREFIX .. tostring(match_id)
 end
 
 local function redis_call(...)
@@ -57,6 +45,38 @@ local function redis_call(...)
         return nil
     end
     return res
+end
+
+local function alloc_match_id()
+    local min_id = (context.conf and tonumber(context.conf.match_startid)) or PvpveLogic.DS_ID_MIN
+    if min_id < PvpveLogic.DS_ID_MIN then
+        min_id = PvpveLogic.DS_ID_MIN
+    end
+    local seq = tonumber(redis_call("INCR", MATCH_ID_SEQ_KEY))
+    if seq and seq > 0 then
+        if seq < min_id then
+            redis_call("SET", MATCH_ID_SEQ_KEY, tostring(min_id))
+            seq = min_id
+        end
+        if seq >= PvpveLogic.DS_ID_MAX then
+            moon.error(string.format("[PVPVE] match_id_seq exceeded DS_ID_MAX (%d), wrapping to %d", seq, min_id))
+            redis_call("SET", MATCH_ID_SEQ_KEY, tostring(min_id))
+            seq = min_id
+        end
+        context.match_nowid = seq + 1
+        return math.floor(seq)
+    end
+    local id = context.match_nowid
+    if not id or id < min_id or id >= PvpveLogic.DS_ID_MAX then
+        id = min_id
+    end
+    context.match_nowid = id + 1
+    moon.warn("[PVPVE] alloc_match_id Redis unavailable, fallback memory id=", id)
+    return id
+end
+
+local function escrow_key(match_id)
+    return ESCROW_KEY_PREFIX .. tostring(match_id)
 end
 
 local function save_escrow(match_id, escrow_data)
@@ -487,9 +507,13 @@ local function check_waitds_matches()
                             v.failcnt = 0
                         else
                             v.failcnt = v.failcnt + 1
+                            moon.error(string.format("[PVPVE][AGONES_ALLOC] match=%d status=0 failcnt=%d http_status=%s body=%s",
+                                mid, v.failcnt, tostring(resp and resp.status_code), tostring(resp and resp.body):sub(1, 240)))
                         end
                     else
                         v.failcnt = v.failcnt + 1
+                        moon.error(string.format("[PVPVE][AGONES_ALLOC_JSON] match=%d status=0 failcnt=%d http_status=%s body=%s",
+                            mid, v.failcnt, tostring(resp and resp.status_code), tostring(resp and resp.body):sub(1, 240)))
                     end
                 end
             elseif v.status == 1 then
@@ -508,9 +532,13 @@ local function check_waitds_matches()
                             table.insert(to_ready, { mid = mid, ds_address = ds_addr, ds_ip = v.ds_ip })
                         else
                             v.failcnt = v.failcnt + 1
+                            moon.error(string.format("[PVPVE][AGONES_QUERY] match=%d region=%s failcnt=%d http_status=%s body=%s",
+                                mid, tostring(v.region), v.failcnt, tostring(resp and resp.status_code), tostring(resp and resp.body):sub(1, 240)))
                         end
                     else
                         v.failcnt = v.failcnt + 1
+                        moon.error(string.format("[PVPVE][AGONES_QUERY_JSON] match=%d region=%s failcnt=%d http_status=%s body=%s",
+                            mid, tostring(v.region), v.failcnt, tostring(resp and resp.status_code), tostring(resp and resp.body):sub(1, 240)))
                     end
                 end
             end
@@ -902,13 +930,15 @@ function PVPVEMatchMgr.TryFormMatches(now_ts)
                     end
                     launch_match_countdown_3s(pool_id, squads, audit_hits)
                 elseif (now - (anchor.enqueue_ts or now)) >= MAX_QUEUE_WAIT_SEC then
-                    -- [TEMP TEST] 超过最长匹配等待时间（120s）仍不足 2 队成局，自动超时撤队并解锁房间（未扣票）
+                    -- 超过最长匹配等待时间仍不足 2 队成局，自动超时撤队并解锁房间（未扣票）
                     used[anchor.id] = true
                     local timeout_tk = anchor
                     remove_ticket_from_pool(timeout_tk)
                     release_lobby_room(timeout_tk.roomid, "match_timeout")
+                    local timeout_min = math.max(1, math.floor(MAX_QUEUE_WAIT_SEC / 60))
                     moon.async(function()
-                        sync_ticket_state(timeout_tk, 0, 0, 0, 0, "match_timeout", "匹配超时（已满2分钟），未扣票，请重新匹配")
+                        sync_ticket_state(timeout_tk, 0, 0, 0, 0, "match_timeout",
+                            string.format("匹配超时（已满%d分钟），未扣票，请重新匹配", timeout_min))
                     end)
                 end
             end
@@ -1229,17 +1259,19 @@ function PVPVEMatchMgr.PlayEnd(msg)
                 end
             end
         end
-        -- Defensive anti-dup check if PlayEnd carries uniqids
+        -- Defensive anti-dup check if PlayEnd carries uniqids (cross-player conflict only; same-uid already claimed by ClaimExtractUniqids)
         if msg.uniqids and type(msg.uniqids) == "table" then
             for _, entry in ipairs(msg.uniqids) do
                 if type(entry) == "table" and entry.uniqid then
                     local key = tostring(entry.uniqid)
-                    local prev_owner = m.uniqid_custody[key]
-                    if prev_owner ~= nil then
+                    local entry_uid = tonumber(entry.uid) or 0
+                    local prev = m.uniqid_custody[key]
+                    local prev_uid = type(prev) == "table" and (tonumber(prev.uid) or 0) or tonumber(prev)
+                    if prev_uid ~= nil and prev_uid ~= entry_uid then
                         moon.error(string.format("[AntiCheat][PVPVE_UNIQID_DUP_END] match=%d uniqid=%s prev=%d cur=%d",
-                            mid, key, prev_owner, tonumber(entry.uid) or 0))
-                    else
-                        m.uniqid_custody[key] = entry.uid
+                            mid, key, prev_uid, entry_uid))
+                    elseif prev_uid == nil then
+                        m.uniqid_custody[key] = { uid = entry_uid, token = "play_end" }
                     end
                 end
             end
@@ -1347,10 +1379,29 @@ function PVPVEMatchMgr.GetRuntimeStatus()
     }
 end
 
--- 原子占坑 uniqid（入库/邮件退回前拦截复制品，而非事后仅打日志）
+-- 供 Roommgr 孤儿 state=2 巡检查询某房间是否仍有活跃匹配票据或进行中对局
+function PVPVEMatchMgr.HasRoomActivity(roomid)
+    roomid = tonumber(roomid) or 0
+    if roomid <= 0 then
+        return { active = false }
+    end
+    local tid = context.room_ticket and context.room_ticket[roomid]
+    if tid and context.tickets and context.tickets[tid] then
+        return { active = true, kind = "ticket" }
+    end
+    for _, m in pairs(context.active_matches or {}) do
+        if m and m.lobby_rooms and m.lobby_rooms[roomid] then
+            return { active = true, kind = "match" }
+        end
+    end
+    return { active = false }
+end
+
+-- 原子占坑 uniqid（入库/邮件退回前拦截复制品；支持同 uid + 同 claim_token 幂等 RPC 重试）
 function PVPVEMatchMgr.ClaimExtractUniqids(req)
     local mid = req and (req.match_id or req.roomid) or 0
-    local uid = req and req.uid or 0
+    local uid = tonumber(req and req.uid) or 0
+    local claim_token = req and req.claim_token or nil
     local uniqids = (req and req.uniqids) or {}
     local allowed = {}
     local rejected = {}
@@ -1382,13 +1433,20 @@ function PVPVEMatchMgr.ClaimExtractUniqids(req)
     end
     for _, uq in ipairs(uniqids) do
         local key = tostring(uq)
-        local prev_owner = custody_tbl[key]
-        if prev_owner ~= nil then
-            moon.error(string.format("[AntiCheat][PVPVE_UNIQID_DUP_BLOCKED] match=%d uniqid=%s prev=%d cur=%d",
-                mid, key, prev_owner, uid))
-            rejected[key] = true
+        local prev = custody_tbl[key]
+        local prev_uid = type(prev) == "table" and (tonumber(prev.uid) or 0) or tonumber(prev)
+        local prev_token = type(prev) == "table" and prev.token or nil
+        if prev_uid ~= nil then
+            if prev_uid == uid and claim_token ~= nil and claim_token ~= "" and prev_token == claim_token then
+                -- 同一次结算事件的 RPC 幂等重试：允许放行，不误删合法战利品
+                table.insert(allowed, uq)
+            else
+                moon.error(string.format("[AntiCheat][PVPVE_UNIQID_DUP_CLAIM] match=%d uniqid=%s prev_uid=%d prev_tok=%s cur_uid=%d cur_tok=%s",
+                    mid, key, prev_uid, tostring(prev_token), uid, tostring(claim_token)))
+                rejected[key] = true
+            end
         else
-            custody_tbl[key] = uid
+            custody_tbl[key] = { uid = uid, token = claim_token }
             table.insert(allowed, uq)
         end
     end
@@ -1398,6 +1456,34 @@ end
 function PVPVEMatchMgr.Init()
     math.randomseed(os.time() + math.floor((os.clock() or 0) * 1000))
     PvpveLogic.LoadFromGameCfg(common.GameCfg)
+    local conf = context.conf or {}
+    local min_id = tonumber(conf.match_startid) or PvpveLogic.DS_ID_MIN
+    if min_id < PvpveLogic.DS_ID_MIN then
+        min_id = PvpveLogic.DS_ID_MIN
+    end
+    local seq_raw = redis_call("GET", MATCH_ID_SEQ_KEY)
+    local seq_num = tonumber(seq_raw)
+    if not seq_num or seq_num < min_id then
+        redis_call("SET", MATCH_ID_SEQ_KEY, tostring(min_id - 1))
+        context.match_nowid = min_id
+    else
+        context.match_nowid = math.floor(seq_num) + 1
+    end
+    if not conf.allocate_url or conf.allocate_url == "" then
+        moon.error("[PVPVE][CONF_MISSING] pvpvematchmgr.allocate_url is missing in main_mgr.lua!")
+    end
+    if not conf.query_url or conf.query_url == "" then
+        moon.error("[PVPVE][CONF_MISSING] pvpvematchmgr.query_url is missing in main_mgr.lua!")
+    end
+    if not conf.fleet and not conf.pvpve_fleet then
+        moon.error("[PVPVE][CONF_MISSING] pvpvematchmgr.fleet / pvpve_fleet is missing in main_mgr.lua (will fallback to nos3-fleet-pvpve)!")
+    end
+    if not conf.mgr_host_ip or conf.mgr_host_ip == "" then
+        moon.error("[PVPVE][CONF_MISSING] pvpvematchmgr.mgr_host_ip is missing in main_mgr.lua (DS will fail to connect 127.0.0.1)!")
+    end
+    if not conf.mgr_host_port or tonumber(conf.mgr_host_port) == nil then
+        moon.error("[PVPVE][CONF_MISSING] pvpvematchmgr.mgr_host_port is missing in main_mgr.lua!")
+    end
     recover_unclosed_escrows()
     return true
 end

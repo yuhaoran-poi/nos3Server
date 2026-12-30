@@ -182,15 +182,8 @@ local function resolve_safebox_state(now_ts)
 
     local active_cfg = PvpveLogic.GetSafeBoxTierCfg(active_tier)
     local max_w = (active_cfg and active_cfg.max_weight) or 100000
-    local used_w = calc_safebox_used_weight(attr.safebox_bag)
-    local is_readonly = (used_w > max_w)
-    local items_list = {}
-    for _, it in pairs(attr.safebox_bag.items or {}) do
-        if it and it.common_info and (it.common_info.config_id or 0) > 0 then
-            table.insert(items_list, it)
-        end
-    end
-    return active_tier, max_w, used_w, is_readonly, tiers, items_list, attr
+    -- 局外乾坤匣为纯档位管理（物品仅限局内放入，出局自动并入仓库/邮件），对齐 proto 契约固定返回空 items / 0 负重
+    return active_tier, max_w, 0, false, tiers, {}, attr
 end
 
 local function get_safebox_max_weight()
@@ -478,6 +471,8 @@ function PvpveMatch.PBPvpveStartMatchReqCmd(req)
         self_info = brief_data,
     })
     if lock_err or not lock_res or lock_res.code ~= ErrorCode.None then
+        moon.error(string.format("[PVPVE] PvpveLockRoomForMatch failed uid=%d err=%s code=%s msg=%s",
+            context.uid, tostring(lock_err), tostring(lock_res and lock_res.code), tostring(lock_res and lock_res.error)))
         return finish_start_fail(
             (lock_res and lock_res.code) or ErrorCode.ServerInternalError,
             (lock_res and lock_res.error) or "锁定小队房间失败",
@@ -491,9 +486,10 @@ function PvpveMatch.PBPvpveStartMatchReqCmd(req)
     context.roomid = roomid
     context.pvpve_implicit_room = was_implicit
 
-    -- 对所有非房主队员执行完整战备/门票/等级/锁装/好友集校验
+    -- 对所有非房主队员执行完整战备/门票/等级/锁装/好友集校验；登记 pending_start 以防房主途中掉线遗留锁死
     local players = {}
     local locked_members = { context.uid }
+    context.pvpve_pending_start = { roomid = roomid, was_implicit = was_implicit, locked_members = locked_members }
     local other_uids = {}
     for _, mu in ipairs(member_uids) do
         if mu == context.uid then
@@ -508,6 +504,7 @@ function PvpveMatch.PBPvpveStartMatchReqCmd(req)
         for _, mu in ipairs(other_uids) do
             local info = uok and online_map and online_map[mu] or nil
             if not info or not info.nid or info.nid == 0 or not info.addr_user or info.addr_user == 0 then
+                context.pvpve_pending_start = nil
                 unlock_members(locked_members, was_implicit)
                 context.pvpve_locked = nil
                 context.pvpve_starting_match = nil
@@ -520,6 +517,9 @@ function PvpveMatch.PBPvpveStartMatchReqCmd(req)
                 chapter = chapter, difficulty = difficulty,
             })
             if merr or not mres or mres.code ~= ErrorCode.None or not mres.player then
+                moon.error(string.format("[PVPVE] PrepareSquadMember failed master=%d member=%d err=%s code=%s msg=%s",
+                    context.uid, mu, tostring(merr), tostring(mres and mres.code), tostring(mres and mres.error)))
+                context.pvpve_pending_start = nil
                 unlock_members(locked_members, was_implicit)
                 context.pvpve_locked = nil
                 context.pvpve_starting_match = nil
@@ -541,7 +541,10 @@ function PvpveMatch.PBPvpveStartMatchReqCmd(req)
         allow_fill = allow_fill,
         players = players,
     })
+    context.pvpve_pending_start = nil
     if enq_err or not enq_res or enq_res.code ~= ErrorCode.None then
+        moon.error(string.format("[PVPVE] EnqueueTicket failed uid=%d roomid=%d err=%s code=%s msg=%s",
+            context.uid, roomid, tostring(enq_err), tostring(enq_res and enq_res.code), tostring(enq_res and enq_res.error)))
         context.pvpve_in_queue = nil
         context.pvpve_locked = nil
         context.pvpve_starting_match = nil
@@ -577,13 +580,17 @@ function PvpveMatch.PBPvpveCancelMatchReqCmd(req)
             code = ErrorCode.ServerInternalError, error = "取消匹配失败",
         }, req.msg_context.stub_id)
     end
-    if res.code == ErrorCode.None then
+    if res.code == ErrorCode.None or (res.code == ErrorCode.PvpveNotInQueue and not context.match_id and (context.pvpve_locked or context.pvpve_in_queue)) then
         context.pvpve_in_queue = nil
         context.pvpve_locked = nil
         context.lock_item_role = 0
         if context.pvpve_implicit_room then
             context.pvpve_implicit_room = nil
             context.roomid = nil
+        end
+        if res.code == ErrorCode.PvpveNotInQueue then
+            res.code = ErrorCode.None
+            res.error = ""
         end
     end
     return context.S2C(context.net_id, CmdCode.PBPvpveCancelMatchRspCmd, {
@@ -631,7 +638,17 @@ function PvpveMatch.RestoreSessionState()
         return
     end
     local st = res.cur_state or 0
-    if st == 1 or st == 2 or st == 3 or st == 4 then
+    if st == 0 then
+        -- 自愈清理过期残留的对局与锁装状态（如 Mgr 重启或对局已结束但回包丢失）
+        if context.match_id or context.pvpve_locked or context.pvpve_in_queue then
+            context.match_id = nil
+            context.pvpve_squad_id = nil
+            context.pvpve_in_queue = nil
+            context.pvpve_locked = nil
+            context.pvpve_implicit_room = nil
+            context.lock_item_role = 0
+        end
+    elseif st == 1 or st == 2 or st == 3 or st == 4 then
         context.lock_item_role = 1
         context.pvpve_locked = true
     end
@@ -652,7 +669,17 @@ function PvpveMatch.OnClientMainCityReady()
         return false
     end
     local st = res.cur_state or 0
-    if st == 1 or st == 2 or st == 3 or st == 4 then
+    if st == 0 then
+        if context.match_id or context.pvpve_locked or context.pvpve_in_queue then
+            context.match_id = nil
+            context.pvpve_squad_id = nil
+            context.pvpve_in_queue = nil
+            context.pvpve_locked = nil
+            context.pvpve_implicit_room = nil
+            context.lock_item_role = 0
+        end
+        return false
+    elseif st == 1 or st == 2 or st == 3 or st == 4 then
         context.lock_item_role = 1
         context.pvpve_locked = true
     end
@@ -724,6 +751,20 @@ function PvpveMatch.ClaimPendingRefunds()
 end
 
 function PvpveMatch.Offline()
+    -- 房主在 PBPvpveStartMatchReqCmd 途中掉线（已锁房/预锁队员但尚未 EnqueueTicket），立即兜底解锁与释放房间
+    if context.pvpve_pending_start then
+        local ps = context.pvpve_pending_start
+        context.pvpve_pending_start = nil
+        context.pvpve_starting_match = nil
+        unlock_members(ps.locked_members or { context.uid }, ps.was_implicit)
+        if ps.roomid and ps.roomid > 0 then
+            clusterd.send(3999, "roommgr", "Roommgr.PvpveReleaseRoom", { roomid = ps.roomid, reason = "master_disconnect_mid_start" })
+        end
+        context.pvpve_in_queue = nil
+        context.pvpve_locked = nil
+        context.lock_item_role = 0
+        return
+    end
     if context.match_id then
         return
     end
@@ -870,7 +911,11 @@ function PvpveMatch.OnPvpveMatchStateSync(sync_msg)
                     local update_user_attr = {}
                     update_user_attr[ProtoEnum.UserAttrType.is_online] = context.roomid and UserAttrDef.ONLINE_STATE.IN_ROOM or UserAttrDef.ONLINE_STATE.ONLINE
                     scripts.User.SetUserAttr(update_user_attr, true)
-                    scripts.Friend.Online()
+                    if context.roomid then
+                        scripts.Friend.InRoom()
+                    else
+                        scripts.Friend.Online()
+                    end
                 end
             end
         end
@@ -885,6 +930,14 @@ function PvpveMatch.OnPvpveEnterDs(enter_res, match_id, squad_id)
     context.pvpve_squad_id = squad_id
     context.lock_item_role = 1
     context.pvpve_locked = true
+    local cur_attr = scripts.UserModel and scripts.UserModel.GetUserAttr and scripts.UserModel.GetUserAttr() or nil
+    local was_in_game = cur_attr and cur_attr.is_online == UserAttrDef.ONLINE_STATE.IN_GAME
+    local update_user_attr = {}
+    update_user_attr[ProtoEnum.UserAttrType.is_online] = UserAttrDef.ONLINE_STATE.IN_GAME
+    scripts.User.SetUserAttr(update_user_attr, true)
+    if not was_in_game and scripts.Friend and scripts.Friend.InGame then
+        scripts.Friend.InGame()
+    end
     if scripts.Room and scripts.Room.OnEnterDs then
         scripts.Room.OnEnterDs(enter_res, nil)
     else

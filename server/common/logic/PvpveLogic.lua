@@ -32,7 +32,6 @@ PvpveLogic.RULE_CFG = {
         equip_max_quality = 4,      -- type2<=4 (紫)
         bag_max_quality = 7,        -- 道具栏不卡品质
         score_mult = 1.0,
-        kill_rank_weight = 1.0,
         heaven_soft_cap = 35,       -- 天阶及以上普通场单局加分软封顶 +35（不倒扣，鼓励冲榜去高级场 1.4x）
         booty_t1 = 3000000,
         booty_t2 = 6000000,
@@ -51,7 +50,6 @@ PvpveLogic.RULE_CFG = {
         equip_max_quality = 7,      -- type2<=7 (粉)
         bag_max_quality = 7,
         score_mult = 1.4,
-        kill_rank_weight = 1.5,
         heaven_soft_cap = 0,
         booty_t1 = 15000000,
         booty_t2 = 30000000,
@@ -819,20 +817,6 @@ function PvpveLogic.ComputeGradeDelta(cur_score, settle_info, rank_level_cfgs)
     end
 
     return new_score - old_score, new_score
-end
-
--- 乾坤匣（安全箱）三档负重判定（优先读 SafeBoxExpansion.xlsx：10 / 25 / 45 斤）
-function PvpveLogic.ResolveSafeBoxMaxWeight(attr_override, active_tier_or_paid)
-    local ov = tonumber(attr_override) or 0
-    if ov > 0 then
-        return math.floor(ov)
-    end
-    local val = tonumber(active_tier_or_paid) or 0
-    local cfg = PvpveLogic.GetSafeBoxTierCfg(val)
-    if cfg and cfg.max_weight then
-        return math.floor(cfg.max_weight)
-    end
-    return 100000
 end
 
 return PvpveLogic

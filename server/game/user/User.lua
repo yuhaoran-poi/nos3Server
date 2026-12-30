@@ -4255,6 +4255,7 @@ function User.PBUseItemReqCmd(req)
     local add_roles = {}
     local update_user_attr = {}
     local use_item_role_config_id = 0 -- 精力丹实际回复的角色(成功rsp回显)
+    local grant_safebox_trial = nil
     local gift_add_items = {}
     local gift_add_coins = {}
     local item_cfg = GameCfg.Item[req.msg.use_item_id]
@@ -4325,19 +4326,20 @@ function User.PBUseItemReqCmd(req)
             end
             use_item_role_config_id = applied_role_config_id or 0
         elseif item_cfg.use_type == 10 and (tonumber(item_cfg.buff_type) or 0) > 0 and (tonumber(item_cfg.buff_count) or 0) > 0 then
-            -- [PVPVE] 乾坤匣体验卡: buff_type=目标档位(1=典藏25斤,2=镇魂45斤), buff_count=单张体验天数
-            local per_days = tonumber(item_cfg.buff_count) or 1
-            local target_tier = tonumber(item_cfg.buff_type) or 1
-            local err_code = scripts.PvpveMatch.GrantSafeBoxTrialDays(target_tier, per_days * req.msg.use_item_cnt)
-            if err_code ~= ErrorCode.None then
+            -- [PVPVE] 乾坤匣体验卡: buff_type=目标档位(1=典藏25斤,2=镇魂45斤), buff_count=单张体验天数（延后至 DelItems 扣道具成功后发放）
+            if context.lock_item_role == 1 or context.match_id then
                 return context.S2C(context.net_id, CmdCode.PBUseItemRspCmd, {
-                    code = err_code,
-                    error = "乾坤匣体验卡使用失败",
+                    code = ErrorCode.LockItemRole,
+                    error = "匹配或对局锁定中，不可使用乾坤匣体验卡",
                     uid = context.uid,
                     use_item_id = req.msg.use_item_id,
                     use_item_cnt = req.msg.use_item_cnt,
                 }, req.msg_context.stub_id)
             end
+            grant_safebox_trial = {
+                target_tier = tonumber(item_cfg.buff_type) or 1,
+                days = (tonumber(item_cfg.buff_count) or 1) * req.msg.use_item_cnt,
+            }
         else
             return context.S2C(context.net_id, CmdCode.PBUseItemRspCmd, {
                 code = ErrorCode.ItemTypeMismatch,
@@ -4368,6 +4370,20 @@ function User.PBUseItemReqCmd(req)
             use_item_id = req.msg.use_item_id,
             use_item_cnt = req.msg.use_item_cnt,
         }, req.msg_context.stub_id)
+    end
+
+    if grant_safebox_trial then
+        local sb_err = scripts.PvpveMatch.GrantSafeBoxTrialDays(grant_safebox_trial.target_tier, grant_safebox_trial.days)
+        if sb_err ~= ErrorCode.None then
+            scripts.Bag.RollBackWithChange(bag_change_log)
+            return context.S2C(context.net_id, CmdCode.PBUseItemRspCmd, {
+                code = sb_err,
+                error = "乾坤匣体验卡使用失败",
+                uid = context.uid,
+                use_item_id = req.msg.use_item_id,
+                use_item_cnt = req.msg.use_item_cnt,
+            }, req.msg_context.stub_id)
+        end
     end
 
     local change_roles = {}

@@ -782,11 +782,13 @@ function DsNode.PBDsNotifyPlayerExitReqCmd(req)
                         end
                     end
                     local claim_res = nil
+                    local claim_token = string.format("exit_%d_%d_%d", req.msg.roomid, req.msg.uid, moon.now())
                     for attempt = 1, 2 do
                         local ok_c, res_c, err_c = pcall(clusterd.call, 3999, "pvpvematchmgr", "PVPVEMatchMgr.ClaimExtractUniqids", {
                             match_id = req.msg.roomid,
                             uid = req.msg.uid,
                             uniqids = candidate_uqs,
+                            claim_token = claim_token,
                         })
                         if ok_c and type(res_c) == "table" then
                             claim_res = res_c
@@ -926,11 +928,13 @@ function DsNode.PBDsNotifyPlayEndReqCmd(req)
                             end
                         end
                         local claim_res = nil
+                        local claim_token = string.format("playend_%d_%d_%d", req.msg.roomid, uid, moon.now())
                         for attempt = 1, 2 do
                             local ok_c, res_c, err_c = pcall(clusterd.call, 3999, "pvpvematchmgr", "PVPVEMatchMgr.ClaimExtractUniqids", {
                                 match_id = req.msg.roomid,
                                 uid = uid,
                                 uniqids = candidate_uqs,
+                                claim_token = claim_token,
                             })
                             if ok_c and type(res_c) == "table" then
                                 claim_res = res_c
@@ -1224,11 +1228,13 @@ function DsNode.PBDsNotifyRemainItemsReqCmd(req)
                 end
             end
             local claim_res = nil
+            local claim_token = string.format("remain_%d_%d_%d", req.msg.roomid, req.msg.belong_uid, moon.now())
             for attempt = 1, 2 do
                 local ok_c, res_c, err_c = pcall(clusterd.call, 3999, "pvpvematchmgr", "PVPVEMatchMgr.ClaimExtractUniqids", {
                     match_id = req.msg.roomid,
                     uid = req.msg.belong_uid,
                     uniqids = ret_uqs,
+                    claim_token = claim_token,
                 })
                 if ok_c and type(res_c) == "table" then
                     claim_res = res_c
