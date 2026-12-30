@@ -1263,6 +1263,7 @@ function GuildProxy.PBGuildBatchAnswerApplyReqCmd(req)
 end
 
 function GuildProxy.PBGuildClaimWeekChestReqCmd(req)
+    return with_guild_op_lock("claim_week_chest", "PBGuildClaimWeekChestRspCmd", req, function()
     check_resets()
     local attr = get_user_attr()
     if (attr.guild_id or 0) == 0 then
@@ -1317,6 +1318,7 @@ function GuildProxy.PBGuildClaimWeekChestReqCmd(req)
         code = ErrorCode.None,
         new_mask = guild_ext.week_chest_mask,
     }, req)
+    end)
 end
 
 function GuildProxy.PBGuildModifyNoticeReqCmd(req)
@@ -1550,6 +1552,7 @@ function GuildProxy.OnGuildMissionProgress(cond_id, add_val, params)
 end
 
 function GuildProxy.PBGuildRerollMissionReqCmd(req)
+    return with_guild_op_lock("reroll_mission", "PBGuildRerollMissionRspCmd", req, function()
     check_resets()
     local slot_idx = (req.msg.slot_index or 0) + 1 -- proto 0..2 -> lua 1..3
     local free_limit = GuildDef.GetBaseConst("DailyMissionFreeReroll", 1)
@@ -1587,6 +1590,7 @@ function GuildProxy.PBGuildRerollMissionReqCmd(req)
         new_item = new_item,
         used_reroll = guild_ext.daily_reroll_used,
     }, req)
+    end)
 end
 
 function GuildProxy.PBGuildClaimMissionReqCmd(req)
