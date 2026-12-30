@@ -447,8 +447,6 @@ local function ensure_ext_tables()
     if not guild_ext then
         guild_ext = GuildDef.newPBUserGuildExtDB(context.uid)
     end
-    guild_ext.skill_data = guild_ext.skill_data or { skill_levels = {} }
-    guild_ext.skill_data.skill_levels = guild_ext.skill_data.skill_levels or {}
     guild_ext.invites = guild_ext.invites or {}
     guild_ext.daily_missions = guild_ext.daily_missions or {}
     guild_ext.shop_daily_buy = guild_ext.shop_daily_buy or {}

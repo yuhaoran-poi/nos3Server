@@ -610,7 +610,6 @@ local defaultPBGuildRecordDB = {
 
 local defaultPBUserGuildExtDB = {
     uid = 0,
-    skill_data = { skill_levels = {} },
     last_daily_reset_ts = 0,
     donate_mat_cnt = 0,
     donate_coin_cnt = 0,
