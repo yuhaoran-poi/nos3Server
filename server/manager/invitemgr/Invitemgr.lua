@@ -547,7 +547,7 @@ function Invitemgr.RemoveInvitee(inviter_uid, invitee_uid)
     if not st then
         return ErrorCode.ServerInternalError, "存储服务繁忙，请稍后重试", nil
     end
-    local today_key = os.date("%Y%m%d", moon.time())
+    local today_key = os.date("!%Y%m%d", moon.time() + 8 * 3600)
     local DAILY_REMOVE_LIMIT = 5
     local rm_cnt = (st.claimed["_meta_rm_day"] == today_key) and (tonumber(st.claimed["_meta_rm_cnt"]) or 0) or 0
     if rm_cnt >= DAILY_REMOVE_LIMIT then
