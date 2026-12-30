@@ -702,12 +702,16 @@ function Invitemgr.TryClaimReward(uid, my_level, msg)
         ops.cost_score = cost
         ops.add_box_cnt = 1
 
-    -- 2. 一键领取(按配置顺序与受邀人UID确定性排序，同时涵盖满档大奖 type=4 与好友等级达标 type=2)
+    -- 2. 一键领取(按配置顺序与受邀人UID确定性排序，涵盖全部 4 类奖励：满档4 / 累计1 / 成长3 / 好友等级达标2)
     elseif msg.claim_all_tiers == 1 then
-        local grand_cfgs, tier_cfgs = {}, {}
+        local grand_cfgs, count_cfgs, growth_cfgs, tier_cfgs = {}, {}, {}, {}
         for rid, rcfg in pairs(GameCfg.InviteRewardConfig or {}) do
             if rcfg.reward_type == 4 then
                 table.insert(grand_cfgs, { id = rid, cfg = rcfg })
+            elseif rcfg.reward_type == 1 then
+                table.insert(count_cfgs, { id = rid, cfg = rcfg })
+            elseif rcfg.reward_type == 3 then
+                table.insert(growth_cfgs, { id = rid, cfg = rcfg })
             elseif rcfg.reward_type == 2 then
                 table.insert(tier_cfgs, { id = rid, cfg = rcfg })
             end
@@ -719,6 +723,8 @@ function Invitemgr.TryClaimReward(uid, my_level, msg)
             return a.id < b.id
         end
         table.sort(grand_cfgs, sort_by_order)
+        table.sort(count_cfgs, sort_by_order)
+        table.sort(growth_cfgs, sort_by_order)
         table.sort(tier_cfgs, sort_by_order)
 
         -- 2a. 满档大奖(type=4)
@@ -730,7 +736,27 @@ function Invitemgr.TryClaimReward(uid, my_level, msg)
                 merge_item_map(unique_rewards, rcfg.unique_rewards)
             end
         end
-        -- 2b. 好友等级达标(type=2)
+        -- 2b. 累计邀请人数(type=1)
+        for _, entry in ipairs(count_cfgs) do
+            local rid, rcfg = entry.id, entry.cfg
+            if (st.total_bound_history or 0) >= (rcfg.target_value or 0) and not is_claimed(rid, 0) then
+                table.insert(ops.keys, { reward_id = rid, target_uid = 0 })
+                merge_item_map(normal_rewards, rcfg.rewards)
+                merge_item_map(unique_rewards, rcfg.unique_rewards)
+            end
+        end
+        -- 2c. 受邀新玩家成长档(type=3)
+        if my_rel and (my_rel.inviter_uid or 0) > 0 then
+            for _, entry in ipairs(growth_cfgs) do
+                local rid, rcfg = entry.id, entry.cfg
+                if (my_level or 1) >= (rcfg.target_value or 0) and not is_claimed(rid, 0) then
+                    table.insert(ops.keys, { reward_id = rid, target_uid = 0 })
+                    merge_item_map(normal_rewards, rcfg.rewards)
+                    merge_item_map(unique_rewards, rcfg.unique_rewards)
+                end
+            end
+        end
+        -- 2d. 好友等级达标(type=2)
         local sorted_invitees = {}
         for invitee_uid, _ in pairs(active_list) do
             table.insert(sorted_invitees, invitee_uid)
