@@ -61,7 +61,7 @@ end
 
 local function save_escrow(match_id, escrow_data)
     local payload = json.encode(escrow_data)
-    return redis_call("SET", escrow_key(match_id), payload)
+    return redis_call("SET", escrow_key(match_id), payload, "EX", 86400)
 end
 
 local function delete_escrow(match_id)
@@ -801,7 +801,7 @@ local function launch_match_countdown_3s(pool_id, squads, audit_hits)
         end
 
         -- 仅当显式开启本地离线假 DS 开关 (MOCK_LOCAL_DS == true) 时下发 127.0.0.1；
-        -- TEST_MODE == true 仅用于跳过开放时段(19:00~22:50)校验，仍走真实 Agones DS 分配
+        -- TEST_MODE == true 仅用于跳过开放时段校验，仍走真实 Agones DS 分配
         if serverconf.MOCK_LOCAL_DS == true then
             local test_port = math.random(12000, 19999)
             match.ds_address = "127.0.0.1-" .. tostring(test_port)
@@ -925,7 +925,7 @@ function PVPVEMatchMgr.EnqueueTicket(req)
     local now = moon.time()
     local _, allow_enqueue = PvpveLogic.IsInOpenWindow(now, serverconf.TEST_MODE == true)
     if not allow_enqueue then
-        return { code = ErrorCode.PvpveNotInOpenWindow, error = "不在开放匹配时段（19:00~22:50）" }
+        return { code = ErrorCode.PvpveNotInOpenWindow, error = "不在开放匹配时段（" .. PvpveLogic.FormatOpenWindowText() .. "）" }
     end
     if (table.size(context.active_matches) + (context.pending_match_cnt or 0)) >= context.runtime_cfg.pvpve_max_concurrent_matches then
         return { code = ErrorCode.PvpveConcurrencyLimit, error = "当前并发对局已达上限" }
@@ -1019,6 +1019,8 @@ function PVPVEMatchMgr.CancelTicket(req)
         return { code = ErrorCode.PvpveCountdownLocked, error = "成局3秒倒计时中，不可取消" }
     end
     remove_ticket_from_pool(tk)
+    moon.info(string.format("PVPVEMatchMgr.CancelTicket uid=%d req_roomid=%d tk_roomid=%d",
+        uid, tonumber(req.roomid) or 0, tonumber(tk.roomid) or 0))
     release_lobby_room(tk.roomid, "player_cancel_match", true)
     sync_ticket_state(tk, 0, 0, 0, 0, "player_cancel", "")
     return { code = ErrorCode.None, error = "" }
@@ -1219,13 +1221,21 @@ function PVPVEMatchMgr.PlayEnd(msg)
             end
         end
     else
+        -- Mark all escrow entries settled on normal match completion so release_match_resources deletes Redis escrow key
+        if m.escrow and m.escrow.entries then
+            for _, e in pairs(m.escrow.entries) do
+                if e and e.paid and not e.refunded then
+                    e.settled = true
+                end
+            end
+        end
         -- Defensive anti-dup check if PlayEnd carries uniqids
         if msg.uniqids and type(msg.uniqids) == "table" then
             for _, entry in ipairs(msg.uniqids) do
                 if type(entry) == "table" and entry.uniqid then
                     local key = tostring(entry.uniqid)
                     local prev_owner = m.uniqid_custody[key]
-                    if prev_owner and prev_owner ~= entry.uid then
+                    if prev_owner ~= nil then
                         moon.error(string.format("[AntiCheat][PVPVE_UNIQID_DUP_END] match=%d uniqid=%s prev=%d cur=%d",
                             mid, key, prev_owner, tonumber(entry.uid) or 0))
                     else
@@ -1373,7 +1383,7 @@ function PVPVEMatchMgr.ClaimExtractUniqids(req)
     for _, uq in ipairs(uniqids) do
         local key = tostring(uq)
         local prev_owner = custody_tbl[key]
-        if prev_owner and prev_owner ~= uid then
+        if prev_owner ~= nil then
             moon.error(string.format("[AntiCheat][PVPVE_UNIQID_DUP_BLOCKED] match=%d uniqid=%s prev=%d cur=%d",
                 mid, key, prev_owner, uid))
             rejected[key] = true

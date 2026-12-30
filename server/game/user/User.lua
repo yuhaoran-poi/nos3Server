@@ -4324,7 +4324,7 @@ function User.PBUseItemReqCmd(req)
                 }, req.msg_context.stub_id)
             end
             use_item_role_config_id = applied_role_config_id or 0
-        elseif item_cfg.use_type == 10 then
+        elseif item_cfg.use_type == 10 and (tonumber(item_cfg.buff_type) or 0) > 0 and (tonumber(item_cfg.buff_count) or 0) > 0 then
             -- [PVPVE] 乾坤匣体验卡: buff_type=目标档位(1=典藏25斤,2=镇魂45斤), buff_count=单张体验天数
             local per_days = tonumber(item_cfg.buff_count) or 1
             local target_tier = tonumber(item_cfg.buff_type) or 1

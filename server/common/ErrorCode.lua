@@ -846,7 +846,7 @@ local ErrorCode = {
     --诡域争锋(PVPVE)相关错误码(2701..2715)
     --- 诡域争锋玩法暂未开启或处于熔断维护中
     PvpveClosed = 2701,
-    --- 当前不在开放时段内（每日 19:00~23:00，22:50 停止匹配）
+    --- 当前不在开放时段内（按 CommonConfig 动态配置，测试期默认全天开放）
     PvpveNotInOpenWindow = 2702,
     --- 小队人数超限（诡域争锋最多 3 人）
     PvpveSquadTooLarge = 2703,
@@ -858,17 +858,17 @@ local ErrorCode = {
     PvpveNotInQueue = 2706,
     --- 当前已进入成局3秒不可取消倒计时
     PvpveCountdownLocked = 2707,
-    --- 穿戴装备品质不符合当前场次要求（普通场限白/蓝/紫，高级场限金/红/粉）
+    --- [DEPRECATED] 历史价值门槛错误码（已改为纯品质分池，保留编号防错位）
     PvpveEquipValueInvalid = 2708,
-    --- 穿戴装备单件品质超出当前场次上限
+    --- 装备品质不符合当前场次要求（含未穿戴或低于/高于限制）
     PvpveEquipQualityInvalid = 2709,
     --- 穿戴装备存在耐久为0的破损装备，请先修复后再入场
     PvpveEquipDurabilityLow = 2710,
-    --- 道具栏物品品质不符合当前场次要求，请调整后再入场
+    --- [DEPRECATED] 历史价值门槛错误码（已改为纯品质分池，保留编号防错位）
     PvpveBagValueInvalid = 2711,
     --- 道具栏单件品质超出当前场次上限
     PvpveBagQualityInvalid = 2712,
-    --- 门票灵币不足（普通100万/高级500万）
+    --- 门票灵币不足（动态读取 GameChapter 门票配置）
     PvpveTicketNotEnough = 2713,
     --- 账户等级未达到当前场次要求
     PvpveLevelNotEnough = 2714,

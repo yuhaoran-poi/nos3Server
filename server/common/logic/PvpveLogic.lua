@@ -28,14 +28,9 @@ PvpveLogic.RULE_CFG = {
         difficulty = 1,
         entry_fee = 1000000,        -- 100万灵币/人
         player_lv_exp = 24061,      -- 首测Lv.30（正式35445/Lv.40）
-        equip_val_min = 0,
-        equip_val_max = 0,
         equip_min_quality = 2,      -- type2>=2 (白，仅允许白/蓝/紫)
         equip_max_quality = 4,      -- type2<=4 (紫)
-        bag_val_min = 0,
-        bag_val_max = 0,
         bag_max_quality = 7,        -- 道具栏不卡品质
-        min_durability_pct = 0,     -- 0=无需满耐久，但强制禁止 0 耐久入场
         score_mult = 1.0,
         kill_rank_weight = 1.0,
         heaven_soft_cap = 35,       -- 天阶及以上普通场单局加分软封顶 +35（不倒扣，鼓励冲榜去高级场 1.4x）
@@ -52,14 +47,9 @@ PvpveLogic.RULE_CFG = {
         difficulty = 2,
         entry_fee = 5000000,        -- 500万灵币/人
         player_lv_exp = 108323,     -- Lv.70
-        equip_val_min = 0,
-        equip_val_max = 0,          -- 0=上限不限
         equip_min_quality = 5,      -- type2>=5 (金，仅允许金/红/粉)
         equip_max_quality = 7,      -- type2<=7 (粉)
-        bag_val_min = 0,
-        bag_val_max = 0,            -- 0=上限不限
         bag_max_quality = 7,
-        min_durability_pct = 0,     -- 0=无需满耐久，但强制禁止 0 耐久入场
         score_mult = 1.4,
         kill_rank_weight = 1.5,
         heaven_soft_cap = 0,
@@ -72,7 +62,7 @@ PvpveLogic.RULE_CFG = {
     },
 }
 
--- 乾坤匣默认档位兜底（与 SafeBoxExpansion.xlsx 完全一致：10 / 25 / 45 斤）
+-- 乾坤匣默认档位兜底（与 SafeBoxExpansion.xlsx 完全一致：10 / 25 / 45 斤；icon_id 为预留字段，UI 当前未展示档位图标）
 PvpveLogic.SAFEBOX_TIERS_DEFAULT = {
     [0] = { id = 1, tier = 0, tier_name = "基础乾坤匣", max_weight = 100000, unlock_type = 0, duration_days = 0,  cost = {},          icon_id = 1120001 },
     [1] = { id = 2, tier = 1, tier_name = "典藏乾坤匣", max_weight = 250000, unlock_type = 1, duration_days = 30, cost = { [2] = 300 }, icon_id = 1120002 },
@@ -121,7 +111,6 @@ function PvpveLogic.LoadFromGameCfg(game_cfg)
         end
     end
 
-    local min_dur = cc_val("PVPVE_MinDurabilityPct", 0)
     local newbie_max = cc_val("PVPVE_NewbieMaxMatches", 5)
     local adv_split = cc_val("PVPVE_AdvGearSoftSplit", 50000000)
 
@@ -145,14 +134,9 @@ function PvpveLogic.LoadFromGameCfg(game_cfg)
         local key = string.format("%d_%d", PvpveLogic.CHAPTER_ID, diff)
         local cfg = PvpveLogic.RULE_CFG[key]
         if cfg then
-            cfg.equip_val_min = cc_val("PVPVE_EquipValMin_" .. diff, cfg.equip_val_min)
-            cfg.equip_val_max = cc_val("PVPVE_EquipValMax_" .. diff, cfg.equip_val_max)
             cfg.equip_min_quality = cc_val("PVPVE_EquipMinQuality_" .. diff, cfg.equip_min_quality)
             cfg.equip_max_quality = cc_val("PVPVE_EquipMaxQuality_" .. diff, cfg.equip_max_quality)
-            cfg.bag_val_min = cc_val("PVPVE_BagValMin_" .. diff, cfg.bag_val_min)
-            cfg.bag_val_max = cc_val("PVPVE_BagValMax_" .. diff, cfg.bag_val_max)
             cfg.bag_max_quality = cc_val("PVPVE_BagMaxQuality_" .. diff, cfg.bag_max_quality)
-            cfg.min_durability_pct = min_dur
             cfg.score_mult = cc_val("PVPVE_ScoreMultPct_" .. diff, math.floor(cfg.score_mult * 100 + 0.5)) / 100.0
             cfg.booty_t1 = cc_val("PVPVE_BootyT1_" .. diff, cfg.booty_t1)
             cfg.booty_t2 = cc_val("PVPVE_BootyT2_" .. diff, cfg.booty_t2)
@@ -246,6 +230,18 @@ function PvpveLogic.IsInOpenWindow(now_ts, ignore_window)
     return is_open, allow_enqueue, allow_grace, next_open_ts, stop_match_ts
 end
 
+-- 动态格式化当前开放时段文本（与 CommonConfig 同步）
+function PvpveLogic.FormatOpenWindowText()
+    local open_h = tonumber(PvpveLogic.OPEN_HOUR) or 0
+    local close_h = tonumber(PvpveLogic.CLOSE_HOUR) or 24
+    local stop_min = tonumber(PvpveLogic.STOP_ENQUEUE_MIN) or (close_h * 60)
+    if open_h <= 0 and close_h >= 24 and stop_min >= 1440 then
+        return "全天开放"
+    end
+    local sh, sm = math.floor(stop_min / 60), stop_min % 60
+    return string.format("%02d:00~%02d:%02d", open_h, sh, sm)
+end
+
 local function read_sell_value(cfg)
     if not cfg then return 0 end
     if cfg.pvp_entry_value and cfg.pvp_entry_value > 0 then
@@ -319,15 +315,14 @@ function PvpveLogic.CalcItemEntryValue(item_data, item_cfg, uniq_cfg, is_equippe
     return base_val * count, quality, dur_pct, false, is_damaged, is_zero_dur
 end
 
--- 双栏独立战备校验
--- 返回: ok, err_key, err_msg, equip_val, bag_val
+-- 双栏独立战备校验（纯品质池 + 禁止 0 耐久装备）
+-- 返回: ok, err_key, err_msg, equip_val
 function PvpveLogic.ValidateLoadout(equip_items, bag_items, rule_cfg, game_cfg)
     local item_tbl = (game_cfg and game_cfg.Item) or {}
     local uniq_tbl = (game_cfg and game_cfg.UniqueItem) or {}
 
     local min_q = rule_cfg.equip_min_quality or 2
     local max_q = rule_cfg.equip_max_quality or 7
-    local min_dur_pct = rule_cfg.min_durability_pct or 0
     local equip_count = 0
     local equip_val = 0
     for _, item_data in pairs(equip_items or {}) do
@@ -335,22 +330,17 @@ function PvpveLogic.ValidateLoadout(equip_items, bag_items, rule_cfg, game_cfg)
         local cid = (cinfo and rawget(cinfo, "config_id")) or rawget(item_data, "config_id") or 0
         if cid > 0 then
             equip_count = equip_count + 1
-            local val, quality, dur_pct, _, is_damaged, is_zero_dur = PvpveLogic.CalcItemEntryValue(item_data, item_tbl[cid], uniq_tbl[cid], true)
+            local val, quality, _, _, _, is_zero_dur = PvpveLogic.CalcItemEntryValue(item_data, item_tbl[cid], uniq_tbl[cid], true)
             if quality < min_q or quality > max_q then
                 local tip = (min_q == 2 and max_q == 4)
                     and "普通场仅允许穿戴白/蓝/紫品质装备"
                     or ((min_q == 5 and max_q == 7)
                         and "高级场仅允许穿戴金/红/粉品质装备"
                         or string.format("穿戴装备品质不符合要求(%d不在%d~%d内)", quality, min_q, max_q))
-                return false, "PvpveEquipQualityInvalid", tip, equip_val, 0
+                return false, "PvpveEquipQualityInvalid", tip, equip_val
             end
             if is_zero_dur then
-                return false, "PvpveEquipDurabilityLow", "穿戴装备耐久已耗尽，请先维修后再准备入场", equip_val, 0
-            end
-            if min_dur_pct >= 100 and is_damaged then
-                return false, "PvpveEquipDurabilityLow", "穿戴装备耐久未满，请先维修后再准备入场", equip_val, 0
-            elseif min_dur_pct > 0 and dur_pct < min_dur_pct then
-                return false, "PvpveEquipDurabilityLow", string.format("穿戴装备耐久低于%d%%(当前%.0f%%)", min_dur_pct, dur_pct), equip_val, 0
+                return false, "PvpveEquipDurabilityLow", "穿戴装备耐久已耗尽，请先维修后再准备入场", equip_val
             end
             equip_val = equip_val + val
         end
@@ -358,37 +348,21 @@ function PvpveLogic.ValidateLoadout(equip_items, bag_items, rule_cfg, game_cfg)
 
     if equip_count == 0 then
         local tip = (min_q == 5) and "高级场请先穿戴金/红/粉品质装备" or "请先穿戴符合场次品质要求的装备"
-        return false, "PvpveEquipQualityInvalid", tip, equip_val, 0
+        return false, "PvpveEquipQualityInvalid", tip, equip_val
     end
 
-    if (rule_cfg.equip_val_min or 0) > 0 and equip_val < rule_cfg.equip_val_min then
-        return false, "PvpveEquipValueInvalid", "穿戴装备总价值不足门槛", equip_val, 0
-    end
-    if (rule_cfg.equip_val_max or 0) > 0 and equip_val > rule_cfg.equip_val_max then
-        return false, "PvpveEquipValueInvalid", "穿戴装备总价值超出上限", equip_val, 0
-    end
-
-    local bag_val = 0
     for _, item_data in pairs(bag_items or {}) do
         local cinfo = rawget(item_data, "common_info")
         local cid = (cinfo and rawget(cinfo, "config_id")) or rawget(item_data, "config_id") or 0
         if cid > 0 then
-            local val, quality = PvpveLogic.CalcItemEntryValue(item_data, item_tbl[cid], uniq_tbl[cid], false)
+            local _, quality = PvpveLogic.CalcItemEntryValue(item_data, item_tbl[cid], uniq_tbl[cid], false)
             if quality > (rule_cfg.bag_max_quality or 7) then
-                return false, "PvpveBagQualityInvalid", string.format("道具栏物品品质超出上限(%d>%d)", quality, rule_cfg.bag_max_quality), equip_val, bag_val
+                return false, "PvpveBagQualityInvalid", string.format("道具栏物品品质超出上限(%d>%d)", quality, rule_cfg.bag_max_quality), equip_val
             end
-            bag_val = bag_val + val
         end
     end
 
-    if (rule_cfg.bag_val_min or 0) > 0 and bag_val < rule_cfg.bag_val_min then
-        return false, "PvpveBagValueInvalid", "道具栏总价值不足门槛", equip_val, bag_val
-    end
-    if (rule_cfg.bag_val_max or 0) > 0 and bag_val > rule_cfg.bag_val_max then
-        return false, "PvpveBagValueInvalid", "道具栏总价值超出上限", equip_val, bag_val
-    end
-
-    return true, "None", "", equip_val, bag_val
+    return true, "None", "", equip_val
 end
 
 -- 防炸鱼小队 MMR: 0.65 * max + 0.35 * avg
@@ -848,7 +822,7 @@ function PvpveLogic.ComputeGradeDelta(cur_score, settle_info, rank_level_cfgs)
 end
 
 -- 乾坤匣（安全箱）三档负重判定（优先读 SafeBoxExpansion.xlsx：10 / 25 / 45 斤）
-function PvpveLogic.ResolveSafeBoxMaxWeight(attr_override, active_tier_or_paid, grade_score)
+function PvpveLogic.ResolveSafeBoxMaxWeight(attr_override, active_tier_or_paid)
     local ov = tonumber(attr_override) or 0
     if ov > 0 then
         return math.floor(ov)

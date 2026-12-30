@@ -30,7 +30,7 @@ end
 function PvpveMatch.Start()
 end
 
--- 收集玩家当前穿戴装备与道具栏物品供双栏价值/耐久校验（读取真实 Role.lua / UserModel.GetRoles 字段）
+-- 收集玩家当前穿戴装备与道具栏物品供纯品质池/非0耐久校验（读取真实 Role.lua / UserModel.GetRoles 字段）
 local function collect_loadout_items()
     local equip_items = {}
     local bag_items = {}
@@ -154,7 +154,7 @@ local function resolve_safebox_state(now_ts)
         attr.safebox_active_tier = 0
         dirty = true
     end
-    -- 自动校验到期：若当前激活档位已过期，自动回退 T0（不删物品，进入超重只读态）
+    -- 自动校验到期：若当前激活档位已过期，自动回退 T0（局外乾坤匣出局即清空，无超重残留）
     if active_tier > 0 then
         local exp = tonumber(expire_map[active_tier]) or 0
         if exp <= now then
@@ -196,15 +196,6 @@ end
 local function get_safebox_max_weight()
     local _, max_w = resolve_safebox_state(moon.time())
     return max_w
-end
-
-function PvpveMatch.GetSafeBoxBag()
-    local attr = ensure_safebox_attr()
-    if not attr then
-        return { bag_item_type = 0, capacity = 999, grid_id = 0, items = {}, item_lock = {}, uniq_item_lock = {} }
-    end
-    resolve_safebox_state(moon.time())
-    return attr.safebox_bag
 end
 
 function PvpveMatch.ClearSafeBoxBagAfterSettle()
@@ -254,11 +245,6 @@ function PvpveMatch.GMSetSafeboxTier(tier, days)
     moon.info(string.format("GMSetSafeboxTier uid=%d tier=%d days=%d expire_ts=%d",
         context.uid, tier, days, expire_ts))
     return { ok = true, tier = tier, expire_ts = expire_ts }
-end
-
-function PvpveMatch.SyncSafeBoxBagFromSettle(_safebox_bag)
-    -- 兼容旧调用：乾坤匣物品已在 Room.GameSettle 并入仓库/邮件，此处统一清空防重复发放
-    return PvpveMatch.ClearSafeBoxBagAfterSettle()
 end
 
 local function get_coin1_balance()
@@ -455,7 +441,7 @@ function PvpveMatch.PBPvpveStartMatchReqCmd(req)
 
     local _, allow_enqueue = PvpveLogic.IsInOpenWindow(moon.time(), serverconf.TEST_MODE == true)
     if not allow_enqueue then
-        return finish_start_fail(ErrorCode.PvpveNotInOpenWindow, "不在开放匹配时段（19:00~22:50）", false)
+        return finish_start_fail(ErrorCode.PvpveNotInOpenWindow, "不在开放匹配时段（" .. PvpveLogic.FormatOpenWindowText() .. "）", false)
     end
 
     -- 原子校验战备并立刻锁装，防止 roommgr yield 期间偷换装备/0耐久装备绕过
@@ -580,9 +566,11 @@ function PvpveMatch.PBPvpveStartMatchReqCmd(req)
 end
 
 function PvpveMatch.PBPvpveCancelMatchReqCmd(req)
+    local msg = req.msg or {}
+    local req_roomid = (msg.roomid and msg.roomid > 0) and msg.roomid or (context.roomid or 0)
     local res, err = clusterd.call(3999, "pvpvematchmgr", "PVPVEMatchMgr.CancelTicket", {
         uid = context.uid,
-        roomid = context.roomid or 0,
+        roomid = req_roomid,
     })
     if err or not res then
         return context.S2C(context.net_id, CmdCode.PBPvpveCancelMatchRspCmd, {
@@ -797,14 +785,39 @@ function PvpveMatch.EscrowRefundTicket(match_id, fee, reason)
         return { ok = true }
     end
     local locked_ok, inner_res = run_with_econ_lock(function()
+        local mid_key = math.tointeger(match_id) or 0
+        if mid_key > 0 then
+            context.pvpve_refunded_matches = context.pvpve_refunded_matches or {}
+            if context.pvpve_refunded_matches[mid_key] then
+                moon.warn(string.format("[PVPVE] EscrowRefundTicket skipped duplicate (mem) uid=%d match=%d reason=%s",
+                    context.uid, mid_key, tostring(reason)))
+                return { ok = true, duplicate = true }
+            end
+            if context.addr_db_redis and context.addr_db_redis ~= 0 then
+                local rkey = string.format("pvpve:refunded:%d:%d", context.uid, mid_key)
+                local r_ok, r_res = pcall(redisd.call, context.addr_db_redis, "SET", rkey, "1", "NX", "EX", 604800)
+                if r_ok and r_res == nil then
+                    context.pvpve_refunded_matches[mid_key] = true
+                    moon.warn(string.format("[PVPVE] EscrowRefundTicket skipped duplicate (redis) uid=%d match=%d reason=%s",
+                        context.uid, mid_key, tostring(reason)))
+                    return { ok = true, duplicate = true }
+                end
+            end
+        end
         local bag_change_log = {}
         local deal_coins = { [1] = { coin_id = 1, coin_count = fee } }
         local err = scripts.Bag.DealCoins(deal_coins, bag_change_log)
         if err ~= ErrorCode.None then
             scripts.Bag.RollBackWithChange(bag_change_log)
+            if mid_key > 0 and context.addr_db_redis and context.addr_db_redis ~= 0 then
+                pcall(redisd.call, context.addr_db_redis, "DEL", string.format("pvpve:refunded:%d:%d", context.uid, mid_key))
+            end
             moon.error(string.format("[PVPVE] EscrowRefundTicket fail uid=%d match=%d fee=%d reason=%s",
                 context.uid, match_id, fee, tostring(reason)))
             return { ok = false }
+        end
+        if mid_key > 0 then
+            context.pvpve_refunded_matches[mid_key] = true
         end
         scripts.Bag.SaveAndLog(bag_change_log, ItemDef.ChangeReason.PvpveRefund or 99)
         moon.warn(string.format("[PVPVE] EscrowRefundTicket ok uid=%d match=%d fee=%d reason=%s",
@@ -837,7 +850,10 @@ function PvpveMatch.OnPvpveMatchStateSync(sync_msg)
             -- Never let a stale match_id > 0 sync clear a newly started queue (where context.match_id is nil and state wasn't locked).
             local is_matching_end = (sync_mid > 0 and context.match_id == sync_mid)
                 or (sync_mid == 0 and not context.match_id)
-                or (sync_mid > 0 and context.match_id == nil and (context.pvpve_in_queue or context.pvpve_locked))
+            if not is_matching_end and sync_mid > 0 and context.match_id ~= sync_mid then
+                moon.warn(string.format("[PVPVE] Ignored stale match state sync uid=%d sync_mid=%d cur_mid=%s in_queue=%s",
+                    context.uid, sync_mid, tostring(context.match_id), tostring(context.pvpve_in_queue)))
+            end
             if is_matching_end then
                 local was_in_match = (context.match_id ~= nil)
                 context.match_id = nil
@@ -907,15 +923,6 @@ local function reply_safebox_op(req, code, err_msg, op_type)
     }, req.msg_context.stub_id)
 end
 
-local function find_free_safebox_pos(sb_bag)
-    local items = (sb_bag and sb_bag.items) or {}
-    local pos = 1
-    while items[pos] ~= nil do
-        pos = pos + 1
-    end
-    return pos
-end
-
 function PvpveMatch.PBPvpveSafeBoxOpReqCmd(req)
     local msg = req.msg or {}
     local op_type = math.tointeger(msg.op_type) or 0
@@ -934,87 +941,12 @@ function PvpveMatch.PBPvpveSafeBoxOpReqCmd(req)
         end
         local sb_bag = attr.safebox_bag
 
-        if op_type == 1 then
-            -- 规则对齐：仓库物品严禁放回乾坤匣（仅限局内放入，出局自动归入仓库）
-            return { code = ErrorCode.ParamInvalid, msg = "仓库物品不可放入乾坤匣（仅限局内放入，出局自动归入仓库）" }
-
-        elseif op_type == 2 then
-            -- 单格取出回仓库
-            local sb_pos = math.tointeger(msg.src_pos) or 0
-            local sb_item = sb_bag.items[sb_pos]
-            if not sb_item or not sb_item.common_info or (sb_item.common_info.config_id or 0) <= 0 then
-                return { code = ErrorCode.ParamInvalid, msg = "乾坤匣内无此物品" }
-            end
-            local max_cnt = math.floor(sb_item.common_info.item_count or 0)
-            local req_cnt = math.tointeger(msg.count) or 0
-            local take_cnt = (req_cnt > 0 and req_cnt < max_cnt) and req_cnt or max_cnt
-            local cid = sb_item.common_info.config_id
-            local is_uniq = ((sb_item.common_info.uniqid or 0) > 0)
-            local copy_it = table.copy(sb_item)
-            copy_it.common_info.item_count = take_cnt
-            local stack_items = is_uniq and {} or { [cid] = copy_it }
-            local unstack_items = is_uniq and { copy_it } or {}
-            local err_empty = scripts.Bag.CheckEmptyEnough(BagDef.BagType.Cangku, is_uniq and {} or { [cid] = { count = take_cnt } }, #unstack_items)
-            if err_empty ~= ErrorCode.None then
-                return { code = err_empty, msg = "仓库空间不足" }
-            end
-            local bag_change_log = {}
-            local err_add = scripts.Bag.AddItems(BagDef.BagType.Cangku, stack_items, unstack_items, bag_change_log)
-            if err_add ~= ErrorCode.None then
-                scripts.Bag.RollBackWithChange(bag_change_log)
-                return { code = err_add, msg = "取回仓库失败" }
-            end
-            if take_cnt >= max_cnt then
-                sb_bag.items[sb_pos] = nil
-            else
-                sb_item.common_info.item_count = max_cnt - take_cnt
-            end
-            scripts.Bag.SaveAndLog(bag_change_log, ItemDef.ChangeReason.PvpveSafeBoxTake or 100)
-            mark_user_attr_dirty()
-            return { code = ErrorCode.None, msg = "" }
-
-        elseif op_type == 3 then
-            -- 全部取回仓库（逐件原子，仓库满则停）
-            local keys = {}
-            for k, v in pairs(sb_bag.items) do
-                if v and v.common_info and (v.common_info.config_id or 0) > 0 then
-                    table.insert(keys, k)
-                end
-            end
-            table.sort(keys)
-            local bag_change_log = {}
-            local moved_any = false
-            for _, k in ipairs(keys) do
-                local it = sb_bag.items[k]
-                local cid = it.common_info.config_id
-                local cnt = math.floor(it.common_info.item_count or 1)
-                local is_uniq = ((it.common_info.uniqid or 0) > 0)
-                local err_empty = scripts.Bag.CheckEmptyEnough(BagDef.BagType.Cangku, is_uniq and {} or { [cid] = { count = cnt } }, is_uniq and 1 or 0)
-                if err_empty ~= ErrorCode.None then
-                    break
-                end
-                local copy_it = table.copy(it)
-                copy_it.common_info.item_count = cnt
-                local err_add = scripts.Bag.AddItems(
-                    BagDef.BagType.Cangku,
-                    is_uniq and {} or { [cid] = copy_it },
-                    is_uniq and { copy_it } or {},
-                    bag_change_log
-                )
-                if err_add ~= ErrorCode.None then
-                    break
-                end
-                sb_bag.items[k] = nil
-                moved_any = true
-            end
-            if moved_any then
-                scripts.Bag.SaveAndLog(bag_change_log, ItemDef.ChangeReason.PvpveSafeBoxTake or 100)
-                mark_user_attr_dirty()
-            end
-            return { code = ErrorCode.None, msg = "" }
+        if op_type == 1 or op_type == 2 or op_type == 3 then
+            -- [DEPRECATED] 局外乾坤匣已改为纯档位管理（物品仅限局内放入，出局自动并入仓库/邮件）
+            return { code = ErrorCode.ParamInvalid, msg = "局外乾坤匣不支持存取操作（仅限局内放入，出局自动归入仓库）" }
 
         elseif op_type == 4 then
-            -- 切换启用档位（校验解锁状态 + 降档超重守卫）
+            -- 切换启用档位（校验解锁状态）
             local target = math.tointeger(msg.target_tier) or 0
             if target < 0 or target > 2 then
                 return { code = ErrorCode.ParamInvalid, msg = "无效的乾坤匣档位" }
@@ -1024,10 +956,6 @@ function PvpveMatch.PBPvpveSafeBoxOpReqCmd(req)
                 if exp <= now then
                     return { code = ErrorCode.ParamInvalid, msg = "该档位尚未解锁或已过期" }
                 end
-            end
-            local tcfg = PvpveLogic.GetSafeBoxTierCfg(target)
-            if used_w > ((tcfg and tcfg.max_weight) or 100000) then
-                return { code = ErrorCode.ParamInvalid, msg = "当前匣内负重超出目标档位上限，请先取出部分物品" }
             end
             attr.safebox_active_tier = target
             mark_user_attr_dirty()
@@ -1067,6 +995,9 @@ function PvpveMatch.PBPvpveSafeBoxOpReqCmd(req)
             attr.safebox_expire_ts[target] = math.max(now, old_exp) + days * 86400
             attr.safebox_active_tier = target
             mark_user_attr_dirty()
+            if scripts.UserModel and scripts.UserModel.Save then
+                scripts.UserModel.Save(true)
+            end
             return { code = ErrorCode.None, msg = "" }
         end
         return { code = ErrorCode.ParamInvalid, msg = "未知乾坤匣操作类型" }

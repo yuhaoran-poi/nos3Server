@@ -89,21 +89,21 @@ message PBPvpveSafeBoxInfoRspCmd
     string error                       = 2;
     int32 active_tier                  = 3;
     int32 max_weight                   = 4;
-    int32 used_weight                  = 5;
-    int32 is_overweight_readonly       = 6; // 1=过期/超重只出不进
+    int32 used_weight                  = 5; // [DEPRECATED] 局外匣恒为空，服务端恒返回 0
+    int32 is_overweight_readonly       = 6; // [DEPRECATED] 局外匣恒为空，服务端恒返回 0
     repeated PBPvpveSafeBoxTierInfo tiers = 7;
-    repeated PBItemData items          = 8;
+    repeated PBItemData items          = 8; // [DEPRECATED] 局外匣恒为空，出局自动并入仓库/邮件
 }
 
 // 局外乾坤匣操作
-// op_type: 1=存入(src_bag/src_pos/count), 2=取出(src_pos/count), 3=全部取回仓库, 4=切换启用档位(target_tier), 5=购买/续费档位(target_tier)
+// op_type: 1/2/3=[DEPRECATED]已停用(仅限局内放入/出局归仓), 4=切换启用档位(target_tier), 5=购买/续费档位(target_tier)
 message PBPvpveSafeBoxOpReqCmd
 {
     int64 uid         = 1;
     int32 op_type     = 2;
-    string src_bag    = 3; // "Cangku" / "Consume"
-    int32 src_pos     = 4;
-    int64 count       = 5;
+    string src_bag    = 3; // [DEPRECATED]
+    int32 src_pos     = 4; // [DEPRECATED]
+    int64 count       = 5; // [DEPRECATED]
     int32 target_tier = 6;
 }
 
@@ -114,8 +114,8 @@ message PBPvpveSafeBoxOpRspCmd
     int32 op_type                      = 3;
     int32 active_tier                  = 4;
     int32 max_weight                   = 5;
-    int32 used_weight                  = 6;
-    int32 is_overweight_readonly       = 7;
+    int32 used_weight                  = 6; // [DEPRECATED] 恒返回 0
+    int32 is_overweight_readonly       = 7; // [DEPRECATED] 恒返回 0
     repeated PBPvpveSafeBoxTierInfo tiers = 8;
-    repeated PBItemData items          = 9;
+    repeated PBItemData items          = 9; // [DEPRECATED] 恒为空
 }

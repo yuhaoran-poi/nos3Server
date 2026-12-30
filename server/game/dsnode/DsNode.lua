@@ -664,7 +664,7 @@ function DsNode.PBDsNotifyPlayerExitReqCmd(req)
                     for _, uq in ipairs(candidate_uqs) do
                         local key = tostring(uq)
                         local prev = context.pvpve_claimed_uqs[key]
-                        if prev and prev ~= req.msg.uid then
+                        if prev ~= nil then
                             moon.error(string.format("[AntiCheat][DSNODE_LOCAL_DUP_BLOCKED] room=%d uniqid=%s prev=%d cur=%d",
                                 req.msg.roomid, key, prev, req.msg.uid))
                             rejected_set[key] = true
@@ -807,7 +807,7 @@ function DsNode.PBDsNotifyPlayEndReqCmd(req)
                         for _, uq in ipairs(candidate_uqs) do
                             local key = tostring(uq)
                             local prev = context.pvpve_claimed_uqs[key]
-                            if prev and prev ~= uid then
+                            if prev ~= nil then
                                 moon.error(string.format("[AntiCheat][DSNODE_LOCAL_DUP_BLOCKED] room=%d uniqid=%s prev=%d cur=%d",
                                     req.msg.roomid, key, prev, uid))
                                 rejected_set[key] = true
@@ -1098,7 +1098,7 @@ function DsNode.PBDsNotifyRemainItemsReqCmd(req)
             for _, uq in ipairs(ret_uqs) do
                 local key = tostring(uq)
                 local prev = context.pvpve_claimed_uqs[key]
-                if prev and prev ~= req.msg.belong_uid then
+                if prev ~= nil then
                     moon.error(string.format("[AntiCheat][DSNODE_LOCAL_DUP_BLOCKED] room=%d uniqid=%s prev=%d cur=%d",
                         req.msg.roomid, key, prev, req.msg.belong_uid))
                     rejected_set[key] = true
