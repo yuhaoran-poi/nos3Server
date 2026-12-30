@@ -93,6 +93,9 @@ local function on_entered_room_local(target_roomid)
     local update_user_attr = {}
     update_user_attr[ProtoEnum.UserAttrType.is_online] = UserAttrDef.ONLINE_STATE.IN_ROOM
     scripts.User.SetUserAttr(update_user_attr, true)
+    if scripts.Friend and scripts.Friend.InRoom then
+        scripts.Friend.InRoom()
+    end
 end
 
 -- PVPVE 5001 房间准备态下若玩家变更穿戴装备/方案/出战角色，自动取消准备以防换装绕过准入校验
@@ -291,6 +294,17 @@ function Room.OnRoomInfoSync(sync_msg)
                             tostring(chat_ret and chat_ret.error)))
                     end
                 end
+                if not context.roomid then
+                    local cur_attr = scripts.UserModel and scripts.UserModel.GetUserAttr and scripts.UserModel.GetUserAttr() or nil
+                    if not cur_attr or cur_attr.is_online ~= UserAttrDef.ONLINE_STATE.ONLINE then
+                        local update_user_attr = {}
+                        update_user_attr[ProtoEnum.UserAttrType.is_online] = UserAttrDef.ONLINE_STATE.ONLINE
+                        scripts.User.SetUserAttr(update_user_attr, true)
+                        if scripts.Friend and scripts.Friend.Online then
+                            scripts.Friend.Online()
+                        end
+                    end
+                end
             end
         end
     elseif sync_msg.sync_type == RoomDef.SyncType.PlayerKick
@@ -322,6 +336,9 @@ function Room.OnRoomInfoSync(sync_msg)
                     local update_user_attr = {}
                     update_user_attr[ProtoEnum.UserAttrType.is_online] = UserAttrDef.ONLINE_STATE.ONLINE
                     scripts.User.SetUserAttr(update_user_attr, true)
+                    if scripts.Friend and scripts.Friend.Online then
+                        scripts.Friend.Online()
+                    end
                 end
                 moon.info("OnMemberKick roomid", context.roomid, sync_msg.roomid)
             end
@@ -359,6 +376,9 @@ function Room.OnRoomInfoSync(sync_msg)
                 local update_user_attr = {}
                 update_user_attr[ProtoEnum.UserAttrType.is_online] = UserAttrDef.ONLINE_STATE.ONLINE
                 scripts.User.SetUserAttr(update_user_attr, true)
+                if scripts.Friend and scripts.Friend.Online then
+                    scripts.Friend.Online()
+                end
             end
             moon.info("OnSystemAutoKick roomid", context.roomid, sync_msg.roomid, sync_msg.extra_reason)
         end
@@ -375,6 +395,14 @@ function Room.OnRoomInfoSync(sync_msg)
         end
         moon.info("OnGameStart uid roomid", context.uid, sync_msg.roomid)
         context.lock_item_role = 1
+        local cur_attr = scripts.UserModel and scripts.UserModel.GetUserAttr and scripts.UserModel.GetUserAttr() or nil
+        local was_in_game = cur_attr and cur_attr.is_online == UserAttrDef.ONLINE_STATE.IN_GAME
+        local update_user_attr = {}
+        update_user_attr[ProtoEnum.UserAttrType.is_online] = UserAttrDef.ONLINE_STATE.IN_GAME
+        scripts.User.SetUserAttr(update_user_attr, true)
+        if not was_in_game and scripts.Friend and scripts.Friend.InGame then
+            scripts.Friend.InGame()
+        end
     elseif sync_msg.sync_type == RoomDef.SyncType.GameStartFailed then
         if context.roomid ~= sync_msg.roomid then
             moon.error("OnGameStartFailed ERR uid roomid", context.uid, sync_msg.roomid)
@@ -382,6 +410,15 @@ function Room.OnRoomInfoSync(sync_msg)
         end
         moon.info("OnGameStartFailed uid roomid", context.uid, sync_msg.roomid)
         context.lock_item_role = 0
+        local target_state = context.roomid and UserAttrDef.ONLINE_STATE.IN_ROOM or UserAttrDef.ONLINE_STATE.ONLINE
+        local update_user_attr = {}
+        update_user_attr[ProtoEnum.UserAttrType.is_online] = target_state
+        scripts.User.SetUserAttr(update_user_attr, true)
+        if context.roomid then
+            if scripts.Friend and scripts.Friend.InRoom then scripts.Friend.InRoom() end
+        else
+            if scripts.Friend and scripts.Friend.Online then scripts.Friend.Online() end
+        end
     elseif sync_msg.sync_type == RoomDef.SyncType.GameEnd then
         if context.roomid ~= sync_msg.roomid then
             moon.error("OnGameEnd ERR uid roomid", context.uid, sync_msg.roomid)
@@ -389,6 +426,18 @@ function Room.OnRoomInfoSync(sync_msg)
         end
         moon.info("OnGameEnd uid roomid", context.uid, sync_msg.roomid)
         context.lock_item_role = 0
+        local cur_attr = scripts.UserModel and scripts.UserModel.GetUserAttr and scripts.UserModel.GetUserAttr() or nil
+        if cur_attr and cur_attr.is_online == UserAttrDef.ONLINE_STATE.IN_GAME then
+            local target_state = context.roomid and UserAttrDef.ONLINE_STATE.IN_ROOM or UserAttrDef.ONLINE_STATE.ONLINE
+            local update_user_attr = {}
+            update_user_attr[ProtoEnum.UserAttrType.is_online] = target_state
+            scripts.User.SetUserAttr(update_user_attr, true)
+            if context.roomid then
+                if scripts.Friend and scripts.Friend.InRoom then scripts.Friend.InRoom() end
+            else
+                if scripts.Friend and scripts.Friend.Online then scripts.Friend.Online() end
+            end
+        end
     elseif sync_msg.sync_type == RoomDef.SyncType.PlayerEarlyRetreat then
         if context.roomid ~= sync_msg.roomid then
             moon.error("OnPlayerEarlyRetreat ERR uid roomid", context.uid, sync_msg.roomid)
@@ -613,9 +662,15 @@ function Room.PBExitRoomReqCmd(req)
         end
         -- 同步退出房间状态
         if not context.roomid then
-            local update_user_attr = {}
-            update_user_attr[ProtoEnum.UserAttrType.is_online] = UserAttrDef.ONLINE_STATE.ONLINE
-            scripts.User.SetUserAttr(update_user_attr, true)
+            local cur_attr = scripts.UserModel and scripts.UserModel.GetUserAttr and scripts.UserModel.GetUserAttr() or nil
+            if not cur_attr or cur_attr.is_online ~= UserAttrDef.ONLINE_STATE.ONLINE then
+                local update_user_attr = {}
+                update_user_attr[ProtoEnum.UserAttrType.is_online] = UserAttrDef.ONLINE_STATE.ONLINE
+                scripts.User.SetUserAttr(update_user_attr, true)
+                if scripts.Friend and scripts.Friend.Online then
+                    scripts.Friend.Online()
+                end
+            end
         end
     end
 
@@ -707,6 +762,12 @@ function Room.PBInviteRoomReqCmd(req)
 end
 
 function Room.OnInviteRoomSync(res)
+    local cur_attr = scripts.UserModel and scripts.UserModel.GetUserAttr and scripts.UserModel.GetUserAttr() or nil
+    if context.match_id or (cur_attr and cur_attr.is_online == UserAttrDef.ONLINE_STATE.IN_GAME) then
+        moon.info(string.format("OnInviteRoomSync ignored in-game uid=%d roomid=%s",
+            context.uid or 0, tostring(res and res.roomid)))
+        return
+    end
     context.S2C(context.net_id, CmdCode["PBInviteRoomSyncCmd"], res, 0)
 end
 
@@ -1254,6 +1315,15 @@ end
 function Room.OnEnterDs(res, room_res)
     -- 加入DS广播
     moon.warn("OnEnterDs ", context.net_id, context.uid)
+    local enter_attr = scripts.UserModel and scripts.UserModel.GetUserAttr and scripts.UserModel.GetUserAttr() or nil
+    if not (enter_attr and enter_attr.is_online == UserAttrDef.ONLINE_STATE.IN_GAME) then
+        local update_user_attr = {}
+        update_user_attr[ProtoEnum.UserAttrType.is_online] = UserAttrDef.ONLINE_STATE.IN_GAME
+        scripts.User.SetUserAttr(update_user_attr, true)
+        if scripts.Friend and scripts.Friend.InGame then
+            scripts.Friend.InGame()
+        end
+    end
     context.S2C(context.net_id, CmdCode["PBEnterDsRoomSyncCmd"], res, 0)
 
     -- 快照本局开局时是否存在真实同宗队友（供结算时聚义堂组队协战与同宗组队差事 94 准确核验，避免中途队友先退房丢失）

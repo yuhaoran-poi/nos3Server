@@ -66,6 +66,17 @@ function Friend.Online()
         return
     end
 
+    local user_attr = scripts.UserModel and scripts.UserModel.GetUserAttr and scripts.UserModel.GetUserAttr() or nil
+    local cur_state = user_attr and user_attr.is_online
+    if context.match_id or cur_state == UserAttrDef.ONLINE_STATE.IN_GAME then
+        clusterd.send(3999, "friendmgr", "Friendmgr.FriendInGame", context.uid)
+        return
+    end
+    if context.roomid and cur_state == UserAttrDef.ONLINE_STATE.IN_ROOM then
+        clusterd.send(3999, "friendmgr", "Friendmgr.FriendInRoom", context.uid)
+        return
+    end
+
     clusterd.send(3999, "friendmgr", "Friendmgr.FriendOnline", context.uid)
 end
 
@@ -76,6 +87,15 @@ function Friend.Offline()
     end
 
     clusterd.send(3999, "friendmgr", "Friendmgr.FriendOffline", context.uid)
+end
+
+function Friend.InRoom()
+    local friends = scripts.UserModel.GetFriends()
+    if not friends then
+        return
+    end
+
+    clusterd.send(3999, "friendmgr", "Friendmgr.FriendInRoom", context.uid)
 end
 
 function Friend.InGame()
@@ -93,6 +113,11 @@ end
 
 function Friend.OtherOffline(uid)
     context.S2C(context.net_id, CmdCode["PBFriendOnlineSyncCmd"], {change_uid = uid, is_online = UserAttrDef.ONLINE_STATE.OFFLINE}, 0)
+end
+
+function Friend.OtherInRoom(uid)
+    context.S2C(context.net_id, CmdCode["PBFriendOnlineSyncCmd"],
+        { change_uid = uid, is_online = UserAttrDef.ONLINE_STATE.IN_ROOM }, 0)
 end
 
 function Friend.OtherInGame(uid)

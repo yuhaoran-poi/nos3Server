@@ -602,6 +602,24 @@ function Friendmgr.FriendOffline(uid)
     context.send_users(notify_uids, {}, "Friend.OtherOffline", uid)
 end
 
+function Friendmgr.FriendInRoom(uid)
+    local relations = Friendmgr.GetRelations(uid)
+    if not relations then
+        return
+    end
+
+    local notify_uids = {}
+    for friend_uid, relation_value in pairs(relations) do
+        if relation_value >= FriendDef.FriendRelationValue.FriendStart
+            and relation_value <= FriendDef.FriendRelationValue.FriendEnd then
+            table.insert(notify_uids, friend_uid)
+        elseif relation_value == FriendDef.FriendRelationValue.Black then
+            table.insert(notify_uids, friend_uid)
+        end
+    end
+    context.send_users(notify_uids, {}, "Friend.OtherInRoom", uid)
+end
+
 function Friendmgr.FriendInGame(uid)
     local relations = Friendmgr.GetRelations(uid)
     if not relations then

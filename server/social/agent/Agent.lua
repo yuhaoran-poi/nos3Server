@@ -27,7 +27,7 @@ end
 ---@param badge_char string
 ---@param creator_uid integer
 ---@return table
-function Agent.CreateGuild(guild_id, show_uid, guild_name, badge_char, creator_uid)
+function Agent.CreateGuild(guild_id, show_uid, guild_name, badge_char, creator_uid, opts)
     local conf = {
         name = "guild" .. guild_id,
         file = "social/service_guild.lua",
@@ -37,7 +37,7 @@ function Agent.CreateGuild(guild_id, show_uid, guild_name, badge_char, creator_u
         return { code = ErrorCode.CreateGuildServiceErr, error = "create guild service failed!" }
     end
     local res, err = moon.call("lua", addr_guild, "Guild.Create",
-        guild_id, show_uid, guild_name, badge_char, creator_uid)
+        guild_id, show_uid, guild_name, badge_char, creator_uid, opts)
     if not res then
         moon.error("create guild failed: ", err)
         pcall(moon.kill, addr_guild)

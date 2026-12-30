@@ -725,12 +725,16 @@ function User.InPlay(msg)
             ds_addr = msg.ds_addr,
         }
     end
+    local cur_attr = scripts.UserModel and scripts.UserModel.GetUserAttr and scripts.UserModel.GetUserAttr() or nil
+    local was_in_game = cur_attr and cur_attr.is_online == UserAttrDef.ONLINE_STATE.IN_GAME
     -- 同步游戏中状态到redis
     local update_user_attr = {}
     update_user_attr[ProtoEnum.UserAttrType.is_online] = UserAttrDef.ONLINE_STATE.IN_GAME
     User.SetUserAttr(update_user_attr, true)
-    -- 同步游戏中状态到好友
-    scripts.Friend.InGame()
+    -- 同步游戏中状态到好友（幂等避免重复广播）
+    if not was_in_game then
+        scripts.Friend.InGame()
+    end
 end
 
 function User.OutPlay(out_data)
@@ -760,7 +764,11 @@ function User.OutPlay(out_data)
         local update_user_attr = {}
         update_user_attr[ProtoEnum.UserAttrType.is_online] = context.roomid and UserAttrDef.ONLINE_STATE.IN_ROOM or UserAttrDef.ONLINE_STATE.ONLINE
         User.SetUserAttr(update_user_attr, true)
-        scripts.Friend.Online()
+        if context.roomid then
+            scripts.Friend.InRoom()
+        else
+            scripts.Friend.Online()
+        end
         return
     end
     if not context.roomid or context.roomid ~= out_data.roomid then
@@ -805,8 +813,8 @@ function User.OutPlay(out_data)
             local update_user_attr = {}
             update_user_attr[ProtoEnum.UserAttrType.is_online] = UserAttrDef.ONLINE_STATE.IN_ROOM
             User.SetUserAttr(update_user_attr, true)
-            -- 同步离开游戏中状态到好友 置为ONLINE
-            scripts.Friend.Online()
+            -- 同步离开游戏中状态到好友 置为IN_ROOM
+            scripts.Friend.InRoom()
         end
     end
     

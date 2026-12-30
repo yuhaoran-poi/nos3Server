@@ -19,6 +19,8 @@ local crypt = require("crypt")
 local protocol = require("common.protocol_pb")
 local RoomDef = require("common.def.RoomDef")
 local GuildDef = require("common.def.GuildDef")
+local UserAttrDef = require("common.def.UserAttrDef")
+local ProtoEnum = require("tools.ProtoEnum")
 local ChatLogic = require("common.logic.ChatLogic")
 local CommonCfgDef = require("common.def.CommonCfgDef")
 local serverconf = require("serverconf")
@@ -68,6 +70,7 @@ function Roommgr.Init()
     context.recent_left_rooms = {} -- 主动退房/被踢冷却(uid->{roomid=expire_ts})
     context.roomid_addr_dsnode = {} -- 房间id对应的DS节点地址
     context.addr_db_server = moon.queryservice("db_server")
+    context.addr_db_redis = moon.queryservice("db_mgr")
     context.ban_game_modes = {} -- 禁止游戏模式列表
 
     -- 新增定时器轮询
@@ -1120,7 +1123,8 @@ function Roommgr.SearchOpenRooms(req)
         local game_mode = RoomDef.GetModeIdFromChapterId(room.room_data.chapter)
         if room and not room.is_dissolved and #room.players > 0 and room.room_data.state == 0
             and room.room_data.is_open == 1
-            and ((room.room_data.guild_id or 0) == 0 or (req.guild_id or 0) == room.room_data.guild_id)
+            and (room.room_data.guild_id or 0) == 0
+            and room.room_data.chapter ~= 4001
             and not context.ban_game_modes[game_mode]
             and count_online_players(room) > 0
             and is_master_online(room) then
@@ -1422,8 +1426,11 @@ function Roommgr.CreateRoom(req)
         room.room_data.difficulty = req.msg.difficulty
         room.room_data.describe = req.msg.describe
         room.room_data.guild_id = req.msg.guild_id or 0
-        if room.room_data.chapter == 4001 and (room.room_data.guild_id == 0) then
-            room.room_data.guild_id = (req.self_info and req.self_info.guild_id) or 0
+        if room.room_data.chapter == 4001 then
+            room.room_data.is_open = 0
+            if room.room_data.guild_id == 0 then
+                room.room_data.guild_id = (req.self_info and req.self_info.guild_id) or 0
+            end
         end
         room.room_data.master_id = uid
         room.master_id = uid
@@ -2526,6 +2533,24 @@ function Roommgr.InviteMember(req)
         local other_room = context.rooms[other_roomid]
         if other_room and other_room.room_data.state ~= 0 then
             return { code = ErrorCode.OtherRoomInGame, error = "玩家已在其他游戏中" }
+        end
+    end
+
+    -- 权威校验被邀请玩家在线状态（覆盖 PVPVE/隐式房/宗门战/离线等非普通 room 状态）
+    if context.addr_db_redis and context.addr_db_redis ~= 0 then
+        local ok_oa, oa = pcall(Database.RedisGetUserAttr, context.addr_db_redis, req.invite_uid,
+            { ProtoEnum.UserAttrType.is_online })
+        if ok_oa and type(oa) == "table" then
+            local target_online = oa[ProtoEnum.UserAttrType.is_online]
+            if target_online == json.null then
+                target_online = nil
+            end
+            target_online = tonumber(target_online)
+            if target_online == UserAttrDef.ONLINE_STATE.IN_GAME then
+                return { code = ErrorCode.OtherRoomInGame, error = "玩家已在其他游戏中" }
+            elseif target_online == UserAttrDef.ONLINE_STATE.OFFLINE then
+                return { code = ErrorCode.UserOffline, error = "玩家不在线" }
+            end
         end
     end
 
