@@ -45,7 +45,7 @@ message PBGhostHallSlot
 	int64 start_ts		= 4;	//开始时间戳(秒)
 	int64 last_settle_ts	= 5;	//上次温养结算时间戳(秒)
 	int64 patrol_end_ts	= 6;	//夜游结束时间戳(秒)
-	int32 patrol_tier_idx	= 7;	//1=4h/2=8h/3=12h
+	int32 patrol_tier_idx	= 7;	//1=8h/2=12h/3=24h
 	int32 daily_healed	= 8;	//当日已温养回寿点数
 	int32 daily_incense	= 9;	//当日是否已点聚阴香(0/1)
 	int32 daily_reset_ymd	= 10;	//自然日YYYYMMDD
@@ -323,14 +323,14 @@ message PBGhostExpandBagRspCmd
 	int32 expand_lv		= 4;
 }
 
-// 养灵殿统一路由 (op=1解锁席位,2入/出殿,3开启/结算温养,4聚阴香,5发起夜游,6领夜游奖励slot_id=0全收)
+// 养灵殿统一路由 (op=1解锁席位,2入/出殿,3开启/结算温养,4聚阴香,5发起夜游,6领夜游奖励slot_id=0全收,7提前召回)
 message PBGhostGalleryOpReqCmd
 {
 	int64 uid		= 1;
 	int32 op		= 2;
 	int32 slot_id		= 3;
 	int64 ghost_uniqid	= 4;
-	int32 patrol_tier_idx	= 5;	//1=4h/2=8h/3=12h
+	int32 patrol_tier_idx	= 5;	//1=8h/2=12h/3=24h
 }
 message PBGhostGalleryOpRspCmd
 {
