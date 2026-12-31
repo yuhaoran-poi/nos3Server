@@ -235,6 +235,25 @@ local function get_coin1_balance()
     return 0
 end
 
+local function log_loadout_diag(tag, rule_cfg, equip_items, bag_items, ok, err_key, err_msg)
+    local parts = {}
+    for _, it in ipairs(equip_items or {}) do
+        local c = rawget(it, "common_info")
+        local cid = (c and rawget(c, "config_id")) or 0
+        local ucfg = (GameCfg.UniqueItem and GameCfg.UniqueItem[cid]) or (GameCfg.Item and GameCfg.Item[cid])
+        local q = (ucfg and ucfg.type2) or 0
+        table.insert(parts, string.format("%d:q%d", cid, q))
+    end
+    local roles = scripts.UserModel and scripts.UserModel.GetRoles and scripts.UserModel.GetRoles()
+    local bid = roles and roles.battle_role_id or 0
+    moon.info(string.format("[PVPVE][LOADOUT] tag=%s uid=%d mode=%s diff=%s minQ=%s maxQ=%s bagMaxQ=%s role=%s equips=%d[%s] bags=%d ok=%s err=%s msg=%s",
+        tostring(tag), context.uid or 0, tostring(rule_cfg and rule_cfg.mode_id), tostring(rule_cfg and rule_cfg.difficulty),
+        tostring(rule_cfg and rule_cfg.equip_min_quality), tostring(rule_cfg and rule_cfg.equip_max_quality),
+        tostring(rule_cfg and rule_cfg.bag_max_quality), tostring(bid),
+        #(equip_items or {}), table.concat(parts, ","), #(bag_items or {}),
+        tostring(ok), tostring(err_key), tostring(err_msg)))
+end
+
 function PvpveMatch.ValidateLocalLoadoutForRoom(chapter, difficulty)
     if chapter ~= PvpveLogic.CHAPTER_ID then
         return true, ErrorCode.None, ""
@@ -245,6 +264,7 @@ function PvpveMatch.ValidateLocalLoadoutForRoom(chapter, difficulty)
     end
     local equip_items, bag_items = collect_loadout_items()
     local ok, err_key, err_msg = PvpveLogic.ValidateLoadout(equip_items, bag_items, rule_cfg, GameCfg)
+    log_loadout_diag("ready", rule_cfg, equip_items, bag_items, ok, err_key, err_msg)
     if not ok then
         return false, ErrorCode[err_key] or ErrorCode.ParamInvalid, err_msg
     end
@@ -261,6 +281,7 @@ local function validate_local_entry(rule_cfg)
     end
     local equip_items, bag_items = collect_loadout_items()
     local ok, err_key, err_msg, equip_val = PvpveLogic.ValidateLoadout(equip_items, bag_items, rule_cfg, GameCfg)
+    log_loadout_diag("entry", rule_cfg, equip_items, bag_items, ok, err_key, err_msg)
     if not ok then
         return false, ErrorCode[err_key] or ErrorCode.ParamInvalid, err_msg, 0, user_attr
     end
