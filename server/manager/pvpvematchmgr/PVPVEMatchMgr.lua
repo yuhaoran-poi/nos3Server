@@ -483,6 +483,8 @@ local function ready_waitds_match(mid, ds_address, ds_ip)
         m.ds_dispatch_ts = moon.time()
         m.escrow.state = "MATCH_RUNNING"
         save_escrow(mid, m.escrow)
+        moon.info(string.format("[PVPVE][DS_READY] match=%d pool=%s ds_address=%s ds_ip=%s uids=%d",
+            mid, tostring(m.pool_id), tostring(ds_address), tostring(ds_ip), #(m.uids or {})))
         for squad_idx, sq in ipairs(m.squads or {}) do
             for _, tk in ipairs(sq.tickets or {}) do
                 sync_ticket_state(tk, 4, 0, mid, squad_idx, "", "正在进入诡域...")
@@ -499,6 +501,8 @@ local function fail_waitds_match(mid, reason)
             return
         end
         m.ending = true
+        moon.error(string.format("[PVPVE][DS_FAIL] match=%d pool=%s reason=%s uids=%d",
+            mid, tostring(m.pool_id), tostring(reason), #(m.uids or {})))
         local ds_addr = context.match_addr_dsnode and context.match_addr_dsnode[mid]
         if ds_addr then
             pcall(clusterd.send, ds_addr.nid, ds_addr.addr_dsnode, "DsNode.Exit", { silent = true })
@@ -687,6 +691,14 @@ local function launch_match_countdown_3s(pool_id, squads, audit_hits)
 
         local ok_launch, err_launch = xpcall(function()
             preview_mid = alloc_match_id()
+            local formed_uid_cnt = 0
+            for _, sq in ipairs(squads) do
+                for _, tk in ipairs(sq.tickets) do
+                    formed_uid_cnt = formed_uid_cnt + #(tk.players or {})
+                end
+            end
+            moon.info(string.format("[PVPVE][MATCH_FORMED] match=%d pool=%s squads=%d tickets=%d players=%d audit_hits=%d",
+                preview_mid, tostring(pool_id), #squads, #all_tickets, formed_uid_cnt, (audit_hits and #audit_hits) or 0))
             for squad_idx, sq in ipairs(squads) do
                 for _, tk in ipairs(sq.tickets) do
                     sync_ticket_state(tk, 2, 3, preview_mid, squad_idx, "", "")
@@ -877,8 +889,12 @@ local function launch_match_countdown_3s(pool_id, squads, audit_hits)
             local ds_data = build_ds_create_data(match)
             local _, pbdata = protocol.encodewithname("PBDsCreateData", ds_data)
             local room_str = crypt.base64encode(pbdata)
+            local alloc_fleet = context.conf.pvpve_fleet or context.conf.fleet or "nos3-fleet-pvpve"
+            moon.info(string.format("[PVPVE][ALLOC_START] match=%d pool=%s map=%d boss=%d fleet=%s uids=%s",
+                preview_mid, tostring(pool_id), tonumber(rolled_map_id) or 0, tonumber(rolled_boss_id) or 0,
+                tostring(alloc_fleet), table.concat(uids, ",")))
             local alloc_body = json.encode({
-                fleet = context.conf.pvpve_fleet or context.conf.fleet or "nos3-fleet-pvpve",
+                fleet = alloc_fleet,
                 room = room_str,
             })
             context.waitds_matches[preview_mid] = {
@@ -975,6 +991,7 @@ function PVPVEMatchMgr.TryFormMatches(now_ts)
         table.sort(tickets, function(a, b) return (a.enqueue_ts or 0) < (b.enqueue_ts or 0) end)
 
         local used = {}
+        local formed_in_pool = false
         for _, anchor in ipairs(tickets) do
             if not used[anchor.id] and context.tickets[anchor.id] and not anchor.locked then
                 -- 熔断：并发上限 / 每分钟发车限流（含正在倒计时/等待分配的对局）
@@ -986,8 +1003,9 @@ function PVPVEMatchMgr.TryFormMatches(now_ts)
                     break
                 end
 
-                local squads, _, audit_hits = PvpveLogic.TryFormOneMatch(tickets, used, anchor, now, pool_id)
+                local squads, _, audit_hits = PvpveLogic.TryFormOneMatch(tickets, used, anchor, now, pool_id, context.runtime_cfg)
                 if squads then
+                    formed_in_pool = true
                     for _, sq in ipairs(squads) do
                         for _, tk in ipairs(sq.tickets) do
                             used[tk.id] = true
@@ -1006,6 +1024,24 @@ function PVPVEMatchMgr.TryFormMatches(now_ts)
                             string.format("匹配超时（已满%d分钟），未扣票，请重新匹配", timeout_min))
                     end)
                 end
+            end
+        end
+        if #tickets > 0 and not formed_in_pool then
+            context._queue_diag_ts = context._queue_diag_ts or {}
+            local last_diag = context._queue_diag_ts[pool_id] or 0
+            if (now - last_diag) >= 10 then
+                context._queue_diag_ts[pool_id] = now
+                local total_p = 0
+                local oldest_wait = 0
+                for _, t in ipairs(tickets) do
+                    total_p = total_p + (t.size or #(t.players or {}))
+                    local w = math.max(0, now - (t.enqueue_ts or now))
+                    if w > oldest_wait then oldest_wait = w end
+                end
+                local min_teams = tonumber(context.runtime_cfg and context.runtime_cfg.pvpve_min_teams) or PvpveLogic.MATCH_MIN_TEAMS or 2
+                local fast_wait = tonumber(context.runtime_cfg and context.runtime_cfg.pvpve_fast_start_wait_sec) or PvpveLogic.FAST_START_WAIT_SEC or 10
+                moon.info(string.format("[PVPVE][QUEUE_DIAG] pool=%s tickets=%d players=%d oldest_wait=%ds min_teams=%d fast_start_wait_sec=%d",
+                    tostring(pool_id), #tickets, total_p, oldest_wait, min_teams, fast_wait))
             end
         end
     end
@@ -1080,6 +1116,10 @@ function PVPVEMatchMgr.EnqueueTicket(req)
         context.uid_ticket[p.uid] = tk.id
     end
     table.insert(context.pools[pool_id], tk.id)
+    local enq_uids = {}
+    for _, p in ipairs(players) do table.insert(enq_uids, tostring(p.uid)) end
+    moon.info(string.format("[PVPVE][ENQUEUE] ticket=%s pool=%s room=%d size=%d allow_fill=%s kind=%s uids=%s",
+        tostring(tk.id), tostring(pool_id), tonumber(tk.roomid) or 0, tk.size, tostring(tk.allow_fill), tostring(tk.kind), table.concat(enq_uids, ",")))
     -- Async push so EnqueueTicket never yields while holding an active pooled ticket
     moon.async(function()
         sync_ticket_state(tk, 1, 0, 0, 0, "", "")
@@ -1113,6 +1153,14 @@ function PVPVEMatchMgr.CancelTicket(req)
     if tk.locked then
         return { code = ErrorCode.PvpveCountdownLocked, error = "成局3秒倒计时中，不可取消" }
     end
+    local wait_sec = math.max(0, moon.time() - (tk.enqueue_ts or moon.time()))
+    local protect_sec = (context.runtime_cfg and tonumber(context.runtime_cfg.pvpve_cancel_protect_sec)) or PvpveLogic.CANCEL_PROTECT_SEC or 5
+    if protect_sec > 0 and wait_sec < protect_sec then
+        return {
+            code = ErrorCode.PvpveCountdownLocked,
+            error = string.format("匹配保护中，%d秒后可取消", math.max(1, math.ceil(protect_sec - wait_sec))),
+        }
+    end
     remove_ticket_from_pool(tk)
     moon.info(string.format("PVPVEMatchMgr.CancelTicket uid=%d req_roomid=%d tk_roomid=%d",
         uid, tonumber(req.roomid) or 0, tonumber(tk.roomid) or 0))
@@ -1132,10 +1180,12 @@ function PVPVEMatchMgr.GetMatchInfo(req)
     local ds_ip = ""
     local squad_id = 0
     local difficulty = 1
+    local wait_sec = 0
     if tid and context.tickets[tid] then
         local tk = context.tickets[tid]
         cur_state = tk.locked and 2 or 1
         pool_id = tk.pool_id
+        wait_sec = math.max(0, moon.time() - (tk.enqueue_ts or moon.time()))
     elseif mid > 0 and context.active_matches[mid] then
         local m = context.active_matches[mid]
         cur_state = (m.ds_address and m.ds_address ~= "") and 4 or 3
@@ -1157,6 +1207,7 @@ function PVPVEMatchMgr.GetMatchInfo(req)
         ds_ip = ds_ip,
         squad_id = squad_id,
         difficulty = difficulty,
+        wait_sec = wait_sec,
     }
 end
 
