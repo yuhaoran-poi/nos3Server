@@ -15,6 +15,10 @@ local context = {
         ["5001_1"] = {}, -- ticket_id array
         ["5001_2"] = {},
     },
+    pool_last_enqueue_ts = {
+        ["5001_1"] = 0,
+        ["5001_2"] = 0,
+    },
     tickets = {},          -- ticket_id -> ticket
     uid_ticket = {},       -- uid -> ticket_id
     room_ticket = {},      -- lobby_roomid -> ticket_id
@@ -31,7 +35,8 @@ local context = {
         pvpve_cancel_protect_sec = 5,
         pvpve_min_teams = 2,
         pvpve_min_players = 2,
-        pvpve_fast_start_wait_sec = 10,
+        pvpve_idle_start_sec = 60,
+        pvpve_fast_start_wait_sec = 90,
     },
     launch_ts_window = {}, -- 最近1分钟成局时间戳（限流）
 }

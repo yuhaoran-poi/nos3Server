@@ -1003,7 +1003,9 @@ function PVPVEMatchMgr.TryFormMatches(now_ts)
                     break
                 end
 
-                local squads, _, audit_hits = PvpveLogic.TryFormOneMatch(tickets, used, anchor, now, pool_id, context.runtime_cfg)
+                local raw_last_enq = context.pool_last_enqueue_ts and context.pool_last_enqueue_ts[pool_id] or 0
+                local last_enq_ts = (raw_last_enq > 0) and raw_last_enq or nil
+                local squads, _, audit_hits = PvpveLogic.TryFormOneMatch(tickets, used, anchor, now, pool_id, context.runtime_cfg, last_enq_ts)
                 if squads then
                     formed_in_pool = true
                     for _, sq in ipairs(squads) do
@@ -1039,9 +1041,12 @@ function PVPVEMatchMgr.TryFormMatches(now_ts)
                     if w > oldest_wait then oldest_wait = w end
                 end
                 local min_teams = tonumber(context.runtime_cfg and context.runtime_cfg.pvpve_min_teams) or PvpveLogic.MATCH_MIN_TEAMS or 2
-                local fast_wait = tonumber(context.runtime_cfg and context.runtime_cfg.pvpve_fast_start_wait_sec) or PvpveLogic.FAST_START_WAIT_SEC or 10
-                moon.info(string.format("[PVPVE][QUEUE_DIAG] pool=%s tickets=%d players=%d oldest_wait=%ds min_teams=%d fast_start_wait_sec=%d",
-                    tostring(pool_id), #tickets, total_p, oldest_wait, min_teams, fast_wait))
+                local idle_start = tonumber(context.runtime_cfg and context.runtime_cfg.pvpve_idle_start_sec) or PvpveLogic.IDLE_START_SEC or 60
+                local fast_wait = tonumber(context.runtime_cfg and context.runtime_cfg.pvpve_fast_start_wait_sec) or PvpveLogic.FAST_START_WAIT_SEC or 90
+                local last_enq = (context.pool_last_enqueue_ts and context.pool_last_enqueue_ts[pool_id]) or 0
+                local idle_sec = (last_enq > 0) and math.max(0, now - last_enq) or oldest_wait
+                moon.info(string.format("[PVPVE][QUEUE_DIAG] pool=%s tickets=%d players=%d oldest_wait=%ds idle_sec=%ds idle_start_sec=%d min_teams=%d fast_start_wait_sec=%d",
+                    tostring(pool_id), #tickets, total_p, oldest_wait, idle_sec, idle_start, min_teams, fast_wait))
             end
         end
     end
@@ -1116,6 +1121,8 @@ function PVPVEMatchMgr.EnqueueTicket(req)
         context.uid_ticket[p.uid] = tk.id
     end
     table.insert(context.pools[pool_id], tk.id)
+    context.pool_last_enqueue_ts = context.pool_last_enqueue_ts or {}
+    context.pool_last_enqueue_ts[pool_id] = now
     local enq_uids = {}
     for _, p in ipairs(players) do table.insert(enq_uids, tostring(p.uid)) end
     moon.info(string.format("[PVPVE][ENQUEUE] ticket=%s pool=%s room=%d size=%d allow_fill=%s kind=%s uids=%s",

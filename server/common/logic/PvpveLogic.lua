@@ -73,7 +73,8 @@ PvpveLogic.GRACE_CLOSE_MIN = 24 * 60
 PvpveLogic.CANCEL_PROTECT_SEC = 5
 PvpveLogic.MATCH_MIN_TEAMS = 2 -- 测试联调期默认 2 队可开局，正式上线通过 CommonConfig 或 SetRuntimeConfig 切回 3
 PvpveLogic.MATCH_MIN_PLAYERS = 2
-PvpveLogic.FAST_START_WAIT_SEC = 10 -- 等待满 10 秒即降档至 MATCH_MIN_TEAMS 队成局
+PvpveLogic.IDLE_START_SEC = 60 -- 匹配池连续 60 秒无新票据加入且有 >=MATCH_MIN_TEAMS 支不同队即可开局
+PvpveLogic.FAST_START_WAIT_SEC = 90 -- 持续有人进池时的最长兜底等待（避免最老票据无限刷新）
 
 local _loaded_from_cfg = false
 PvpveLogic.SAFEBOX_TIERS = PvpveLogic.SAFEBOX_TIERS_DEFAULT
@@ -100,6 +101,7 @@ function PvpveLogic.LoadFromGameCfg(game_cfg)
     PvpveLogic.CANCEL_PROTECT_SEC = cc_val("PVPVE_CancelProtectSec", PvpveLogic.CANCEL_PROTECT_SEC)
     PvpveLogic.MATCH_MIN_TEAMS = cc_val("PVPVE_MinTeams", PvpveLogic.MATCH_MIN_TEAMS)
     PvpveLogic.MATCH_MIN_PLAYERS = cc_val("PVPVE_MinPlayers", PvpveLogic.MATCH_MIN_PLAYERS)
+    PvpveLogic.IDLE_START_SEC = cc_val("PVPVE_IdleStartSec", PvpveLogic.IDLE_START_SEC)
     PvpveLogic.FAST_START_WAIT_SEC = cc_val("PVPVE_FastStartWaitSec", PvpveLogic.FAST_START_WAIT_SEC)
 
     -- 读取 0 价异常道具兜底估值与品质
@@ -457,15 +459,17 @@ end
 
 -- 原子拼槽核心算法（v3.7 定版）
 -- 返回: squads (array of { tickets = {...}, size = n, is_partial = bool, is_solo_entry = bool }) | nil, total_players, audit_hits
-function PvpveLogic.TryFormOneMatch(tickets, used, anchor, now_ts, pool_mode, runtime_cfg)
+function PvpveLogic.TryFormOneMatch(tickets, used, anchor, now_ts, pool_mode, runtime_cfg, last_enqueue_ts)
     if used[anchor.id] then
         return nil, 0, nil
     end
     local wait_sec = math.max(0, now_ts - (anchor.enqueue_ts or now_ts))
     local min_teams = math.max(2, tonumber(runtime_cfg and runtime_cfg.pvpve_min_teams) or PvpveLogic.MATCH_MIN_TEAMS or 2)
     local min_players_cfg = math.max(2, tonumber(runtime_cfg and runtime_cfg.pvpve_min_players) or PvpveLogic.MATCH_MIN_PLAYERS or 2)
-    local fast_wait = tonumber(runtime_cfg and runtime_cfg.pvpve_fast_start_wait_sec) or PvpveLogic.FAST_START_WAIT_SEC or 10
-    local in_fast_fallback = (fast_wait >= 0 and wait_sec >= fast_wait)
+    local idle_start_sec = tonumber(runtime_cfg and runtime_cfg.pvpve_idle_start_sec) or PvpveLogic.IDLE_START_SEC or 60
+    local fast_wait = tonumber(runtime_cfg and runtime_cfg.pvpve_fast_start_wait_sec) or PvpveLogic.FAST_START_WAIT_SEC or 90
+    local idle_sec = math.max(0, now_ts - (last_enqueue_ts or anchor.enqueue_ts or now_ts))
+    local in_fast_fallback = (idle_start_sec >= 0 and idle_sec >= idle_start_sec) or (fast_wait >= 0 and wait_sec >= fast_wait)
     local mmr_win
     local target_teams
     local min_players
