@@ -22,12 +22,16 @@ local scripts = context.scripts
 
 ---@class ItemImage
 local ItemImage = {}
+local row_missing_in_db = false
 
 function ItemImage.Init()
+    row_missing_in_db = false
     --加载全部图鉴数据
-    local itemImageinfos = ItemImage.LoadItemImages()
+    local itemImageinfos, row_not_found = ItemImage.LoadItemImages()
     if itemImageinfos then
         scripts.UserModel.SetItemImages(itemImageinfos)
+    elseif row_not_found and not context.db_init_failed then
+        row_missing_in_db = true
     end
 
     local itemImages = scripts.UserModel.GetItemImages()
@@ -42,7 +46,7 @@ function ItemImage.Start(isnew)
     if not itemImages then
         return false
     end
-    
+
     if isnew then
         local init_cfg = GameCfg.Init[1]
         if init_cfg then
@@ -55,6 +59,10 @@ function ItemImage.Start(isnew)
             all = true,
         }
         ItemImage.SaveItemImagesNow(change_fields)
+    elseif row_missing_in_db then
+        -- 兜底自愈：若老号在 itemimages_copy1 缺行，补插完整初始行，防止后续单列 UPDATE 匹配 0 行静默丢档
+        moon.warn("ItemImage.Start: itemimages_copy1 row missing, auto-inserting initial row, uid=", context.uid)
+        ItemImage.SaveItemImagesNow({ all = true })
     end
 end
 
@@ -64,16 +72,23 @@ function ItemImage.SaveItemImagesNow(change_fields)
         return false
     end
 
+    if row_missing_in_db then
+        change_fields = { all = true }
+    end
+
     local success = Database.saveuseritemimage(context.addr_db_user, context.uid, itemImages, change_fields)
+    if change_fields and change_fields.all then
+        row_missing_in_db = false
+    end
     return success
 end
 
 function ItemImage.LoadItemImages()
-    local itemImageinfos, db_err = Database.loaduseritemimage(context.addr_db_user, context.uid)
+    local itemImageinfos, db_err, row_not_found = Database.loaduseritemimage(context.addr_db_user, context.uid)
     if db_err then
         context.db_init_failed = db_err -- 查询失败: 置登录失败标记, User.Load 检查点中止登录
     end
-    return itemImageinfos
+    return itemImageinfos, row_not_found
 end
 
 function ItemImage.SaveAndSync(config_ids, composite_formula_ids)
