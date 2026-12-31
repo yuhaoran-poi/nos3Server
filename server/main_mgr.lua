@@ -1,11 +1,17 @@
 ---__init__
 if _G["__init__"] then
     local arg = ...
+    local loglevel = "DEBUG"
+    local ok, sc = pcall(dofile, "serverconf.lua")
+    if ok and type(sc) == "table" and type(sc.MGR_CONF) == "table"
+        and type(sc.MGR_CONF.loglevel) == "string" and sc.MGR_CONF.loglevel ~= "" then
+        loglevel = sc.MGR_CONF.loglevel
+    end
     return {
-        thread = 15,
+        thread = 16,
         enable_stdout = true,
         logfile = string.format("log/manager-%s-%s.log", arg[1], os.date("%Y-%m-%d-%H-%M-%S")),
-        loglevel = "DEBUG",
+        loglevel = loglevel,
         path = table.concat({
             "./?.lua",
             "./?/init.lua",
@@ -51,6 +57,25 @@ schema.load(json.decode(io.readfile([[./protocol/json_verify.json]])))
 local function run(node_conf)
 
     local db_conf = serverconf.db[node_conf.node]
+    local mgr_conf = type(serverconf.MGR_CONF) == "table" and serverconf.MGR_CONF or nil
+    if not mgr_conf then
+        moon.error("[main_mgr] serverconf.MGR_CONF is missing! Please configure MGR_CONF in serverconf.lua.")
+        mgr_conf = {}
+    end
+
+    local function pick_mgr_conf(service_name, key, default_val, extra_key)
+        local svc_conf = mgr_conf[service_name]
+        if type(svc_conf) == "table" and svc_conf[key] ~= nil then
+            return svc_conf[key]
+        end
+        if extra_key and mgr_conf[extra_key] ~= nil then
+            return mgr_conf[extra_key]
+        end
+        if mgr_conf[key] ~= nil then
+            return mgr_conf[key]
+        end
+        return default_val
+    end
 
     local services = {
         {
@@ -116,17 +141,28 @@ local function run(node_conf)
             threadid = 7,
             websocket = false,
             room_startid = 10000,
-            -- allocate_url = "http://43.136.214.127:8000/api/allocator",
-            allocate_url = "http://106.55.79.212:8000/api/allocator",
-            -- query_url = "http://43.136.214.127:8000/api/gameservers",
-            query_url = "http://106.55.79.212:8000/api/gameservers",
-            fleet = "nos3-fleet-test",
-            redis_nginx_ip = "172.27.0.3",
-            redis_nginx_port = 3379,
-            redis_nginx_authkey = "acgameUI00",
-            redis_nginx_title = "battle_report_17",
-            mgr_host_ip = "118.24.31.127",
-            mgr_host_port = 11288,
+            allocate_url = pick_mgr_conf("roommgr", "allocate_url", "http://192.168.2.31:8000/api/allocator"),
+            query_url = pick_mgr_conf("roommgr", "query_url", "http://192.168.2.31:8000/api/gameservers"),
+            fleet = pick_mgr_conf("roommgr", "fleet", "nos3-fleet-test", "room_fleet"),
+            redis_nginx_ip = pick_mgr_conf("roommgr", "redis_nginx_ip", "172.27.0.3"),
+            redis_nginx_port = pick_mgr_conf("roommgr", "redis_nginx_port", 3379),
+            redis_nginx_authkey = pick_mgr_conf("roommgr", "redis_nginx_authkey", "acgameUI00"),
+            redis_nginx_title = pick_mgr_conf("roommgr", "redis_nginx_title", "battle_report_17"),
+            mgr_host_ip = pick_mgr_conf("roommgr", "mgr_host_ip", "192.168.2.9"),
+            mgr_host_port = pick_mgr_conf("roommgr", "mgr_host_port", 11288),
+        },
+        {
+            unique = true,
+            name = "pvpvematchmgr",
+            file = "manager/service_pvpve_matchmgr.lua",
+            threadid = 7,
+            websocket = false,
+            match_startid = 100000001,
+            allocate_url = pick_mgr_conf("pvpvematchmgr", "allocate_url", "http://192.168.2.31:8000/api/allocator"),
+            query_url = pick_mgr_conf("pvpvematchmgr", "query_url", "http://192.168.2.31:8000/api/gameservers"),
+            fleet = pick_mgr_conf("pvpvematchmgr", "fleet", "nos3-fleet-test-room", "pvpve_fleet"),
+            mgr_host_ip = pick_mgr_conf("pvpvematchmgr", "mgr_host_ip", "192.168.2.9"),
+            mgr_host_port = pick_mgr_conf("pvpvematchmgr", "mgr_host_port", 11288),
         },
         {
             unique = true,
@@ -135,6 +171,20 @@ local function run(node_conf)
             threadid = 7,
             websocket = false,
             guild_startid = 100000,
+        },
+        {
+            unique = true,
+            name = "guildnamemgr",
+            file = "manager/service_guildnamemgr.lua",
+            threadid = 7,
+            websocket = false,
+        },
+        {
+            unique = true,
+            name = "guildwarmgr",
+            file = "manager/service_guildwarmgr.lua",
+            threadid = 7,
+            websocket = false,
         },
         {
             unique = true,
@@ -151,17 +201,15 @@ local function run(node_conf)
             threadid = 9,
             websocket = false,
             city_startid = 10,
-            -- allocate_url = "http://43.136.214.127:8000/api/allocator",
-            allocate_url = "http://106.55.79.212:8000/api/allocator",
-            -- query_url = "http://43.136.214.127:8000/api/gameservers",
-            query_url = "http://106.55.79.212:8000/api/gameservers",
-            fleet = "nos3-fleet-test",
-            redis_nginx_ip = "172.27.0.3",
-            redis_nginx_port = 3379,
-            redis_nginx_authkey = "acgameUI00",
-            redis_nginx_title = "battle_report_17",
-            mgr_host_ip = "118.24.31.127",
-            mgr_host_port = 11288,
+            allocate_url = pick_mgr_conf("citymgr", "allocate_url", "http://192.168.2.31:8000/api/allocator"),
+            query_url = pick_mgr_conf("citymgr", "query_url", "http://192.168.2.31:8000/api/gameservers"),
+            fleet = pick_mgr_conf("citymgr", "fleet", "nos3-fleet-test", "city_fleet"),
+            redis_nginx_ip = pick_mgr_conf("citymgr", "redis_nginx_ip", "172.27.0.3"),
+            redis_nginx_port = pick_mgr_conf("citymgr", "redis_nginx_port", 3379),
+            redis_nginx_authkey = pick_mgr_conf("citymgr", "redis_nginx_authkey", "acgameUI00"),
+            redis_nginx_title = pick_mgr_conf("citymgr", "redis_nginx_title", "battle_report_17"),
+            mgr_host_ip = pick_mgr_conf("citymgr", "mgr_host_ip", "192.168.2.9"),
+            mgr_host_port = pick_mgr_conf("citymgr", "mgr_host_port", 11288),
         },
         {
             unique = true,
@@ -219,6 +267,13 @@ local function run(node_conf)
             threadid = 15,
             websocket = false,
         },
+        {
+            unique = true,
+            name = "invitemgr",
+            file = "manager/service_invitemgr.lua",
+            threadid = 15,
+            websocket = false,
+        },
     }
 
     local function Start()
@@ -228,6 +283,7 @@ local function run(node_conf)
         assert(moon.call("lua", moon.queryservice("usermgr"), "Init"))
         assert(moon.call("lua", moon.queryservice("teammgr"), "Init"))
         assert(moon.call("lua", moon.queryservice("roommgr"), "Init"))
+        assert(moon.call("lua", moon.queryservice("pvpvematchmgr"), "Init"))
         assert(moon.call("lua", moon.queryservice("citymgr"), "Init"))
         assert(moon.call("lua", moon.queryservice("friendmgr"), "Init"))
         assert(moon.call("lua", moon.queryservice("mailmgr"), "Init"))
@@ -237,13 +293,19 @@ local function run(node_conf)
         assert(moon.call("lua", moon.queryservice("billmgr"), "Init"))
         assert(moon.call("lua", moon.queryservice("battlereportmgr"), "Init"))
         assert(moon.call("lua", moon.queryservice("seasonmgr"), "Init"))
+        assert(moon.call("lua", moon.queryservice("invitemgr"), "Init"))
 
         assert(moon.call("lua", moon.queryservice("nodemgr"), "Start"))
         assert(moon.call("lua", moon.queryservice("usermgr"), "Start"))
         assert(moon.call("lua", moon.queryservice("teammgr"), "Start"))
         assert(moon.call("lua", moon.queryservice("roommgr"), "Start"))
+        assert(moon.call("lua", moon.queryservice("pvpvematchmgr"), "Start"))
         assert(moon.call("lua", moon.queryservice("citymgr"), "Start"))
+        assert(moon.call("lua", moon.queryservice("guildnamemgr"), "Init"))
+        assert(moon.call("lua", moon.queryservice("guildmgr"), "Init"))
         assert(moon.call("lua", moon.queryservice("guildmgr"), "Start"))
+        assert(moon.call("lua", moon.queryservice("guildwarmgr"), "Init"))
+        assert(moon.call("lua", moon.queryservice("guildwarmgr"), "Start"))
         assert(moon.call("lua", moon.queryservice("friendmgr"), "Start"))
         assert(moon.call("lua", moon.queryservice("mailmgr"), "Start"))
         assert(moon.call("lua", moon.queryservice("shopmgr"), "Start"))
@@ -252,6 +314,7 @@ local function run(node_conf)
         assert(moon.call("lua", moon.queryservice("billmgr"), "Start"))
         assert(moon.call("lua", moon.queryservice("battlereportmgr"), "Start"))
         assert(moon.call("lua", moon.queryservice("seasonmgr"), "Start"))
+        assert(moon.call("lua", moon.queryservice("invitemgr"), "Start"))
 
         local data = db.loadserverdata(moon.queryservice("db_server"))
         if not data then
