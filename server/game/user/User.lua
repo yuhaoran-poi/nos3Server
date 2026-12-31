@@ -3105,6 +3105,15 @@ function User.PBSureCompositeReqCmd(req)
             composite_id = req.msg.composite_id or 0,
         }, req.msg_context.stub_id)
     end
+    if context.lock_item_role == 1 then
+        return context.S2C(context.net_id, CmdCode.PBSureCompositeRspCmd, {
+            code = ErrorCode.LockItemRole,
+            error = "对局锁定期间不可合成",
+            uid = context.uid,
+            composite_id = req.msg.composite_id or 0,
+            composite_cnt = req.msg.composite_cnt or 0,
+        }, req.msg_context.stub_id)
+    end
 
     local rsp_msg = {
         code = ErrorCode.None,
@@ -3372,6 +3381,16 @@ function User.PBRandomCompositeReqCmd(req)
             error = "无效请求参数",
             uid = req.msg.uid,
             composite_id = req.msg.composite_id or 0,
+        }, req.msg_context.stub_id)
+    end
+    if context.lock_item_role == 1 then
+        return context.S2C(context.net_id, CmdCode.PBRandomCompositeRspCmd, {
+            code = ErrorCode.LockItemRole,
+            error = "对局锁定期间不可合成",
+            uid = context.uid,
+            composite_id = req.msg.composite_id or 0,
+            composite_cnt = req.msg.composite_cnt or 0,
+            add_items = {},
         }, req.msg_context.stub_id)
     end
 
