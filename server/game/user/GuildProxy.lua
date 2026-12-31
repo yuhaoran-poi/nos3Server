@@ -948,9 +948,18 @@ function GuildProxy.PBGuildGetDetailReqCmd(req)
     check_resets()
     local attr = get_user_attr()
     if (attr.guild_id or 0) == 0 then
+        local get_coin = scripts.Bag and scripts.Bag.GetCoinCount
+        local lingbi = (get_coin and get_coin(COIN_LINGBI)) or 0
+        local bound_stone = (get_coin and get_coin(COIN_STONE)) or 0
+        local unbound_stone = (get_coin and get_coin(2)) or 0
         return r2c("PBGuildGetDetailRspCmd", {
             code = ErrorCode.GuildNotInGuild,
             self_ext = guild_ext,
+            donate_mat_counts = {
+                [COIN_LINGBI] = lingbi,
+                [2] = unbound_stone,
+                [COIN_STONE] = bound_stone,
+            },
         }, req)
     end
     local res = call_guild("Guild.GetDetail", context.uid)
