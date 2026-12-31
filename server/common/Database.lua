@@ -1698,6 +1698,9 @@ function _M.loaduseritemimage(addr, uid)
 
         return user_image_data
     end
+    if not err and res and #res == 0 then
+        return nil, nil, true
+    end
     print("loaduseritemimage failed", uid, err)
     return nil
 end

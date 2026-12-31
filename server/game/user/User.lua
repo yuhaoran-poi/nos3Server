@@ -541,6 +541,12 @@ function User.Login(req)
     if req.pull then --服务器主动拉起玩家
         return scripts.UserModel.Get().authkey
     end
+    if type(req.addr) == "string" and req.addr ~= "" then
+        local ip = req.addr:match("^%[([^%]]+)%]") or req.addr:match("^([^:]+)")
+        if ip and ip ~= "" then
+            context.client_ip = ip
+        end
+    end
     if state.online then
         context.batch_invoke("Offline")
     end
@@ -4996,13 +5002,97 @@ local function build_self_fallback_brief(row)
                     local n = math.tointeger(v) or 0
                     if n ~= 0 then b[k] = n end
                 end
+                put_nz("report_id", report_id)
                 put_nz("boss_dmg", t.BossTakeDamage)
                 put_nz("take_dmg", t.SelfDamage)
                 put_nz("heal", t.Heal)
                 put_nz("kill", t.kill)
                 put_nz("down", t.DownCount or row.fall_down_cnt)
                 put_nz("soul", t.Soul)
+                if type(t.ext) == "table" then
+                    put_nz("pull", t.ext.pull_up_cnt)
+                    put_nz("pvp_k", t.ext.pvp_kills)
+                    put_nz("pvp_a", t.ext.pvp_assists)
+                    put_nz("pvp_brk", t.ext.pvp_yangqi_breaks)
+                    put_nz("pvp_loot", t.ext.loot_value_from_pvp)
+                    put_nz("gb_score", t.ext.guild_boss_score)
+                    put_nz("gb_brk", t.ext.guild_boss_break_cnt)
+                    put_nz("gb_stay", t.ext.guild_boss_stay_sec)
+                    if type(t.ext.mode_tags) == "table" then
+                        put_nz("tag_cnt", #t.ext.mode_tags)
+                    end
+                    put_nz("tag_score", t.ext.tag_score)
+                end
+                -- 4.A 与 Room.lua 同口径汇总品质优先 Top 4 preview_items（超 512B 自动省略保底核心指标）
+                local preview_agg = {}
+                local function add_preview(raw_id, raw_cnt)
+                    local iid = math.tointeger(raw_id) or 0
+                    local icnt = math.tointeger(raw_cnt) or 0
+                    if iid > 0 and icnt > 0 then
+                        local slot = preview_agg[iid]
+                        if not slot then
+                            local q = 1
+                            local icfg = GameCfg.Item and GameCfg.Item[iid]
+                            if icfg and icfg.type2 then
+                                q = math.tointeger(icfg.type2) or 1
+                            else
+                                local ucfg = GameCfg.UniqueItem and GameCfg.UniqueItem[iid]
+                                if ucfg and ucfg.type2 then
+                                    q = math.tointeger(ucfg.type2) or 1
+                                end
+                            end
+                            preview_agg[iid] = { id = iid, cnt = icnt, q = q }
+                        else
+                            slot.cnt = slot.cnt + icnt
+                        end
+                    end
+                end
+                if type(t.BagItemList_Gained) == "table" then
+                    for _, it in ipairs(t.BagItemList_Gained) do
+                        local pb = (type(it) == "table" and it.PBItemSimpleData) or it
+                        if type(pb) == "table" then
+                            add_preview(pb.ConfigId or it.ItemId or it.item_id or it.config_id, pb.ItemCount or it.Count or it.count or it.item_count)
+                        end
+                    end
+                end
+                for _, list_key in ipairs({ "TaskBoxList", "BossBoxList", "ExtraBoxList" }) do
+                    if type(t[list_key]) == "table" then
+                        for _, box in ipairs(t[list_key]) do
+                            if type(box) == "table" then
+                                add_preview(box.ConfigId or box.config_id, box.ItemCount or box.item_count)
+                            end
+                        end
+                    end
+                end
+                if type(t.ext) == "table" and type(t.ext.booty_coins) == "table" then
+                    for k, coin in pairs(t.ext.booty_coins) do
+                        if type(coin) == "table" then
+                            add_preview(coin.coin_id or k, coin.coin_count)
+                        end
+                    end
+                end
+                local preview_sorted = {}
+                for _, slot in pairs(preview_agg) do
+                    table.insert(preview_sorted, slot)
+                end
+                table.sort(preview_sorted, function(a, b2)
+                    if a.q ~= b2.q then return a.q > b2.q end
+                    if a.cnt ~= b2.cnt then return a.cnt > b2.cnt end
+                    return a.id < b2.id
+                end)
+                local preview_items = {}
+                for idx = 1, math.min(4, #preview_sorted) do
+                    local s = preview_sorted[idx]
+                    table.insert(preview_items, { s.id, s.cnt })
+                end
+                if #preview_items > 0 then
+                    b.preview_items = preview_items
+                end
                 local bjson = json.encode(b)
+                if type(bjson) == "string" and #bjson > 512 and b.preview_items ~= nil then
+                    b.preview_items = nil
+                    bjson = json.encode(b)
+                end
                 if type(bjson) == "string" and #bjson > 0 and #bjson <= 512 then
                     Database.updatebattlereport_brief(context.addr_db_user, report_id, bjson)
                 end
@@ -5010,12 +5100,16 @@ local function build_self_fallback_brief(row)
             end
         end
     end
-    return json.encode({
+    local fallback = {
         result = 0,
         role_id = math.tointeger(row.roleid) or 0,
         dur = 0,
         down = math.tointeger(row.fall_down_cnt) or 0,
-    })
+    }
+    if report_id > 0 then
+        fallback.report_id = report_id
+    end
+    return json.encode(fallback)
 end
 
 local function strip_brief_for_wire(raw_json, is_self)
@@ -5201,14 +5295,32 @@ function User.PBGetBattleReportDetailReqCmd(req)
                 for _, dr in ipairs(db_rows) do
                     local muid = math.tointeger(dr.uid) or 0
                     if muid > 0 then
+                        local dr_rid = math.tointeger(dr.report_id) or 0
+                        local dr_role = math.tointeger(dr.roleid) or 0
                         local mb = (dr.brief_data and dr.brief_data ~= "") and dr.brief_data or build_self_fallback_brief(dr)
+                        local mb_redis = mb
+                        local ok_mb, t_mb = pcall(json.decode, mb)
+                        if ok_mb and type(t_mb) == "table" then
+                            local changed = false
+                            if (math.tointeger(t_mb.report_id) or 0) <= 0 and dr_rid > 0 then
+                                t_mb.report_id = dr_rid
+                                changed = true
+                            end
+                            if (math.tointeger(t_mb.role_id) or 0) <= 0 and dr_role > 0 then
+                                t_mb.role_id = dr_role
+                                changed = true
+                            end
+                            if changed then
+                                mb_redis = json.encode(t_mb)
+                            end
+                        end
                         settled_map[muid] = {
-                            report_id = math.tointeger(dr.report_id) or 0,
-                            role_id = math.tointeger(dr.roleid) or 0,
-                            brief_json = mb,
+                            report_id = dr_rid,
+                            role_id = dr_role,
+                            brief_json = mb_redis,
                         }
                         table.insert(need_simple_uids, muid)
-                        Database.RedisSetBattleTeamMember(context.addr_db_redis, match_id, squad_id, muid, mb, 600)
+                        Database.RedisSetBattleTeamMember(context.addr_db_redis, match_id, squad_id, muid, mb_redis, 600)
                     end
                 end
                 if #need_simple_uids > 0 then
@@ -5276,24 +5388,65 @@ function User.PBGetBattleReportDetailReqCmd(req)
                 end
             end
 
-            -- 若 roster 缺失某已结算成员（含本人兜底），补齐进列表
-            for muid, sinfo in pairs(settled_map) do
+            -- 若 roster 缺失某已结算成员（含本人兜底），批量补查 SimpleUserAttr 补齐名片并回写 __roster
+            local missing_uids = {}
+            for muid, _ in pairs(settled_map) do
                 if not seen_uids[muid] then
-                    seen_uids[muid] = true
-                    table.insert(team_members, {
-                        uid = muid,
-                        report_id = sinfo.report_id or 0,
-                        status = 2,
-                        nick_name = "",
-                        head_icon = 0,
-                        head_frame = 0,
-                        level = 1,
-                        guild_id = 0,
-                        guild_name = "",
-                        guild_badge_frame_id = 0,
-                        role_id = sinfo.role_id or 0,
-                        brief_json = (muid ~= self_uid) and strip_brief_for_wire(sinfo.brief_json, false) or "",
-                    })
+                    table.insert(missing_uids, muid)
+                end
+            end
+            if #missing_uids > 0 then
+                local missing_sa_map = {}
+                local ok_ms, res_ms = pcall(Database.RedisGetSimpleUserAttr, context.addr_db_redis, missing_uids)
+                if ok_ms and type(res_ms) == "table" then
+                    missing_sa_map = res_ms
+                end
+                local roster_updated = false
+                for _, muid in ipairs(missing_uids) do
+                    local sinfo = settled_map[muid]
+                    if sinfo and not seen_uids[muid] then
+                        seen_uids[muid] = true
+                        local sa = missing_sa_map[muid] or {}
+                        local m_nick = sa.nick_name or ""
+                        local m_icon = math.tointeger(sa.head_icon) or 0
+                        local m_frame = math.tointeger(sa.head_frame) or 0
+                        local m_lv = calc_account_level_by_exp(sa.account_exp)
+                        local m_gid = math.tointeger(sa.guild_id) or 0
+                        local m_gname = sa.guild_name or ""
+                        local m_gbadge = math.tointeger(sa.guild_badge_frame_id) or 0
+                        local m_role = sinfo.role_id or 0
+                        table.insert(team_members, {
+                            uid = muid,
+                            report_id = sinfo.report_id or 0,
+                            status = 2,
+                            nick_name = m_nick,
+                            head_icon = m_icon,
+                            head_frame = m_frame,
+                            level = m_lv,
+                            guild_id = m_gid,
+                            guild_name = m_gname,
+                            guild_badge_frame_id = m_gbadge,
+                            role_id = m_role,
+                            brief_json = (muid ~= self_uid) and strip_brief_for_wire(sinfo.brief_json, false) or "",
+                        })
+                        if m_nick ~= "" or m_icon > 0 or m_gid > 0 then
+                            table.insert(roster_list, {
+                                uid = muid,
+                                nick_name = m_nick,
+                                head_icon = m_icon,
+                                head_frame = m_frame,
+                                level = m_lv,
+                                guild_id = m_gid,
+                                guild_name = m_gname,
+                                guild_badge_frame_id = m_gbadge,
+                                role_id = m_role,
+                            })
+                            roster_updated = true
+                        end
+                    end
+                end
+                if roster_updated and #roster_list > 0 then
+                    Database.RedisSetBattleTeamRoster(context.addr_db_redis, match_id, squad_id, json.encode(roster_list), 600)
                 end
             end
         end
@@ -5324,14 +5477,13 @@ function User.PBGetBattleReportDetailReqCmd(req)
 end
 
 -- 按 report_id 单主键懒加载完整战报详情（支持秒切已结算队友、老数据回退 settle_info、他人视角剥离乾坤匣）
-local byid_rate_window = {} -- 单玩家内存防刷限流：1 秒内最多 5 次
 function User.PBGetBattleReportByIdReqCmd(req)
     local req_uid = math.tointeger(context.uid) or 0
     if req_uid > 0 then
         local now_sec = moon.time()
-        local w = byid_rate_window[req_uid]
+        local w = context.battle_byid_rate
         if not w or w.sec ~= now_sec then
-            byid_rate_window[req_uid] = { sec = now_sec, cnt = 1 }
+            context.battle_byid_rate = { sec = now_sec, cnt = 1 }
         else
             w.cnt = w.cnt + 1
             if w.cnt > 5 then
@@ -5384,6 +5536,8 @@ function User.PBGetBattleReportByIdReqCmd(req)
                     pvp_assists = math.tointeger(si.pvp_assists) or 0,
                     pvp_yangqi_breaks = math.tointeger(si.pvp_yangqi_breaks) or 0,
                     loot_value_from_pvp = math.tointeger(si.loot_value_from_pvp) or 0,
+                    squad_rank = math.tointeger(si.squad_rank) or 0,
+                    durability_capped = math.tointeger(si.durability_capped) or 0,
                     safebox_bag = si.safebox_bag,
                     booty_coins = si.booty_coins or {},
                 }

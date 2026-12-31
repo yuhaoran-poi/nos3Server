@@ -3573,7 +3573,7 @@ bet_amount (R	betAmount
 payout (Rpayout(
 host_cheer_bonus (RhostCheerBonus
 refunded (Rrefundedbproto3
-ê∞
+ÚÆ
 guild.proto
 item.proto"±
 PBGuildSimpleInfo
@@ -4041,14 +4041,6 @@ target_uid (R	targetUid"?
 target_uid (R	targetUid
 appoint (Rappoint"A
 PBGuildSetElderRspCmd
-code (Rcode
-error (	Rerror"X
-PBGuildSetRightsReqCmd
-
-target_uid (R	targetUid
-rights_mask (R
-rightsMask"B
-PBGuildSetRightsRspCmd
 code (Rcode
 error (	Rerror"V
 PBGuildSetDutyRightsReqCmd

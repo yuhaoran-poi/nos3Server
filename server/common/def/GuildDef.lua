@@ -174,8 +174,46 @@ end
 function GuildDef.GetBossWeekAffixes(ts)
     local week_id = GuildDef.GetWeekId(ts)
     local seq = GuildDef.GetWeekSeq(ts)
+    local elem_rows = {}
+    local combo_rows = {}
+    local tbl = GameCfg and GameCfg.GuildBossAffixConfig
+    if tbl then
+        for _, row in pairs(tbl) do
+            if type(row) == "table" and row.id then
+                if row.affix_type == 1 then
+                    elem_rows[#elem_rows + 1] = row
+                elseif row.affix_type == 2 then
+                    combo_rows[#combo_rows + 1] = row
+                end
+            end
+        end
+    end
     local elem_id = 101 + (seq % 6)
+    if #elem_rows > 0 then
+        local target_mod = seq % #elem_rows
+        table.sort(elem_rows, function(a, b)
+            return (a.week_mod or 0) < (b.week_mod or 0)
+        end)
+        for _, r in ipairs(elem_rows) do
+            if r.week_mod == target_mod then
+                elem_id = r.id
+                break
+            end
+        end
+    end
     local combo_id = 201 + (seq % 4)
+    if #combo_rows > 0 then
+        local target_mod = seq % #combo_rows
+        table.sort(combo_rows, function(a, b)
+            return (a.week_mod or 0) < (b.week_mod or 0)
+        end)
+        for _, r in ipairs(combo_rows) do
+            if r.week_mod == target_mod then
+                combo_id = r.id
+                break
+            end
+        end
+    end
     return week_id, elem_id, combo_id
 end
 
@@ -216,14 +254,6 @@ function GuildDef.GetBuildingCfg(building_id, lv)
         return nil
     end
     return tbl[building_id * 1000 + lv]
-end
-
---- V11.2: 取消所有建筑建造倒计时（满额即刻生效）
----@param building_id integer
----@param lv integer
----@return integer
-function GuildDef.GetBuildingDurationSec(building_id, lv)
-    return 0
 end
 
 --- V11.2: 获取宗门等级升级所需经验 (贡献 1:1 转化, Lv.1~20 累计 ~178万)
@@ -530,7 +560,6 @@ local defaultPBGuildInfoDB = {
         guild_week_score = 0,
         week_join_uids = {},
     },
-    reserve_fund = 0,
     priority_building_id = 1,
     member_max_num = 30,
     join_mode = 0,
@@ -581,7 +610,6 @@ local defaultPBGuildRecordDB = {
 
 local defaultPBUserGuildExtDB = {
     uid = 0,
-    skill_data = { skill_levels = {} },
     last_daily_reset_ts = 0,
     donate_mat_cnt = 0,
     donate_coin_cnt = 0,
@@ -679,7 +707,6 @@ function GuildDef.EnsureGuildInfoDefaults(info, now_ts)
     info.exp = info.exp or 0
     info.exp_overflow = info.exp_overflow or 0
     info.fund = info.fund or 0
-    info.reserve_fund = info.reserve_fund or 0
     info.notice = info.notice or ""
     info.members = info.members or {}
     for _, m in pairs(info.members) do

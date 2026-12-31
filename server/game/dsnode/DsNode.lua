@@ -713,29 +713,31 @@ function DsNode.PBDsNotifyPlayerExitReqCmd(req)
         node, addr_user = context.uid_addr_map[req.msg.uid].node, context.uid_addr_map[req.msg.uid].addr_user
     end
 
-    --寻找在线用户列表，发送消息
-    if node ~= 0 or addr_user ~= 0 then
-        local send_data = {
-            roomid = req.msg.roomid,
-            need_exit_room = false,
-            is_early_retreat = false,
-            -- need_settle = req.msg.need_settle,
-            -- player_settle = req.msg.player_settle,
-        }
-        -- 现在提前撤离玩家不让踢出房间了
-        -- if req.msg.need_settle and req.msg.need_settle == 1 then
-        --     send_data.need_exit_room = true
-        -- end
-        if req.msg.need_settle and req.msg.need_settle == 1 then
-            send_data.is_early_retreat = true
-        end
-        if mine_node == node then
-            moon.send("lua", addr_user, "User.OutPlay", send_data)
+    local send_out_play = function()
+        --寻找在线用户列表，发送消息（须在结算认领 uniqid 及 BattleListPushRight 完成后再解锁玩家）
+        if node ~= 0 or addr_user ~= 0 then
+            local send_data = {
+                roomid = req.msg.roomid,
+                need_exit_room = false,
+                is_early_retreat = false,
+                -- need_settle = req.msg.need_settle,
+                -- player_settle = req.msg.player_settle,
+            }
+            -- 现在提前撤离玩家不让踢出房间了
+            -- if req.msg.need_settle and req.msg.need_settle == 1 then
+            --     send_data.need_exit_room = true
+            -- end
+            if req.msg.need_settle and req.msg.need_settle == 1 then
+                send_data.is_early_retreat = true
+            end
+            if mine_node == node then
+                moon.send("lua", addr_user, "User.OutPlay", send_data)
+            else
+                clusterd.send(node, addr_user, "User.OutPlay", send_data)
+            end
         else
-            clusterd.send(node, addr_user, "User.OutPlay", send_data)
+            moon.warn("send_user User.OutPlay failed, node = ", node, " uid= ", req.msg.uid, "addr_user = ", addr_user)
         end
-    else
-        moon.warn("send_user User.OutPlay failed, node = ", node, " uid= ", req.msg.uid, "addr_user = ", addr_user)
     end
 
     -- 往数据库中写入结算信息并通知User（增加 already_settle[uid] 幂等锁防与 PlayEnd 双重结算）
@@ -832,6 +834,8 @@ function DsNode.PBDsNotifyPlayerExitReqCmd(req)
             Database.BattleListPushRight(context.addr_db_redis, Database.GetBattleSettleKey(), req.msg.uid,
                 req.msg.player_settle)
 
+            send_out_play()
+
             if node ~= 0 or addr_user ~= 0 then
                 if mine_node == node then
                     moon.send("lua", addr_user, "User.NotifyGameSettle")
@@ -840,6 +844,10 @@ function DsNode.PBDsNotifyPlayerExitReqCmd(req)
                 end
             end
         end
+    end
+
+    if not did_settle then
+        send_out_play()
     end
 
     if PvpveLogic.IsPvpveDsId(req.msg.roomid) and req.msg.need_settle == 1 then

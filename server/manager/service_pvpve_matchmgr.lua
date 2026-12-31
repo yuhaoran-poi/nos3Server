@@ -15,6 +15,10 @@ local context = {
         ["5001_1"] = {}, -- ticket_id array
         ["5001_2"] = {},
     },
+    pool_last_enqueue_ts = {
+        ["5001_1"] = 0,
+        ["5001_2"] = 0,
+    },
     tickets = {},          -- ticket_id -> ticket
     uid_ticket = {},       -- uid -> ticket_id
     room_ticket = {},      -- lobby_roomid -> ticket_id
@@ -23,11 +27,16 @@ local context = {
     uid_match = {},        -- uid -> match_id
     match_addr_dsnode = {},-- match_id -> { nid, addr_dsnode }
     recent_encounters = {},-- uid -> { recent match opponent uid lists (max 3) }
-    -- 3 个运行期熔断开关（pvpve_max_alive_ai 已移至 UE5 DS 侧配置，不再保留死字段）
+    -- 运行期熔断与匹配降档热调参数（pvpve_max_alive_ai 已移至 UE5 DS 侧配置）
     runtime_cfg = {
         pvpve_enabled = true,
         pvpve_max_concurrent_matches = 64,
         pvpve_match_rate_limit = 5,
+        pvpve_cancel_protect_sec = 5,
+        pvpve_min_teams = 2,
+        pvpve_min_players = 2,
+        pvpve_idle_start_sec = 60,
+        pvpve_fast_start_wait_sec = 90,
     },
     launch_ts_window = {}, -- 最近1分钟成局时间戳（限流）
 }

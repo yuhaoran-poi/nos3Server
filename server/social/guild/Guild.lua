@@ -242,16 +242,6 @@ local function report_boss_rank(guild_info)
     end)
 end
 
-local function is_all_buildings_max(guild_info)
-    local b = guild_info.buildings or {}
-    for id = 1, 5 do
-        if (b[id] or 1) < 20 then
-            return false
-        end
-    end
-    return true
-end
-
 local function build_simple_info(info)
     local president = info.members and info.members[info.president_uid]
     local active_num = 0
@@ -282,15 +272,8 @@ end
 
 local sync_summary_to_mgr
 
-local function complete_building_upgrade(info, op_name)
-    local bid = info.upgrading_building_id or 0
-    if bid < 1 or bid > 5 then
-        info.upgrading_building_id = 0
-        info.upgrade_end_ts = 0
-        info.upgrade_total_sec = 0
-        info.upgrade_assist_uids = {}
-        return false
-    end
+local function complete_building_upgrade(info, bid, op_name)
+    if not bid or bid < 1 or bid > 5 then return false end
     info.buildings = info.buildings or { [1] = 1, [2] = 1, [3] = 1, [4] = 1, [5] = 1 }
     local cur_lv = info.buildings[bid] or 1
     local max_lv = GuildDef.GetBuildingMaxLevel(bid)
@@ -301,11 +284,6 @@ local function complete_building_upgrade(info, op_name)
     if bid == 1 then
         info.member_max_num = GuildDef.GetMainHallMaxMembers(new_lv)
     end
-
-    info.upgrading_building_id = 0
-    info.upgrade_end_ts = 0
-    info.upgrade_total_sec = 0
-    info.upgrade_assist_uids = {}
 
     scripts.GuildRecord.AddRecord(EGuildRecordType.eRT_BuildingUpgrade, 0, op_name or "", 0, "", bid, new_lv)
     sync_summary_to_mgr(info)
@@ -320,16 +298,6 @@ local function complete_building_upgrade(info, op_name)
         assist_cnt = 0,
     })
     return true, bid, new_lv
-end
-
-local function check_finish_building_upgrade(info, now_ts)
-    local bid = info.upgrading_building_id or 0
-    local end_ts = info.upgrade_end_ts or 0
-    if bid >= 1 and bid <= 5 and end_ts > 0 and (now_ts or os.time()) >= end_ts then
-        local done, fbid, fnew_lv = complete_building_upgrade(info, "")
-        return done, fbid, fnew_lv
-    end
-    return false
 end
 
 local function sync_summary_to_mgr_impl(info)
@@ -510,7 +478,6 @@ function Guild.Create(guild_id, show_uid, guild_name, badge_char, creator_uid, o
     info.exp = 0
     info.exp_overflow = 0
     info.fund = 0
-    info.reserve_fund = 0
     info.president_uid = creator_uid
     info.build_ts = now
     info.status = EGuildStatus.eGS_Normal
@@ -628,12 +595,6 @@ end
 -- 查询接口
 -- ============================================================================
 
-function Guild.GetSimpleInfo()
-    local info = scripts.GuildModel.GetGuildInfoDB()
-    if not info then return nil end
-    return build_simple_info(info)
-end
-
 function Guild.GetBuildingLevels()
     local info = scripts.GuildModel.GetGuildInfoDB()
     if not info then return { [1] = 1, [2] = 1, [3] = 1, [4] = 1, [5] = 1 } end
@@ -669,23 +630,6 @@ function Guild.GetBossBuffInfo()
     }
 end
 
-function Guild.GetBossMilestoneContext()
-    local info = scripts.GuildModel.GetGuildInfoDB()
-    if not info then
-        return { code = ErrorCode.GuildNotExist }
-    end
-    check_roll_week(info, os.time())
-    local b = info.buildings or {}
-    return {
-        code = ErrorCode.None,
-        week_id = info.boss_week.week_id,
-        demon_tower_lv = b[EGuildBuildingType.eGB_AppraisePavilion] or 1,
-        max_members = info.member_max_num or GuildDef.GetMainHallMaxMembers((b[1] or 1)),
-        guild_week_breaks = info.boss_week.guild_week_breaks or 0,
-        guild_week_score = info.boss_week.guild_week_score or 0,
-    }
-end
-
 function Guild.GetDetail(uid)
     local scope <close> = lock()
     local info = scripts.GuildModel.GetGuildInfoDB()
@@ -693,24 +637,16 @@ function Guild.GetDetail(uid)
         return { code = ErrorCode.GuildNotExist }
     end
     local now_ts = os.time()
-    local b_changed = check_finish_building_upgrade(info, now_ts)
     local daily_cat, cat_changed = scripts.GuildTreasury.EnsureDailyDonateCategory(info, now_ts)
     local s_changed = ensure_daily_stipend_settlement(info, now_ts)
     local _, a_changed = ensure_appraise_state(info, now_ts)
     local board_map, d_changed = ensure_divination_day(info, now_ts)
-    if check_roll_week(info, now_ts) or prune_lists(info, now_ts) or b_changed or cat_changed or s_changed or a_changed or d_changed then
+    if check_roll_week(info, now_ts) or prune_lists(info, now_ts) or cat_changed or s_changed or a_changed or d_changed then
         scripts.GuildModel.MutGetGuildInfoDB()
     end
     local member = info.members[uid]
     if not member then
         return { code = ErrorCode.GuildMemberNotExist }
-    end
-    local self_assisted = false
-    for _, auid in ipairs(info.upgrade_assist_uids or {}) do
-        if auid == uid then
-            self_assisted = true
-            break
-        end
     end
     -- V11.2: 同步当前宗门鉴宝架在架列表（按 shelf_id 倒序，最多 50 条）
     local shelves_out = {}
@@ -780,9 +716,7 @@ function Guild.GetDetail(uid)
         exp = info.exp or 0,
         exp_overflow = info.exp_overflow or 0,
         fund = info.fund or 0,
-        reserve_fund = info.reserve_fund or 0,
         buildings = table.copy(info.buildings or { [1] = 1, [2] = 1, [3] = 1, [4] = 1, [5] = 1 }),
-        priority_building_id = info.priority_building_id or 1,
         boss_week = {
             week_id = info.boss_week.week_id,
             elem_affix_id = info.boss_week.elem_affix_id,
@@ -794,11 +728,6 @@ function Guild.GetDetail(uid)
         my_rights = (member.duty_id == EGuildDuty.eGD_President) and ALL_RIGHTS_MASK or (member.duty_rights or 0),
         week_boss_score = info.boss_week.guild_week_score or 0,
         pending_transfer = (info.pending_transfer and (info.pending_transfer.target_uid or 0) > 0) and info.pending_transfer or nil,
-        upgrading_building_id = info.upgrading_building_id or 0,
-        upgrade_end_ts = info.upgrade_end_ts or 0,
-        upgrade_total_sec = info.upgrade_total_sec or 0,
-        upgrade_assist_cnt = #(info.upgrade_assist_uids or {}),
-        self_assisted_upgrade = self_assisted,
         daily_donate_cat_id = daily_cat or 1,
         unlocked_badge_frames = info.unlocked_badge_frames or { 1, 2, 3 },
         recruit_notice = info.recruit_notice or "",
@@ -812,10 +741,13 @@ function Guild.GetDetail(uid)
         yesterday_supply_score = member.yesterday_supply_score or 0,
         yesterday_supply_grade = member.yesterday_supply_grade or 0,
         today_supply_score = today_supply_score,
+        vice_president_rights = (info.vice_president_rights ~= nil) and (info.vice_president_rights & 31) or (ALL_RIGHTS_MASK & 31),
+        elder_rights = (info.elder_rights ~= nil) and (info.elder_rights & 31) or DEFAULT_ELDER_RIGHTS,
     }
 end
 
 function Guild.GetDailyDonateCategory()
+    local scope <close> = lock()
     local info = scripts.GuildModel.GetGuildInfoDB()
     if not info or info.status ~= EGuildStatus.eGS_Normal then
         return { code = ErrorCode.GuildNotExist }
@@ -886,6 +818,7 @@ function Guild.GetRecords(page, page_size)
 end
 
 function Guild.MemberOnline(uid, online, nickname, account_lv)
+    local scope <close> = lock()
     local info = scripts.GuildModel.GetGuildInfoDB()
     if not info or not info.members[uid] then
         return
@@ -1234,21 +1167,6 @@ function Guild.ModifyJoinSetting(op_uid, join_mode, min_level, recruit_notice)
     return { code = ErrorCode.None, join_mode = jm, min_level = ml, recruit_notice = info.recruit_notice or "" }
 end
 
-function Guild.SetRights(op_uid, target_uid, rights_mask)
-    local scope <close> = lock()
-    local info = scripts.GuildModel.MutGetGuildInfoDB()
-    if not info or info.president_uid ~= op_uid then
-        return { code = ErrorCode.GuildNoPermission }
-    end
-    local target = info.members[target_uid]
-    if not target or (target.duty_id ~= EGuildDuty.eGD_Elder and target.duty_id ~= EGuildDuty.eGD_VicePresident) then
-        return { code = ErrorCode.GuildNoPermission }
-    end
-    target.duty_rights = (tonumber(rights_mask) or 0) & ALL_RIGHTS_MASK
-    push_to_users(get_online_uids(info), "PBGuildMemberChangeSyncCmd", { op = 2, member = target })
-    return { code = ErrorCode.None }
-end
-
 --- V12.6 (11.A): 按职务模板统一配置副宗主/长老默认权限并同步刷新所有在职成员
 function Guild.SetDutyRights(op_uid, duty_id, rights_mask)
     local scope <close> = lock()
@@ -1318,7 +1236,7 @@ function Guild.ModifyBadge(op_uid, new_badge_char, badge_frame_id)
         notify_user_event(uid, "GuildProxy.OnGuildMetaUpdated", info.name, info.badge_char, info.badge_frame_id)
     end
     push_to_users(get_online_uids(info), "PBGuildInfoSyncCmd", {
-        info = summary, exp = info.exp, exp_overflow = info.exp_overflow, fund = info.fund, reserve_fund = info.reserve_fund,
+        info = summary, exp = info.exp, exp_overflow = info.exp_overflow, fund = info.fund, reserve_fund = 0,
     })
     return { code = ErrorCode.None }
 end
@@ -1351,7 +1269,7 @@ function Guild.ModifyName(op_uid, new_name)
         notify_user_event(uid, "GuildProxy.OnGuildMetaUpdated", info.name, info.badge_char, info.badge_frame_id)
     end
     push_to_users(get_online_uids(info), "PBGuildInfoSyncCmd", {
-        info = summary, exp = info.exp, exp_overflow = info.exp_overflow, fund = info.fund, reserve_fund = info.reserve_fund,
+        info = summary, exp = info.exp, exp_overflow = info.exp_overflow, fund = info.fund, reserve_fund = 0,
     })
     return { code = ErrorCode.None, new_name = new_name }
 end
@@ -1448,11 +1366,6 @@ function Guild.Expel(op_uid, target_uid)
     send_mail_template({ target_uid }, 2000032, info.name)
     notify_user_event(target_uid, "GuildProxy.OnGuildKicked", info.name, cooldown_until, unlocked_uniqids)
     return { code = ErrorCode.None }
-end
-
-function Guild.Restore(_op_uid, _target_uid)
-    -- V9.0: 24h 误踢恢复功能已废弃，保留接口兼容协议返回过期/不可用
-    return { code = ErrorCode.GuildRestoreExpired }
 end
 
 function Guild.Quit(uid)
@@ -1647,9 +1560,6 @@ function Guild.CheckOfflineAutoTransfer()
     if ensure_daily_stipend_settlement(info, now) then
         changed = true
     end
-    if check_finish_building_upgrade(info, now) then
-        changed = true
-    end
     local leader = info.members[info.president_uid]
     if not leader then
         return
@@ -1792,7 +1702,7 @@ function Guild.Donate(uid, donate_type, add_contrib, _add_exp, add_fund)
         new_exp = info.exp or 0,
         new_exp_overflow = 0,
         new_fund = info.fund or 0,
-        new_reserve_fund = info.reserve_fund or 0,
+        new_reserve_fund = 0,
     }
 end
 
@@ -1822,7 +1732,7 @@ function Guild.AddMissionFund(uid, base_fund, add_contrib)
         code = ErrorCode.None,
         final_fund = final_fund,
         new_fund = info.fund or 0,
-        new_reserve_fund = info.reserve_fund or 0,
+        new_reserve_fund = 0,
     }
 end
 
@@ -1840,7 +1750,7 @@ function Guild.AdminGetDetail()
         exp = info.exp or 0,
         exp_overflow = info.exp_overflow or 0,
         fund = info.fund or 0,
-        reserve_fund = info.reserve_fund or 0,
+        reserve_fund = 0,
         buildings = table.copy(info.buildings or { [1] = 1, [2] = 1, [3] = 1, [4] = 1, [5] = 1 }),
     }
 end
@@ -1859,7 +1769,7 @@ function Guild.AdminAddFund(amount)
     return {
         code = ErrorCode.None,
         new_fund = info.fund or 0,
-        new_reserve_fund = info.reserve_fund or 0,
+        new_reserve_fund = 0,
     }
 end
 
@@ -1950,7 +1860,6 @@ function Guild.UpgradeBuilding(op_uid, building_id)
         return { code = ErrorCode.GuildBuildingNeedMainLv }
     end
     local now = os.time()
-    check_finish_building_upgrade(info, now)
 
     if op_uid ~= info.president_uid and not GuildDef.HasRight(op, EGuildRightBit.eGR_UpgradeBuilding) then
         return { code = ErrorCode.GuildBuildingNoRight }
@@ -1981,8 +1890,7 @@ function Guild.UpgradeBuilding(op_uid, building_id)
     end
 
     info.fund = (info.fund or 0) - need_fund
-    info.upgrading_building_id = building_id
-    local _, _, new_lv = complete_building_upgrade(info, op.nickname or "")
+    local _, _, new_lv = complete_building_upgrade(info, building_id, op.nickname or "")
     scripts.GuildModel.Save(false)
     return {
         code = ErrorCode.None,
@@ -1993,71 +1901,6 @@ function Guild.UpgradeBuilding(op_uid, building_id)
         remain_fund = info.fund or 0,
         upgrade_end_ts = 0,
         upgrade_total_sec = 0,
-    }
-end
-
-function Guild.AssistUpgrade(op_uid)
-    local scope <close> = lock()
-    local info = scripts.GuildModel.MutGetGuildInfoDB()
-    if not info or info.status ~= EGuildStatus.eGS_Normal then
-        return { code = ErrorCode.GuildNotExist }
-    end
-    local op = info.members[op_uid]
-    if not op then
-        return { code = ErrorCode.GuildMemberNotExist }
-    end
-    local now = os.time()
-    local already_done, _, done_lv = check_finish_building_upgrade(info, now)
-    if already_done then
-        return { code = ErrorCode.None, finished = true, new_level = done_lv, new_upgrade_end_ts = 0, assist_cnt = 0 }
-    end
-    if (info.upgrading_building_id or 0) == 0 then
-        return { code = ErrorCode.OperationNotPermit }
-    end
-    info.upgrade_assist_uids = info.upgrade_assist_uids or {}
-    for _, auid in ipairs(info.upgrade_assist_uids) do
-        if auid == op_uid then
-            return { code = ErrorCode.OperationNotPermit }
-        end
-    end
-    local max_assist = GuildDef.GetBaseConst("BuildAssistMaxCnt", 20)
-    if #info.upgrade_assist_uids >= max_assist then
-        return { code = ErrorCode.OperationNotPermit }
-    end
-
-    info.upgrade_assist_uids[#info.upgrade_assist_uids + 1] = op_uid
-    local cut_bp = GuildDef.GetBaseConst("BuildAssistCutBp", 500)
-    local cut_sec = math.max(1, math.floor((info.upgrade_total_sec or 1800) * cut_bp / 10000))
-    info.upgrade_end_ts = (info.upgrade_end_ts or now) - cut_sec
-    scripts.GuildRecord.AddRecord(EGuildRecordType.eRT_AssistUpgrade, op_uid, op.nickname or "", 0, "", info.upgrading_building_id, cut_sec)
-
-    if info.upgrade_end_ts <= now then
-        local _, _, new_lv = complete_building_upgrade(info, op.nickname or "")
-        scripts.GuildModel.Save(false)
-        return {
-            code = ErrorCode.None,
-            new_upgrade_end_ts = 0,
-            assist_cnt = 0,
-            finished = true,
-            new_level = new_lv,
-        }
-    end
-    push_to_users(get_online_uids(info), "PBGuildBuildingUpgradeSyncCmd", {
-        building_id = info.upgrading_building_id,
-        new_level = (info.buildings and info.buildings[info.upgrading_building_id]) or 1,
-        op_name = op.nickname or "",
-        remain_fund = info.fund or 0,
-        new_max_members = info.member_max_num or 30,
-        upgrade_end_ts = info.upgrade_end_ts,
-        upgrade_total_sec = info.upgrade_total_sec or 0,
-        assist_cnt = #info.upgrade_assist_uids,
-    })
-    return {
-        code = ErrorCode.None,
-        new_upgrade_end_ts = info.upgrade_end_ts,
-        assist_cnt = #info.upgrade_assist_uids,
-        finished = false,
-        new_level = (info.buildings and info.buildings[info.upgrading_building_id]) or 1,
     }
 end
 
@@ -2198,14 +2041,10 @@ function Guild.ApplyWarSettleFund(add_fund, delta_season_pts)
     if not info or info.status ~= EGuildStatus.eGS_Normal then
         return { code = ErrorCode.GuildNotExist }
     end
-    if is_all_buildings_max(info) then
-        info.reserve_fund = (info.reserve_fund or 0) + (add_fund or 0)
-    else
-        info.fund = (info.fund or 0) + (add_fund or 0)
-    end
+    info.fund = (info.fund or 0) + (add_fund or 0)
     scripts.GuildModel.Save(false)
     sync_summary_to_mgr(info)
-    return { code = ErrorCode.None, fund = info.fund or 0, reserve_fund = info.reserve_fund or 0, delta_season_pts = delta_season_pts or 0 }
+    return { code = ErrorCode.None, fund = info.fund or 0, reserve_fund = 0, delta_season_pts = delta_season_pts or 0 }
 end
 
 -- ============================================================================
@@ -2774,6 +2613,7 @@ function Guild.DivinationInteract(uid, target_uid, op)
 end
 
 function Guild.GetDivinationResonance(uid)
+    local scope <close> = lock()
     local info = scripts.GuildModel.GetGuildInfoDB()
     if not info or info.status ~= EGuildStatus.eGS_Normal then
         return { code = ErrorCode.GuildNotExist }

@@ -118,19 +118,21 @@ local function call_user_cmd(uid, cmd, ...)
     return res, err
 end
 
-local function sync_ticket_state(tk, state, countdown_sec, match_id, squad_id, reason, queue_hint)
+local function sync_ticket_state(tk, state, countdown_sec, match_id, squad_id, reason, queue_hint, exclude_uids)
     local wait_sec = math.max(0, moon.time() - (tk.enqueue_ts or moon.time()))
     for _, p in ipairs(tk.players or {}) do
-        send_user_cmd(p.uid, "PvpveMatch.OnPvpveMatchStateSync", {
-            state = state,
-            pool_id = tk.pool_id or "",
-            wait_sec = wait_sec,
-            countdown_sec = countdown_sec or 0,
-            match_id = match_id or 0,
-            squad_id = squad_id or 0,
-            reason = reason or "",
-            queue_hint = queue_hint or "",
-        })
+        if not (exclude_uids and exclude_uids[p.uid]) then
+            send_user_cmd(p.uid, "PvpveMatch.OnPvpveMatchStateSync", {
+                state = state,
+                pool_id = tk.pool_id or "",
+                wait_sec = wait_sec,
+                countdown_sec = countdown_sec or 0,
+                match_id = match_id or 0,
+                squad_id = squad_id or 0,
+                reason = reason or "",
+                queue_hint = queue_hint or "",
+            })
+        end
     end
 end
 
@@ -472,12 +474,55 @@ local function query_cb(rsp_data)
     return true, gs.labels["agones.dev/sdk-clb_address"]
 end
 
+local function ready_waitds_match(mid, ds_address, ds_ip)
+    context.waitds_matches[mid] = nil
+    local m = context.active_matches[mid]
+    if m and not m.ending then
+        m.ds_address = ds_address
+        m.ds_ip = ds_ip
+        m.ds_dispatch_ts = moon.time()
+        m.escrow.state = "MATCH_RUNNING"
+        save_escrow(mid, m.escrow)
+        moon.info(string.format("[PVPVE][DS_READY] match=%d pool=%s ds_address=%s ds_ip=%s uids=%d",
+            mid, tostring(m.pool_id), tostring(ds_address), tostring(ds_ip), #(m.uids or {})))
+        for squad_idx, sq in ipairs(m.squads or {}) do
+            for _, tk in ipairs(sq.tickets or {}) do
+                sync_ticket_state(tk, 4, 0, mid, squad_idx, "", "正在进入诡域...")
+            end
+        end
+        dispatch_enter_ds_staggered(m, ds_address, ds_ip)
+    end
+end
+
+local function fail_waitds_match(mid, reason)
+    local m = context.active_matches[mid]
+    if m and not m.ending then
+        if (reason == "DS_NEVER_CONNECTED" or reason == "DS_CONNECT_TIMEOUT") and m.ds_connected then
+            return
+        end
+        m.ending = true
+        moon.error(string.format("[PVPVE][DS_FAIL] match=%d pool=%s reason=%s uids=%d",
+            mid, tostring(m.pool_id), tostring(reason), #(m.uids or {})))
+        local ds_addr = context.match_addr_dsnode and context.match_addr_dsnode[mid]
+        if ds_addr then
+            pcall(clusterd.send, ds_addr.nid, ds_addr.addr_dsnode, "DsNode.Exit", { silent = true })
+        end
+        refund_all_escrow(mid, reason)
+        for _, uid in ipairs(m.uids or {}) do
+            send_user_cmd(uid, "User.OutPlay", { roomid = mid })
+        end
+        for _, tk in ipairs(m.all_tickets or {}) do
+            sync_ticket_state(tk, 5, 0, mid, 0, reason, "服务器分配异常，门票已自动退回")
+        end
+        release_match_resources(mid, reason)
+    end
+end
+
 local function check_waitds_matches()
     local now = moon.time()
     local to_fail = {}
-    local to_ready = {}
 
-    -- Snapshot keys before yielding on httpc calls to avoid mutation during pairs()
+    -- Snapshot keys before spawning async httpc polls to avoid mutation during pairs()
     local mids = {}
     for mid, _ in pairs(context.waitds_matches) do
         table.insert(mids, mid)
@@ -489,63 +534,86 @@ local function check_waitds_matches()
         end
         if (now - v.start_ts) >= DS_CONNECT_TIMEOUT_SEC then
             table.insert(to_fail, { mid = mid, reason = "DS_CONNECT_TIMEOUT" })
-        elseif (now - v.last_poll_ts) >= 5 then
+        elseif not v.polling and (now - v.last_poll_ts) >= 5 then
             v.last_poll_ts = now
-            if v.status == 0 then
-                if not context.conf.allocate_url or context.conf.allocate_url == "" then
-                    moon.error("[PVPVE] allocate_url missing in service conf!")
-                    v.failcnt = v.failcnt + 1
-                else
-                    local resp = httpc.post(context.conf.allocate_url, v.allocate_data)
-                    local ok, rsp_data = pcall(json.decode, (resp and resp.body) or "")
-                    if ok then
-                        local aok, ret = allocate_cb(rsp_data)
-                        if aok and ret then
-                            v.ds_ip = ret.ds_ip
-                            v.region = ret.region
-                            v.status = 1
-                            v.failcnt = 0
-                        else
+            v.polling = true
+            local poll_status = v.status
+            local alloc_url = context.conf.allocate_url
+            local query_url = context.conf.query_url
+            local alloc_data = v.allocate_data
+            local poll_region = v.region
+            moon.async(function()
+                local ok_poll, err_poll = xpcall(function()
+                    if poll_status == 0 then
+                        if not alloc_url or alloc_url == "" then
+                            moon.error("[PVPVE] allocate_url missing in service conf!")
                             v.failcnt = v.failcnt + 1
-                            moon.error(string.format("[PVPVE][AGONES_ALLOC] match=%d status=0 failcnt=%d http_status=%s body=%s",
-                                mid, v.failcnt, tostring(resp and resp.status_code), tostring(resp and resp.body):sub(1, 240)))
-                        end
-                    else
-                        v.failcnt = v.failcnt + 1
-                        moon.error(string.format("[PVPVE][AGONES_ALLOC_JSON] match=%d status=0 failcnt=%d http_status=%s body=%s",
-                            mid, v.failcnt, tostring(resp and resp.status_code), tostring(resp and resp.body):sub(1, 240)))
-                    end
-                end
-            elseif v.status == 1 then
-                if not context.conf.query_url or context.conf.query_url == "" then
-                    moon.error("[PVPVE] query_url missing in service conf!")
-                    v.failcnt = v.failcnt + 1
-                else
-                    local get_url = tostring(context.conf.query_url) .. "?name=" .. tostring(v.region)
-                    local resp = httpc.get(get_url)
-                    local ok, rsp_data = pcall(json.decode, (resp and resp.body) or "")
-                    if ok then
-                        local qok, ds_addr = query_cb(rsp_data)
-                        if qok and ds_addr then
-                            v.ds_address = ds_addr
-                            v.status = 2
-                            table.insert(to_ready, { mid = mid, ds_address = ds_addr, ds_ip = v.ds_ip })
                         else
-                            v.failcnt = v.failcnt + 1
-                            moon.error(string.format("[PVPVE][AGONES_QUERY] match=%d region=%s failcnt=%d http_status=%s body=%s",
-                                mid, tostring(v.region), v.failcnt, tostring(resp and resp.status_code), tostring(resp and resp.body):sub(1, 240)))
+                            local resp = httpc.post(alloc_url, alloc_data)
+                            if context.waitds_matches[mid] ~= v then
+                                return
+                            end
+                            local ok, rsp_data = pcall(json.decode, (resp and resp.body) or "")
+                            if ok then
+                                local aok, ret = allocate_cb(rsp_data)
+                                if aok and ret then
+                                    v.ds_ip = ret.ds_ip
+                                    v.region = ret.region
+                                    v.status = 1
+                                    v.failcnt = 0
+                                else
+                                    v.failcnt = v.failcnt + 1
+                                    moon.error(string.format("[PVPVE][AGONES_ALLOC] match=%d status=0 failcnt=%d http_status=%s body=%s",
+                                        mid, v.failcnt, tostring(resp and resp.status_code), tostring(resp and resp.body):sub(1, 240)))
+                                end
+                            else
+                                v.failcnt = v.failcnt + 1
+                                moon.error(string.format("[PVPVE][AGONES_ALLOC_JSON] match=%d status=0 failcnt=%d http_status=%s body=%s",
+                                    mid, v.failcnt, tostring(resp and resp.status_code), tostring(resp and resp.body):sub(1, 240)))
+                            end
                         end
-                    else
-                        v.failcnt = v.failcnt + 1
-                        moon.error(string.format("[PVPVE][AGONES_QUERY_JSON] match=%d region=%s failcnt=%d http_status=%s body=%s",
-                            mid, tostring(v.region), v.failcnt, tostring(resp and resp.status_code), tostring(resp and resp.body):sub(1, 240)))
+                    elseif poll_status == 1 then
+                        if not query_url or query_url == "" then
+                            moon.error("[PVPVE] query_url missing in service conf!")
+                            v.failcnt = v.failcnt + 1
+                        else
+                            local get_url = tostring(query_url) .. "?name=" .. tostring(poll_region)
+                            local resp = httpc.get(get_url)
+                            if context.waitds_matches[mid] ~= v then
+                                return
+                            end
+                            local ok, rsp_data = pcall(json.decode, (resp and resp.body) or "")
+                            if ok then
+                                local qok, ds_addr = query_cb(rsp_data)
+                                if qok and ds_addr then
+                                    v.ds_address = ds_addr
+                                    v.status = 2
+                                    ready_waitds_match(mid, ds_addr, v.ds_ip)
+                                    return
+                                else
+                                    v.failcnt = v.failcnt + 1
+                                    moon.error(string.format("[PVPVE][AGONES_QUERY] match=%d region=%s failcnt=%d http_status=%s body=%s",
+                                        mid, tostring(poll_region), v.failcnt, tostring(resp and resp.status_code), tostring(resp and resp.body):sub(1, 240)))
+                                end
+                            else
+                                v.failcnt = v.failcnt + 1
+                                moon.error(string.format("[PVPVE][AGONES_QUERY_JSON] match=%d region=%s failcnt=%d http_status=%s body=%s",
+                                    mid, tostring(poll_region), v.failcnt, tostring(resp and resp.status_code), tostring(resp and resp.body):sub(1, 240)))
+                            end
+                        end
                     end
+                    if context.waitds_matches[mid] == v then
+                        local max_fail = (v.status == 0) and 5 or 22
+                        if v.failcnt >= max_fail then
+                            fail_waitds_match(mid, "AGONES_ALLOC_FAIL")
+                        end
+                    end
+                end, debug.traceback)
+                v.polling = false
+                if not ok_poll then
+                    moon.error(string.format("[PVPVE][AGONES_POLL_ERR] match=%d err=%s", mid, tostring(err_poll)))
                 end
-            end
-            local max_fail = (v.status == 0) and 5 or 22
-            if v.failcnt >= max_fail then
-                table.insert(to_fail, { mid = mid, reason = "AGONES_ALLOC_FAIL" })
-            end
+            end)
         end
         ::continue_waitds::
     end
@@ -578,51 +646,14 @@ local function check_waitds_matches()
                 end
             end
             for _, tk in ipairs(m.all_tickets or {}) do
-                sync_ticket_state(tk, 5, 0, mid, 0, "MAX_DURATION_TIMEOUT", "战场超时异常结束，门票已自动退回")
+                sync_ticket_state(tk, 5, 0, mid, 0, "MAX_DURATION_TIMEOUT", "战场超时异常结束，门票已自动退回", m.exited_uids)
             end
             release_match_resources(mid, "max_duration_timeout")
         end
     end
 
-    for _, r in ipairs(to_ready) do
-        context.waitds_matches[r.mid] = nil
-        local m = context.active_matches[r.mid]
-        if m and not m.ending then
-            m.ds_address = r.ds_address
-            m.ds_ip = r.ds_ip
-            m.ds_dispatch_ts = moon.time()
-            m.escrow.state = "MATCH_RUNNING"
-            save_escrow(r.mid, m.escrow)
-            for squad_idx, sq in ipairs(m.squads or {}) do
-                for _, tk in ipairs(sq.tickets or {}) do
-                    sync_ticket_state(tk, 4, 0, r.mid, squad_idx, "", "正在进入诡域...")
-                end
-            end
-            dispatch_enter_ds_staggered(m, r.ds_address, r.ds_ip)
-        end
-    end
-
     for _, f in ipairs(to_fail) do
-        local m = context.active_matches[f.mid]
-        if m and not m.ending then
-            if (f.reason == "DS_NEVER_CONNECTED" or f.reason == "DS_CONNECT_TIMEOUT") and m.ds_connected then
-                goto continue_fail_item
-            end
-            m.ending = true
-            local ds_addr = context.match_addr_dsnode and context.match_addr_dsnode[f.mid]
-            if ds_addr then
-                pcall(clusterd.send, ds_addr.nid, ds_addr.addr_dsnode, "DsNode.Exit", { silent = true })
-            end
-            refund_all_escrow(f.mid, f.reason)
-            for _, uid in ipairs(m.uids or {}) do
-                send_user_cmd(uid, "User.OutPlay", { roomid = f.mid })
-            end
-            for _, tk in ipairs(m.all_tickets or {}) do
-                sync_ticket_state(tk, 5, 0, f.mid, 0, f.reason, "服务器分配异常，门票已自动退回")
-            end
-            release_match_resources(f.mid, f.reason)
-        end
-        ::continue_fail_item::
+        fail_waitds_match(f.mid, f.reason)
     end
 end
 
@@ -644,225 +675,274 @@ local function launch_match_countdown_3s(pool_id, squads, audit_hits)
     table.insert(context.launch_ts_window, now)
     context.pending_match_cnt = (context.pending_match_cnt or 0) + 1
 
-    local preview_mid = alloc_match_id()
-    -- Zero-yield sync notification so TryFormMatches never yields mid-loop
     moon.async(function()
-        for squad_idx, sq in ipairs(squads) do
-            for _, tk in ipairs(sq.tickets) do
-                sync_ticket_state(tk, 2, 3, preview_mid, squad_idx, "", "")
-            end
-        end
-    end)
-
-    if audit_hits and #audit_hits > 0 then
-        moon.warn(string.format("[AntiCheat][PVPVE_COLLISION] match=%d pool=%s hits=%s",
-            preview_mid, pool_id, json.encode(audit_hits)))
-    end
-
-    moon.async(function()
-        moon.sleep(COUNTDOWN_MS)
-        local dec_pending = function()
-            if (context.pending_match_cnt or 0) > 0 then
-                context.pending_match_cnt = context.pending_match_cnt - 1
-            end
-        end
-
-        local rule_cfg = PvpveLogic.RULE_CFG[pool_id]
-        local fee = (rule_cfg and rule_cfg.entry_fee) or 0
-        local escrow = {
-            match_id = preview_mid,
-            pool_id = pool_id,
-            state = "ESCROW_LOCKING",
-            create_ts = moon.time(),
-            entries = {},
-        }
-        -- Persist escrow BEFORE deducting coins so Mgr crash mid-deduct can always recover!
-        save_escrow(preview_mid, escrow)
-
-        -- 按大厅小队原子扣票；若某队掉线/余额不足，仅踢出异常队并退回已扣者，其余健康队秒回队头！
-        local failed_tickets = {}
-        local healthy_tickets = {}
-        for _, tk in ipairs(all_tickets) do
-            local tk_ok = true
-            local tk_paid_uids = {}
-            for _, p in ipairs(tk.players) do
-                local res, err = call_user_cmd(p.uid, "PvpveMatch.EscrowDeductTicket", preview_mid, fee)
-                if res and res.ok then
-                    table.insert(tk_paid_uids, p.uid)
-                    escrow.entries[tostring(p.uid)] = { fee = fee, paid = true, refunded = false, settled = false }
-                    save_escrow(preview_mid, escrow)
-                else
-                    tk_ok = false
-                    moon.warn(string.format("[PVPVE] ticket deduct fail match=%d uid=%d err=%s",
-                        preview_mid, p.uid, tostring(err or (res and res.error))))
-                    break
+        local preview_mid = 0
+        local escrow = nil
+        local match_registered = false
+        local pending_decremented = false
+        local function dec_pending()
+            if not pending_decremented then
+                pending_decremented = true
+                if (context.pending_match_cnt or 0) > 0 then
+                    context.pending_match_cnt = context.pending_match_cnt - 1
                 end
             end
-            if tk_ok then
-                table.insert(healthy_tickets, tk)
-            else
-                -- 回滚该异常队内已扣成员（逐人持久化防止崩溃双退；退款与待退队列均失败时保留托管账本供重启恢复）
-                for _, puid in ipairs(tk_paid_uids) do
-                    local refunded_now, queued_ok = refund_player_ticket(puid, preview_mid, fee, "squad_deduct_rollback")
-                    if refunded_now or queued_ok then
-                        escrow.entries[tostring(puid)] = nil
-                        save_escrow(preview_mid, escrow)
-                    end
-                end
-                table.insert(failed_tickets, tk)
-            end
         end
 
-        if #failed_tickets > 0 then
-            -- 退回健康队已扣费用；仅将全员在线退款成功的健康队秒回队头，离线异常队移至 failed_tickets
-            local requeue_ok_tickets = {}
-            local all_rollback_resolved = true
-            for _, tk in ipairs(healthy_tickets) do
-                local tk_online_ok = true
+        local ok_launch, err_launch = xpcall(function()
+            preview_mid = alloc_match_id()
+            local formed_uid_cnt = 0
+            for _, sq in ipairs(squads) do
+                for _, tk in ipairs(sq.tickets) do
+                    formed_uid_cnt = formed_uid_cnt + #(tk.players or {})
+                end
+            end
+            moon.info(string.format("[PVPVE][MATCH_FORMED] match=%d pool=%s squads=%d tickets=%d players=%d audit_hits=%d",
+                preview_mid, tostring(pool_id), #squads, #all_tickets, formed_uid_cnt, (audit_hits and #audit_hits) or 0))
+            for squad_idx, sq in ipairs(squads) do
+                for _, tk in ipairs(sq.tickets) do
+                    sync_ticket_state(tk, 2, 3, preview_mid, squad_idx, "", "")
+                end
+            end
+
+            if audit_hits and #audit_hits > 0 then
+                moon.warn(string.format("[AntiCheat][PVPVE_COLLISION] match=%d pool=%s hits=%s",
+                    preview_mid, pool_id, json.encode(audit_hits)))
+            end
+
+            moon.sleep(COUNTDOWN_MS)
+
+            local rule_cfg = PvpveLogic.RULE_CFG[pool_id]
+            local fee = (rule_cfg and rule_cfg.entry_fee) or 0
+            escrow = {
+                match_id = preview_mid,
+                pool_id = pool_id,
+                state = "ESCROW_LOCKING",
+                create_ts = moon.time(),
+                entries = {},
+            }
+            -- Persist escrow BEFORE deducting coins so Mgr crash mid-deduct can always recover!
+            save_escrow(preview_mid, escrow)
+
+            -- 按大厅小队原子扣票；若某队掉线/余额不足，仅踢出异常队并退回已扣者，其余健康队秒回队头！
+            local failed_tickets = {}
+            local healthy_tickets = {}
+            for _, tk in ipairs(all_tickets) do
+                local tk_ok = true
+                local tk_paid_uids = {}
                 for _, p in ipairs(tk.players) do
-                    local refunded_ok, queued_ok = refund_player_ticket(p.uid, preview_mid, fee, "other_squad_failed")
-                    if not refunded_ok then
-                        tk_online_ok = false
+                    local res, err = call_user_cmd(p.uid, "PvpveMatch.EscrowDeductTicket", preview_mid, fee)
+                    if res and res.ok then
+                        table.insert(tk_paid_uids, p.uid)
+                        escrow.entries[tostring(p.uid)] = { fee = fee, paid = true, refunded = false, settled = false }
+                        save_escrow(preview_mid, escrow)
+                    else
+                        tk_ok = false
+                        moon.warn(string.format("[PVPVE] ticket deduct fail match=%d uid=%d err=%s",
+                            preview_mid, p.uid, tostring(err or (res and res.error))))
+                        break
                     end
-                    if escrow.entries[tostring(p.uid)] then
-                        if refunded_ok or queued_ok then
-                            escrow.entries[tostring(p.uid)].refunded = true
+                end
+                if tk_ok then
+                    table.insert(healthy_tickets, tk)
+                else
+                    for _, puid in ipairs(tk_paid_uids) do
+                        local refunded_now, queued_ok = refund_player_ticket(puid, preview_mid, fee, "squad_deduct_rollback")
+                        if refunded_now or queued_ok then
+                            escrow.entries[tostring(puid)] = nil
                             save_escrow(preview_mid, escrow)
-                        else
-                            all_rollback_resolved = false
                         end
                     end
-                end
-                if tk_online_ok then
-                    table.insert(requeue_ok_tickets, tk)
-                else
                     table.insert(failed_tickets, tk)
                 end
             end
-            for _, entry in pairs(escrow.entries or {}) do
-                if entry and entry.paid and not entry.refunded and not entry.settled then
-                    all_rollback_resolved = false
-                    break
-                end
-            end
-            for _, tk in ipairs(requeue_ok_tickets) do
-                tk.locked = false
-                tk.state = "QUEUING"
-                context.tickets[tk.id] = tk
-                if tk.roomid and tk.roomid > 0 then context.room_ticket[tk.roomid] = tk.id end
-                for _, p in ipairs(tk.players) do context.uid_ticket[p.uid] = tk.id end
-                table.insert(context.pools[pool_id], 1, tk.id)
-                sync_ticket_state(tk, 1, 0, 0, 0, "requeue_priority", "有小队异常已优先回到队头")
-            end
-            escrow.state = all_rollback_resolved and "REFUNDED" or "REFUNDING"
-            escrow.refund_reason = "deduct_partial_fail"
-            save_escrow(preview_mid, escrow)
-            if all_rollback_resolved then
-                delete_escrow(preview_mid)
-            end
-            for _, tk in ipairs(failed_tickets) do
-                clear_ticket_maps(tk)
-                release_lobby_room(tk.roomid, "ticket_deduct_failed")
-                sync_ticket_state(tk, 5, 0, 0, 0, "ticket_deduct_failed", "门票扣除失败或队员掉线")
-            end
-            dec_pending()
-            return
-        end
 
-        -- 全部扣票成功 -> 落盘 ESCROW_LOCKED 账本
-        escrow.state = "ESCROW_LOCKED"
-        save_escrow(preview_mid, escrow)
-
-        local uids = {}
-        local uid_squad_id = {}
-        local uid_solo_flag = {}
-        local safebox_max_weight_map = {}
-        local lobby_rooms = {}
-        for squad_idx, sq in ipairs(squads) do
-            for _, tk in ipairs(sq.tickets) do
-                if tk.roomid and tk.roomid > 0 then
-                    lobby_rooms[tk.roomid] = {}
-                end
-                for _, p in ipairs(tk.players) do
-                    table.insert(uids, p.uid)
-                    uid_squad_id[p.uid] = squad_idx
-                    uid_solo_flag[p.uid] = sq.is_solo_entry and 1 or 0
-                    safebox_max_weight_map[p.uid] = p.safebox_max_weight or 100000
-                    context.uid_match[p.uid] = preview_mid
-                    if tk.roomid and tk.roomid > 0 then
-                        table.insert(lobby_rooms[tk.roomid], p.uid)
+            if #failed_tickets > 0 then
+                local requeue_ok_tickets = {}
+                local all_rollback_resolved = true
+                for _, tk in ipairs(healthy_tickets) do
+                    local tk_online_ok = true
+                    for _, p in ipairs(tk.players) do
+                        local refunded_ok, queued_ok = refund_player_ticket(p.uid, preview_mid, fee, "other_squad_failed")
+                        if not refunded_ok then
+                            tk_online_ok = false
+                        end
+                        if escrow.entries[tostring(p.uid)] then
+                            if refunded_ok or queued_ok then
+                                escrow.entries[tostring(p.uid)].refunded = true
+                                save_escrow(preview_mid, escrow)
+                            else
+                                all_rollback_resolved = false
+                            end
+                        end
+                    end
+                    if tk_online_ok then
+                        table.insert(requeue_ok_tickets, tk)
+                    else
+                        table.insert(failed_tickets, tk)
                     end
                 end
-                clear_ticket_maps(tk)
+                for _, entry in pairs(escrow.entries or {}) do
+                    if entry and entry.paid and not entry.refunded and not entry.settled then
+                        all_rollback_resolved = false
+                        break
+                    end
+                end
+                for _, tk in ipairs(requeue_ok_tickets) do
+                    tk.locked = false
+                    tk.state = "QUEUING"
+                    context.tickets[tk.id] = tk
+                    if tk.roomid and tk.roomid > 0 then context.room_ticket[tk.roomid] = tk.id end
+                    for _, p in ipairs(tk.players) do context.uid_ticket[p.uid] = tk.id end
+                    table.insert(context.pools[pool_id], 1, tk.id)
+                    sync_ticket_state(tk, 1, 0, 0, 0, "requeue_priority", "有小队异常已优先回到队头")
+                end
+                escrow.state = all_rollback_resolved and "REFUNDED" or "REFUNDING"
+                escrow.refund_reason = "deduct_partial_fail"
+                save_escrow(preview_mid, escrow)
+                if all_rollback_resolved then
+                    delete_escrow(preview_mid)
+                end
+                for _, tk in ipairs(failed_tickets) do
+                    clear_ticket_maps(tk)
+                    release_lobby_room(tk.roomid, "ticket_deduct_failed")
+                    sync_ticket_state(tk, 5, 0, 0, 0, "ticket_deduct_failed", "门票扣除失败或队员掉线")
+                end
+                dec_pending()
+                return
             end
-        end
 
-        local rolled_map_id, rolled_boss_id = roll_map_and_boss(rule_cfg.difficulty)
-        local match = {
-            match_id = preview_mid,
-            pool_id = pool_id,
-            difficulty = rule_cfg.difficulty,
-            map_id = rolled_map_id,
-            boss_id = rolled_boss_id,
-            squads = squads,
-            all_tickets = all_tickets,
-            uids = uids,
-            uid_squad_id = uid_squad_id,
-            uid_solo_flag = uid_solo_flag,
-            safebox_max_weight_map = safebox_max_weight_map,
-            lobby_rooms = lobby_rooms,
-            exited_uids = {},
-            evacuated_uids = {},
-            released_rooms = {},
-            uniqid_custody = {}, -- uniqid -> owner_uid (防复制账本)
-            escrow = escrow,
-            start_ts = moon.time(),
-        }
-        context.active_matches[preview_mid] = match
-        dec_pending()
-        record_recent_encounters(squads)
+            escrow.state = "ESCROW_LOCKED"
+            save_escrow(preview_mid, escrow)
 
-        for squad_idx, sq in ipairs(squads) do
-            for _, tk in ipairs(sq.tickets) do
-                sync_ticket_state(tk, 3, 0, preview_mid, squad_idx, "", "正在分配服务器...")
-            end
-        end
-
-        -- 仅当显式开启本地离线假 DS 开关 (MOCK_LOCAL_DS == true) 时下发 127.0.0.1；
-        -- TEST_MODE == true 仅用于跳过开放时段校验，仍走真实 Agones DS 分配
-        if serverconf.MOCK_LOCAL_DS == true then
-            local test_port = math.random(12000, 19999)
-            match.ds_address = "127.0.0.1-" .. tostring(test_port)
-            match.ds_ip = "127.0.0.1"
-            match.escrow.state = "MATCH_RUNNING"
-            save_escrow(preview_mid, match.escrow)
+            local uids = {}
+            local uid_squad_id = {}
+            local uid_solo_flag = {}
+            local safebox_max_weight_map = {}
+            local lobby_rooms = {}
             for squad_idx, sq in ipairs(squads) do
                 for _, tk in ipairs(sq.tickets) do
-                    sync_ticket_state(tk, 4, 0, preview_mid, squad_idx, "", "正在进入诡域...")
+                    if tk.roomid and tk.roomid > 0 then
+                        lobby_rooms[tk.roomid] = {}
+                    end
+                    for _, p in ipairs(tk.players) do
+                        table.insert(uids, p.uid)
+                        uid_squad_id[p.uid] = squad_idx
+                        uid_solo_flag[p.uid] = sq.is_solo_entry and 1 or 0
+                        safebox_max_weight_map[p.uid] = p.safebox_max_weight or 100000
+                        context.uid_match[p.uid] = preview_mid
+                        if tk.roomid and tk.roomid > 0 then
+                            table.insert(lobby_rooms[tk.roomid], p.uid)
+                        end
+                    end
+                    clear_ticket_maps(tk)
                 end
             end
-            dispatch_enter_ds_staggered(match, match.ds_address, match.ds_ip)
-            return
-        end
 
-        local ds_data = build_ds_create_data(match)
-        local _, pbdata = protocol.encodewithname("PBDsCreateData", ds_data)
-        local room_str = crypt.base64encode(pbdata)
-        local alloc_body = json.encode({
-            fleet = context.conf.pvpve_fleet or context.conf.fleet or "nos3-fleet-pvpve",
-            room = room_str,
-        })
-        context.waitds_matches[preview_mid] = {
-            status = 0,
-            failcnt = 0,
-            start_ts = moon.time(),
-            last_poll_ts = 0,
-            allocate_data = alloc_body,
-        }
+            local rolled_map_id, rolled_boss_id = roll_map_and_boss(rule_cfg.difficulty)
+            local match = {
+                match_id = preview_mid,
+                pool_id = pool_id,
+                difficulty = rule_cfg.difficulty,
+                map_id = rolled_map_id,
+                boss_id = rolled_boss_id,
+                squads = squads,
+                all_tickets = all_tickets,
+                uids = uids,
+                uid_squad_id = uid_squad_id,
+                uid_solo_flag = uid_solo_flag,
+                safebox_max_weight_map = safebox_max_weight_map,
+                lobby_rooms = lobby_rooms,
+                exited_uids = {},
+                evacuated_uids = {},
+                released_rooms = {},
+                uniqid_custody = {},
+                escrow = escrow,
+                start_ts = moon.time(),
+            }
+            context.active_matches[preview_mid] = match
+            match_registered = true
+            dec_pending()
+            record_recent_encounters(squads)
+
+            for squad_idx, sq in ipairs(squads) do
+                for _, tk in ipairs(sq.tickets) do
+                    sync_ticket_state(tk, 3, 0, preview_mid, squad_idx, "", "正在分配服务器...")
+                end
+            end
+
+            if serverconf.MOCK_LOCAL_DS == true then
+                local test_port = math.random(12000, 19999)
+                match.ds_address = "127.0.0.1-" .. tostring(test_port)
+                match.ds_ip = "127.0.0.1"
+                match.escrow.state = "MATCH_RUNNING"
+                save_escrow(preview_mid, match.escrow)
+                for squad_idx, sq in ipairs(squads) do
+                    for _, tk in ipairs(sq.tickets) do
+                        sync_ticket_state(tk, 4, 0, preview_mid, squad_idx, "", "正在进入诡域...")
+                    end
+                end
+                dispatch_enter_ds_staggered(match, match.ds_address, match.ds_ip)
+                return
+            end
+
+            local ds_data = build_ds_create_data(match)
+            local _, pbdata = protocol.encodewithname("PBDsCreateData", ds_data)
+            local room_str = crypt.base64encode(pbdata)
+            local alloc_fleet = context.conf.pvpve_fleet or context.conf.fleet or "nos3-fleet-pvpve"
+            moon.info(string.format("[PVPVE][ALLOC_START] match=%d pool=%s map=%d boss=%d fleet=%s uids=%s",
+                preview_mid, tostring(pool_id), tonumber(rolled_map_id) or 0, tonumber(rolled_boss_id) or 0,
+                tostring(alloc_fleet), table.concat(uids, ",")))
+            local alloc_body = json.encode({
+                fleet = alloc_fleet,
+                room = room_str,
+            })
+            context.waitds_matches[preview_mid] = {
+                status = 0,
+                failcnt = 0,
+                start_ts = moon.time(),
+                last_poll_ts = 0,
+                allocate_data = alloc_body,
+            }
+        end, debug.traceback)
+
+        if not ok_launch then
+            moon.error(string.format("[PVPVE] launch_match_countdown_3s failed match=%d pool=%s err=%s",
+                preview_mid, tostring(pool_id), tostring(err_launch)))
+            dec_pending()
+            if not match_registered then
+                if escrow and escrow.entries then
+                    local all_refunded = true
+                    for uid_str, entry in pairs(escrow.entries) do
+                        if entry and entry.paid and not entry.refunded and not entry.settled then
+                            local r_ok, q_ok = refund_player_ticket(tonumber(uid_str) or 0, preview_mid, entry.fee or 0, "launch_exception")
+                            if r_ok or q_ok then
+                                entry.refunded = true
+                            else
+                                all_refunded = false
+                            end
+                        end
+                    end
+                    escrow.state = all_refunded and "REFUNDED" or "REFUNDING"
+                    escrow.refund_reason = "launch_exception"
+                    pcall(save_escrow, preview_mid, escrow)
+                    if all_refunded and preview_mid > 0 then
+                        pcall(delete_escrow, preview_mid)
+                    end
+                end
+                for _, tk in ipairs(all_tickets) do
+                    clear_ticket_maps(tk)
+                    pcall(release_lobby_room, tk.roomid, "launch_exception")
+                    pcall(sync_ticket_state, tk, 5, 0, 0, 0, "launch_exception", "匹配启动异常，已退票并解锁")
+                end
+            end
+        end
     end)
 end
 
-local function drain_grace_expired_pools()
+local function drain_grace_expired_pools(reason, msg)
+    local drain_reason = reason or "open_window_closed"
+    local drain_msg = msg or "今日开放时段已结束，未扣票"
     for pool_id, list in pairs(context.pools) do
         local copy = {}
         for _, tid in ipairs(list) do table.insert(copy, tid) end
@@ -870,8 +950,8 @@ local function drain_grace_expired_pools()
             local tk = context.tickets[tid]
             if tk and not tk.locked then
                 remove_ticket_from_pool(tk)
-                release_lobby_room(tk.roomid, "open_window_closed")
-                sync_ticket_state(tk, 0, 0, 0, 0, "open_window_closed", "今日开放时段已结束，未扣票")
+                release_lobby_room(tk.roomid, drain_reason)
+                sync_ticket_state(tk, 0, 0, 0, 0, drain_reason, drain_msg)
             end
         end
     end
@@ -886,6 +966,7 @@ function PVPVEMatchMgr.TryFormMatches(now_ts)
     end
 
     if not context.runtime_cfg.pvpve_enabled then
+        drain_grace_expired_pools("pvpve_disabled", "诡域争锋玩法维护中，已取消匹配（未扣票）")
         return
     end
 
@@ -910,8 +991,9 @@ function PVPVEMatchMgr.TryFormMatches(now_ts)
         table.sort(tickets, function(a, b) return (a.enqueue_ts or 0) < (b.enqueue_ts or 0) end)
 
         local used = {}
+        local formed_in_pool = false
         for _, anchor in ipairs(tickets) do
-            if not used[anchor.id] then
+            if not used[anchor.id] and context.tickets[anchor.id] and not anchor.locked then
                 -- 熔断：并发上限 / 每分钟发车限流（含正在倒计时/等待分配的对局）
                 local active_cnt = table.size(context.active_matches) + (context.pending_match_cnt or 0)
                 if active_cnt >= context.runtime_cfg.pvpve_max_concurrent_matches then
@@ -921,8 +1003,11 @@ function PVPVEMatchMgr.TryFormMatches(now_ts)
                     break
                 end
 
-                local squads, _, audit_hits = PvpveLogic.TryFormOneMatch(tickets, used, anchor, now, pool_id)
+                local raw_last_enq = context.pool_last_enqueue_ts and context.pool_last_enqueue_ts[pool_id] or 0
+                local last_enq_ts = (raw_last_enq > 0) and raw_last_enq or nil
+                local squads, _, audit_hits = PvpveLogic.TryFormOneMatch(tickets, used, anchor, now, pool_id, context.runtime_cfg, last_enq_ts)
                 if squads then
+                    formed_in_pool = true
                     for _, sq in ipairs(squads) do
                         for _, tk in ipairs(sq.tickets) do
                             used[tk.id] = true
@@ -941,6 +1026,27 @@ function PVPVEMatchMgr.TryFormMatches(now_ts)
                             string.format("匹配超时（已满%d分钟），未扣票，请重新匹配", timeout_min))
                     end)
                 end
+            end
+        end
+        if #tickets > 0 and not formed_in_pool then
+            context._queue_diag_ts = context._queue_diag_ts or {}
+            local last_diag = context._queue_diag_ts[pool_id] or 0
+            if (now - last_diag) >= 10 then
+                context._queue_diag_ts[pool_id] = now
+                local total_p = 0
+                local oldest_wait = 0
+                for _, t in ipairs(tickets) do
+                    total_p = total_p + (t.size or #(t.players or {}))
+                    local w = math.max(0, now - (t.enqueue_ts or now))
+                    if w > oldest_wait then oldest_wait = w end
+                end
+                local min_teams = tonumber(context.runtime_cfg and context.runtime_cfg.pvpve_min_teams) or PvpveLogic.MATCH_MIN_TEAMS or 2
+                local idle_start = tonumber(context.runtime_cfg and context.runtime_cfg.pvpve_idle_start_sec) or PvpveLogic.IDLE_START_SEC or 60
+                local fast_wait = tonumber(context.runtime_cfg and context.runtime_cfg.pvpve_fast_start_wait_sec) or PvpveLogic.FAST_START_WAIT_SEC or 90
+                local last_enq = (context.pool_last_enqueue_ts and context.pool_last_enqueue_ts[pool_id]) or 0
+                local idle_sec = (last_enq > 0) and math.max(0, now - last_enq) or oldest_wait
+                moon.info(string.format("[PVPVE][QUEUE_DIAG] pool=%s tickets=%d players=%d oldest_wait=%ds idle_sec=%ds idle_start_sec=%d min_teams=%d fast_start_wait_sec=%d",
+                    tostring(pool_id), #tickets, total_p, oldest_wait, idle_sec, idle_start, min_teams, fast_wait))
             end
         end
     end
@@ -1015,6 +1121,12 @@ function PVPVEMatchMgr.EnqueueTicket(req)
         context.uid_ticket[p.uid] = tk.id
     end
     table.insert(context.pools[pool_id], tk.id)
+    context.pool_last_enqueue_ts = context.pool_last_enqueue_ts or {}
+    context.pool_last_enqueue_ts[pool_id] = now
+    local enq_uids = {}
+    for _, p in ipairs(players) do table.insert(enq_uids, tostring(p.uid)) end
+    moon.info(string.format("[PVPVE][ENQUEUE] ticket=%s pool=%s room=%d size=%d allow_fill=%s kind=%s uids=%s",
+        tostring(tk.id), tostring(pool_id), tonumber(tk.roomid) or 0, tk.size, tostring(tk.allow_fill), tostring(tk.kind), table.concat(enq_uids, ",")))
     -- Async push so EnqueueTicket never yields while holding an active pooled ticket
     moon.async(function()
         sync_ticket_state(tk, 1, 0, 0, 0, "", "")
@@ -1048,6 +1160,14 @@ function PVPVEMatchMgr.CancelTicket(req)
     if tk.locked then
         return { code = ErrorCode.PvpveCountdownLocked, error = "成局3秒倒计时中，不可取消" }
     end
+    local wait_sec = math.max(0, moon.time() - (tk.enqueue_ts or moon.time()))
+    local protect_sec = (context.runtime_cfg and tonumber(context.runtime_cfg.pvpve_cancel_protect_sec)) or PvpveLogic.CANCEL_PROTECT_SEC or 5
+    if not req.force and protect_sec > 0 and wait_sec < protect_sec then
+        return {
+            code = ErrorCode.PvpveCountdownLocked,
+            error = string.format("匹配保护中，%d秒后可取消", math.max(1, math.ceil(protect_sec - wait_sec))),
+        }
+    end
     remove_ticket_from_pool(tk)
     moon.info(string.format("PVPVEMatchMgr.CancelTicket uid=%d req_roomid=%d tk_roomid=%d",
         uid, tonumber(req.roomid) or 0, tonumber(tk.roomid) or 0))
@@ -1067,10 +1187,12 @@ function PVPVEMatchMgr.GetMatchInfo(req)
     local ds_ip = ""
     local squad_id = 0
     local difficulty = 1
+    local wait_sec = 0
     if tid and context.tickets[tid] then
         local tk = context.tickets[tid]
         cur_state = tk.locked and 2 or 1
         pool_id = tk.pool_id
+        wait_sec = math.max(0, moon.time() - (tk.enqueue_ts or moon.time()))
     elseif mid > 0 and context.active_matches[mid] then
         local m = context.active_matches[mid]
         cur_state = (m.ds_address and m.ds_address ~= "") and 4 or 3
@@ -1082,7 +1204,7 @@ function PVPVEMatchMgr.GetMatchInfo(req)
     end
     return {
         code = ErrorCode.None,
-        is_open = is_open and 1 or 0,
+        is_open = (is_open and context.runtime_cfg.pvpve_enabled) and 1 or 0,
         next_open_ts = next_open_ts,
         stop_match_ts = stop_match_ts,
         cur_state = cur_state,
@@ -1092,6 +1214,7 @@ function PVPVEMatchMgr.GetMatchInfo(req)
         ds_ip = ds_ip,
         squad_id = squad_id,
         difficulty = difficulty,
+        wait_sec = wait_sec,
     }
 end
 
@@ -1148,6 +1271,13 @@ function PVPVEMatchMgr.GetMatchCreateData(req)
     return { code = ErrorCode.None, error = "success", roomid = mid, room_str = crypt.base64encode(pbdata) }
 end
 
+local function get_custody_owner(entry)
+    if type(entry) == "table" then
+        return tonumber(entry.uid) or 0
+    end
+    return tonumber(entry)
+end
+
 -- 单人提前撤离/淘汰通知：立即释放该成员与其已全员离场的大厅小队 + uniqid 守恒核查
 function PVPVEMatchMgr.OnPlayerExitMatch(msg)
     local mid = msg.match_id or msg.roomid
@@ -1185,12 +1315,12 @@ function PVPVEMatchMgr.OnPlayerExitMatch(msg)
     if msg.uniqids and type(msg.uniqids) == "table" then
         for _, uq in ipairs(msg.uniqids) do
             local key = tostring(uq)
-            local prev_owner = m.uniqid_custody[key]
-            if prev_owner and prev_owner ~= uid then
+            local prev_uid = get_custody_owner(m.uniqid_custody[key])
+            if prev_uid and prev_uid ~= uid then
                 moon.error(string.format("[AntiCheat][PVPVE_UNIQID_DUP] match=%d uniqid=%s prev=%d cur=%d",
-                    mid, key, prev_owner, uid))
-            else
-                m.uniqid_custody[key] = uid
+                    mid, key, prev_uid, uid))
+            elseif prev_uid == nil then
+                m.uniqid_custody[key] = { uid = uid, token = "exit_notify" }
             end
         end
     end
@@ -1209,7 +1339,10 @@ function PVPVEMatchMgr.OnPlayerExitMatch(msg)
                 end
             end
             if contains_uid and not all_out then
-                clusterd.send(3999, "roommgr", "Roommgr.EarlyRetreat", { roomid = rid, uid = uid })
+                local addr_rm = moon.queryservice("roommgr")
+                if addr_rm and addr_rm ~= 0 then
+                    moon.send("lua", addr_rm, "Roommgr.EarlyRetreat", { roomid = rid, uid = uid })
+                end
             end
             if all_out then
                 m.released_rooms[rid] = true
@@ -1265,8 +1398,7 @@ function PVPVEMatchMgr.PlayEnd(msg)
                 if type(entry) == "table" and entry.uniqid then
                     local key = tostring(entry.uniqid)
                     local entry_uid = tonumber(entry.uid) or 0
-                    local prev = m.uniqid_custody[key]
-                    local prev_uid = type(prev) == "table" and (tonumber(prev.uid) or 0) or tonumber(prev)
+                    local prev_uid = get_custody_owner(m.uniqid_custody[key])
                     if prev_uid ~= nil and prev_uid ~= entry_uid then
                         moon.error(string.format("[AntiCheat][PVPVE_UNIQID_DUP_END] match=%d uniqid=%s prev=%d cur=%d",
                             mid, key, prev_uid, entry_uid))
@@ -1346,13 +1478,19 @@ function PVPVEMatchMgr.PlayEnd(msg)
     return { code = ErrorCode.None }
 end
 
--- 运行期熔断开关热调（4 个核心开关）
+-- 运行期熔断开关热调（3 个核心开关）
 function PVPVEMatchMgr.SetRuntimeConfig(key, value)
     if context.runtime_cfg[key] == nil then
         return false, "unknown key"
     end
+    if type(value) ~= type(context.runtime_cfg[key]) then
+        return false, string.format("type mismatch: expect %s got %s", type(context.runtime_cfg[key]), type(value))
+    end
     context.runtime_cfg[key] = value
     moon.warn(string.format("[PVPVE][FUSE] %s = %s", tostring(key), tostring(value)))
+    if key == "pvpve_enabled" and value == false then
+        drain_grace_expired_pools("pvpve_disabled", "诡域争锋玩法维护中，已取消匹配（未扣票）")
+    end
     return true
 end
 

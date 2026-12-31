@@ -468,9 +468,6 @@ message PBGuildAnswerInviteRspCmd { int32 code = 1; string error = 2; }
 message PBGuildSetElderReqCmd { int64 target_uid = 1; bool appoint = 2; }
 message PBGuildSetElderRspCmd { int32 code = 1; string error = 2; }
 
-message PBGuildSetRightsReqCmd { int64 target_uid = 1; int32 rights_mask = 2; }
-message PBGuildSetRightsRspCmd { int32 code = 1; string error = 2; }
-
 message PBGuildSetDutyRightsReqCmd { int32 duty_id = 1; int32 rights_mask = 2; }
 message PBGuildSetDutyRightsRspCmd { int32 code = 1; string error = 2; int32 duty_id = 3; int32 rights_mask = 4; }
 

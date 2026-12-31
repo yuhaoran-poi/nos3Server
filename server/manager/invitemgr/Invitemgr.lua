@@ -448,43 +448,43 @@ function Invitemgr.BindInviter(invitee_uid, invitee_name, invitee_level, invitee
     local cfg = get_cfg()
 
     if not invitee_uid or not inviter_uid or inviter_uid <= 0 then
-        return ErrorCode.ParamInvalid, "无效的邀请码", nil
+        return ErrorCode.ParamInvalid, "__ERR__:ErrSrvInvalidCode", nil
     end
     if invitee_uid == inviter_uid then
-        return ErrorCode.ParamInvalid, "不能绑定自己的邀请码", nil
+        return ErrorCode.ParamInvalid, "__ERR__:ErrBindSelf", nil
     end
     if (invitee_level or 1) > (cfg.new_player_max_level or 9) then
-        return ErrorCode.ParamInvalid, "仅限10级以下新玩家绑定邀请码", nil
+        return ErrorCode.ParamInvalid, "__ERR__:ErrSrvLevelTooHigh", nil
     end
     local max_days = cfg.new_player_max_reg_days or 0
     if max_days > 0 and (invitee_reg_ts or 0) > 0 then
         if moon.time() - invitee_reg_ts > max_days * 86400 then
-            return ErrorCode.ParamInvalid, "账号注册时间已超出新玩家期限", nil
+            return ErrorCode.ParamInvalid, "__ERR__:ErrSrvRegExpired", nil
         end
     end
 
     -- 终生唯一绑定(含曾经被移除的记录)
     local exist, rel_err = load_rel(invitee_uid)
     if rel_err then
-        return ErrorCode.ServerInternalError, "存储服务繁忙，请稍后重试", nil
+        return ErrorCode.ServerInternalError, "__ERR__:ErrSrvStorageBusy", nil
     end
     if exist then
-        return ErrorCode.ParamInvalid, "您已绑定过邀请人，不可重复绑定", nil
+        return ErrorCode.ParamInvalid, "__ERR__:ErrSrvAlreadyBound", nil
     end
 
     -- 防互邀闭环
     local inviter_rel, inv_rel_err = load_rel(inviter_uid)
     if inv_rel_err then
-        return ErrorCode.ServerInternalError, "存储服务繁忙，请稍后重试", nil
+        return ErrorCode.ServerInternalError, "__ERR__:ErrSrvStorageBusy", nil
     end
     if inviter_rel and inviter_rel.inviter_uid == invitee_uid then
-        return ErrorCode.ParamInvalid, "不可互相绑定邀请关系", nil
+        return ErrorCode.ParamInvalid, "__ERR__:ErrSrvMutualBind", nil
     end
 
     -- 检查邀请方活跃席位上限(最多5席)
     local active_list, list_err = load_active_list(inviter_uid)
     if not active_list then
-        return ErrorCode.ServerInternalError, "存储服务繁忙，请稍后重试", nil
+        return ErrorCode.ServerInternalError, "__ERR__:ErrSrvStorageBusy", nil
     end
     local active_cnt = 0
     for _ in pairs(active_list) do
@@ -492,13 +492,13 @@ function Invitemgr.BindInviter(invitee_uid, invitee_name, invitee_level, invitee
     end
     local max_slots = cfg.max_active_slots or 5
     if active_cnt >= max_slots then
-        return ErrorCode.ParamInvalid, "对方邀请列表已满", nil
+        return ErrorCode.ParamInvalid, "__ERR__:ErrSrvInviterFull", nil
     end
 
     -- 先加载邀请方状态, 确保任意存储异常都在任何落盘之前失败返回(避免半写入)
     local inviter_st, st_err = load_state(inviter_uid)
     if not inviter_st then
-        return ErrorCode.ServerInternalError, "存储服务繁忙，请稍后重试", nil
+        return ErrorCode.ServerInternalError, "__ERR__:ErrSrvStorageBusy", nil
     end
 
     local full_lv = cfg.full_tier_level or 40
@@ -537,26 +537,26 @@ function Invitemgr.RemoveInvitee(inviter_uid, invitee_uid)
     local scope <close> = lock()
     local active_list, list_err = load_active_list(inviter_uid)
     if not active_list then
-        return ErrorCode.ServerInternalError, "存储服务繁忙，请稍后重试", nil
+        return ErrorCode.ServerInternalError, "__ERR__:ErrSrvStorageBusy", nil
     end
     if not active_list[invitee_uid] then
-        return ErrorCode.ParamInvalid, "该好友不在您的邀请列表中", nil
+        return ErrorCode.ParamInvalid, "__ERR__:ErrSrvNotInList", nil
     end
 
     local st, st_err = load_state(inviter_uid)
     if not st then
-        return ErrorCode.ServerInternalError, "存储服务繁忙，请稍后重试", nil
+        return ErrorCode.ServerInternalError, "__ERR__:ErrSrvStorageBusy", nil
     end
     local today_key = os.date("!%Y%m%d", moon.time() + 8 * 3600)
     local DAILY_REMOVE_LIMIT = 5
     local rm_cnt = (st.claimed["_meta_rm_day"] == today_key) and (tonumber(st.claimed["_meta_rm_cnt"]) or 0) or 0
     if rm_cnt >= DAILY_REMOVE_LIMIT then
-        return ErrorCode.ParamInvalid, "今日解除绑定次数已达上限(每日最多5次)", nil
+        return ErrorCode.ParamInvalid, "__ERR__:ErrSrvDailyRemoveLimit", nil
     end
 
     local rel, rel_err = load_rel(invitee_uid)
     if rel_err then
-        return ErrorCode.ServerInternalError, "存储服务繁忙，请稍后重试", nil
+        return ErrorCode.ServerInternalError, "__ERR__:ErrSrvStorageBusy", nil
     end
     if rel and rel.inviter_uid == inviter_uid then
         rel.status = STATUS_REMOVED
@@ -669,15 +669,15 @@ function Invitemgr.TryClaimReward(uid, my_level, msg)
     local cfg = get_cfg()
     local st, st_err = load_state(uid)
     if not st then
-        return ErrorCode.ServerInternalError, "存储服务繁忙，请稍后重试", nil
+        return ErrorCode.ServerInternalError, "__ERR__:ErrSrvStorageBusy", nil
     end
     local my_rel, rel_err = load_rel(uid)
     if rel_err then
-        return ErrorCode.ServerInternalError, "存储服务繁忙，请稍后重试", nil
+        return ErrorCode.ServerInternalError, "__ERR__:ErrSrvStorageBusy", nil
     end
     local active_list, list_err = load_active_list(uid)
     if not active_list then
-        return ErrorCode.ServerInternalError, "存储服务繁忙，请稍后重试", nil
+        return ErrorCode.ServerInternalError, "__ERR__:ErrSrvStorageBusy", nil
     end
 
     local normal_rewards = {}
@@ -693,11 +693,11 @@ function Invitemgr.TryClaimReward(uid, my_level, msg)
     if msg.open_cycle_box == 1 then
         local cost = cfg.cycle_box_cost or 100
         if (st.cycle_score or 0) < cost then
-            return ErrorCode.ParamInvalid, "循环积分不足", nil
+            return ErrorCode.ParamInvalid, "__ERR__:ErrSrvScoreNotEnough", nil
         end
         merge_item_map(normal_rewards, cfg.cycle_box_rewards)
         if next(normal_rewards) == nil then
-            return ErrorCode.ConfigError, "循环礼盒奖励配置缺失", nil
+            return ErrorCode.ConfigError, "__ERR__:ErrSrvBoxCfgMissing", nil
         end
         ops.cost_score = cost
         ops.add_box_cnt = 1
@@ -782,7 +782,7 @@ function Invitemgr.TryClaimReward(uid, my_level, msg)
             end
         end
         if #ops.keys == 0 then
-            return ErrorCode.ParamInvalid, "暂无可领取的奖励", nil
+            return ErrorCode.ParamInvalid, "__ERR__:ErrSrvNothingToClaim", nil
         end
 
     -- 3. 单项领取(type 1 / 2 / 3 / 4)
@@ -791,44 +791,44 @@ function Invitemgr.TryClaimReward(uid, my_level, msg)
         local tuid = tonumber(msg.target_uid) or 0
         local rcfg = GameCfg.InviteRewardConfig and GameCfg.InviteRewardConfig[rid] or nil
         if not rcfg then
-            return ErrorCode.ConfigError, "奖励配置不存在", nil
+            return ErrorCode.ConfigError, "__ERR__:ErrSrvRewardCfgMissing", nil
         end
 
         if rcfg.reward_type == 1 then
             tuid = 0
             if (st.total_bound_history or 0) < (rcfg.target_value or 0) then
-                return ErrorCode.ParamInvalid, "累计邀请人数未达标", nil
+                return ErrorCode.ParamInvalid, "__ERR__:ErrSrvCountNotMet", nil
             end
         elseif rcfg.reward_type == 4 then
             tuid = 0
             if (st.full_achieved_history or 0) < (rcfg.target_value or 0) then
-                return ErrorCode.ParamInvalid, "满档好友人数未达标", nil
+                return ErrorCode.ParamInvalid, "__ERR__:ErrSrvFullNotMet", nil
             end
         elseif rcfg.reward_type == 3 then
             tuid = 0
             if not my_rel or (my_rel.inviter_uid or 0) <= 0 then
-                return ErrorCode.ParamInvalid, "绑定邀请码后方可领取", nil
+                return ErrorCode.ParamInvalid, "__ERR__:ErrSrvBindRequired", nil
             end
             if (my_level or 1) < (rcfg.target_value or 0) then
-                return ErrorCode.ParamInvalid, "账号等级未达标", nil
+                return ErrorCode.ParamInvalid, "__ERR__:ErrSrvAccountLvNotMet", nil
             end
         elseif rcfg.reward_type == 2 then
             local rel = active_list[tuid] and load_rel(tuid) or nil
             if not rel or rel.status ~= STATUS_ACTIVE or (rel.invitee_max_level or 1) < (rcfg.target_value or 0) then
-                return ErrorCode.ParamInvalid, "受邀好友等级未达标", nil
+                return ErrorCode.ParamInvalid, "__ERR__:ErrSrvFriendLvNotMet", nil
             end
             local weekly_limit = cfg.weekly_cycle_limit or 30
             if weekly_limit > 0 and (st.weekly_cycle_used or 0) >= weekly_limit then
-                return ErrorCode.ParamInvalid, "已达本周循环领奖上限", nil
+                return ErrorCode.ParamInvalid, "__ERR__:ErrSrvWeeklyLimit", nil
             end
             ops.add_weekly = 1
             ops.add_score = rcfg.cycle_score or 0
         else
-            return ErrorCode.ConfigError, "未知奖励类型", nil
+            return ErrorCode.ConfigError, "__ERR__:ErrSrvUnknownRewardType", nil
         end
 
         if is_claimed(rid, tuid) then
-            return ErrorCode.ParamInvalid, "该奖励已领取", { already_claimed = true, view = build_view(uid) }
+            return ErrorCode.ParamInvalid, "__ERR__:ErrSrvAlreadyClaimed", { already_claimed = true, view = build_view(uid) }
         end
 
         table.insert(ops.keys, { reward_id = rid, target_uid = tuid })
