@@ -969,9 +969,11 @@ function handlers.StartRun(uid, pet_snapshots, pet_slots, core_slot)
         pending_r5_choice = false,
         free_rerolls_left = math.max(0, DAILY_FREE_ABANDON_LIMIT - (u.daily_free_abandon_used or 0)),
     }
-    -- 开局赠送基础件供玩家即刻上手拼袋
+    -- 开局赠送基础件供玩家即刻上手拼袋（与定稿原型 confirmDraft 对齐：鬼头大刀/替身纸人入袋，刽子手血布入托盘）
     grant_piece_to_bag_or_bench(run, 1022, 1) -- 鬼头大刀
     grant_piece_to_bag_or_bench(run, 1032, 1) -- 替身纸人
+    local bs_bloodrag = next_bench_slot(run) or 0
+    table.insert(run.pieces, { inst_id = alloc_inst_id(), piece_id = 1012, star = 1, row = -1, col = bs_bloodrag, rot = 0, stacks = 0, absorbed_json = "" }) -- 刽子手血布
     roll_shop(run, true)
     u.run_state = run
     u.run_pet_meta = pet_meta
