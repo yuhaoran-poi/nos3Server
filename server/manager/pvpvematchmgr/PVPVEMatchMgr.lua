@@ -1162,7 +1162,7 @@ function PVPVEMatchMgr.CancelTicket(req)
     end
     local wait_sec = math.max(0, moon.time() - (tk.enqueue_ts or moon.time()))
     local protect_sec = (context.runtime_cfg and tonumber(context.runtime_cfg.pvpve_cancel_protect_sec)) or PvpveLogic.CANCEL_PROTECT_SEC or 5
-    if protect_sec > 0 and wait_sec < protect_sec then
+    if not req.force and protect_sec > 0 and wait_sec < protect_sec then
         return {
             code = ErrorCode.PvpveCountdownLocked,
             error = string.format("匹配保护中，%d秒后可取消", math.max(1, math.ceil(protect_sec - wait_sec))),

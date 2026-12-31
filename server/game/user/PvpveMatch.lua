@@ -883,6 +883,7 @@ function PvpveMatch.Offline()
                 pcall(clusterd.send, 3999, "pvpvematchmgr", "PVPVEMatchMgr.CancelTicket", {
                     uid = context.uid,
                     roomid = ps.roomid,
+                    force = true,
                 })
                 clusterd.send(3999, "roommgr", "Roommgr.PvpveReleaseRoom", { roomid = ps.roomid, reason = "master_disconnect_mid_start" })
             end
@@ -903,6 +904,7 @@ function PvpveMatch.Offline()
     local ok, res = pcall(clusterd.call, 3999, "pvpvematchmgr", "PVPVEMatchMgr.CancelTicket", {
         uid = context.uid,
         roomid = context.roomid or 0,
+        force = true,
     })
     -- 仅当成功撤队/不在队列中才解锁；倒计时锁定或 DS 分配中保持 lock_item_role=1 防重登换装绕过！
     if ok and res and (res.code == ErrorCode.None or (res.code == ErrorCode.PvpveNotInQueue and context.pvpve_locked)) then
