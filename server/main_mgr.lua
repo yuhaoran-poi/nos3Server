@@ -63,17 +63,26 @@ local function run(node_conf)
         mgr_conf = {}
     end
 
-    local function pick_mgr_conf(service_name, key, default_val, extra_key)
+    local function pick_mgr_conf(service_name, key, default_val)
         local svc_conf = mgr_conf[service_name]
         if type(svc_conf) == "table" and svc_conf[key] ~= nil then
             return svc_conf[key]
         end
-        if extra_key and mgr_conf[extra_key] ~= nil then
-            return mgr_conf[extra_key]
-        end
         if mgr_conf[key] ~= nil then
             return mgr_conf[key]
         end
+        return default_val
+    end
+
+    local function pick_mgr_fleet(service_name, fleet_key, default_val)
+        local svc_conf = mgr_conf[service_name]
+        if type(svc_conf) == "table" and svc_conf.fleet ~= nil then
+            return svc_conf.fleet
+        end
+        if mgr_conf[fleet_key] ~= nil then
+            return mgr_conf[fleet_key]
+        end
+        moon.error(string.format("[main_mgr] serverconf.MGR_CONF.%s is missing! Fallback to %s", fleet_key, tostring(default_val)))
         return default_val
     end
 
@@ -143,7 +152,7 @@ local function run(node_conf)
             room_startid = 10000,
             allocate_url = pick_mgr_conf("roommgr", "allocate_url", "http://192.168.2.31:8000/api/allocator"),
             query_url = pick_mgr_conf("roommgr", "query_url", "http://192.168.2.31:8000/api/gameservers"),
-            fleet = pick_mgr_conf("roommgr", "fleet", "nos3-fleet-test", "room_fleet"),
+            fleet = pick_mgr_fleet("roommgr", "room_fleet", "nos3-fleet-test"),
             redis_nginx_ip = pick_mgr_conf("roommgr", "redis_nginx_ip", "172.27.0.3"),
             redis_nginx_port = pick_mgr_conf("roommgr", "redis_nginx_port", 3379),
             redis_nginx_authkey = pick_mgr_conf("roommgr", "redis_nginx_authkey", "acgameUI00"),
@@ -160,7 +169,7 @@ local function run(node_conf)
             match_startid = 100000001,
             allocate_url = pick_mgr_conf("pvpvematchmgr", "allocate_url", "http://192.168.2.31:8000/api/allocator"),
             query_url = pick_mgr_conf("pvpvematchmgr", "query_url", "http://192.168.2.31:8000/api/gameservers"),
-            fleet = pick_mgr_conf("pvpvematchmgr", "fleet", "nos3-fleet-test-room", "pvpve_fleet"),
+            fleet = pick_mgr_fleet("pvpvematchmgr", "pvpve_fleet", "nos3-fleet-test-room"),
             mgr_host_ip = pick_mgr_conf("pvpvematchmgr", "mgr_host_ip", "192.168.2.9"),
             mgr_host_port = pick_mgr_conf("pvpvematchmgr", "mgr_host_port", 11288),
         },
@@ -203,7 +212,7 @@ local function run(node_conf)
             city_startid = 10,
             allocate_url = pick_mgr_conf("citymgr", "allocate_url", "http://192.168.2.31:8000/api/allocator"),
             query_url = pick_mgr_conf("citymgr", "query_url", "http://192.168.2.31:8000/api/gameservers"),
-            fleet = pick_mgr_conf("citymgr", "fleet", "nos3-fleet-test", "city_fleet"),
+            fleet = pick_mgr_fleet("citymgr", "city_fleet", "nos3-fleet-test"),
             redis_nginx_ip = pick_mgr_conf("citymgr", "redis_nginx_ip", "172.27.0.3"),
             redis_nginx_port = pick_mgr_conf("citymgr", "redis_nginx_port", 3379),
             redis_nginx_authkey = pick_mgr_conf("citymgr", "redis_nginx_authkey", "acgameUI00"),
