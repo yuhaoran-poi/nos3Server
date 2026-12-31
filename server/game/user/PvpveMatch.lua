@@ -792,7 +792,7 @@ function PvpveMatch.OnClientMainCityReady()
         PvpveMatch.OnPvpveMatchStateSync({
             state = st,
             pool_id = res.pool_id or "",
-            wait_sec = 0,
+            wait_sec = res.wait_sec or 0,
             countdown_sec = 0,
             match_id = res.match_id or 0,
             squad_id = res.squad_id or 0,

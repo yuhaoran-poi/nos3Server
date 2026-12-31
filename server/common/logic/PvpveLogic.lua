@@ -70,6 +70,10 @@ PvpveLogic.OPEN_HOUR = 0
 PvpveLogic.CLOSE_HOUR = 24
 PvpveLogic.STOP_ENQUEUE_MIN = 24 * 60
 PvpveLogic.GRACE_CLOSE_MIN = 24 * 60
+PvpveLogic.CANCEL_PROTECT_SEC = 5
+PvpveLogic.MATCH_MIN_TEAMS = 2 -- 测试联调期默认 2 队可开局，正式上线通过 CommonConfig 或 SetRuntimeConfig 切回 3
+PvpveLogic.MATCH_MIN_PLAYERS = 2
+PvpveLogic.FAST_START_WAIT_SEC = 10 -- 等待满 10 秒即降档至 MATCH_MIN_TEAMS 队成局
 
 local _loaded_from_cfg = false
 PvpveLogic.SAFEBOX_TIERS = PvpveLogic.SAFEBOX_TIERS_DEFAULT
@@ -93,6 +97,10 @@ function PvpveLogic.LoadFromGameCfg(game_cfg)
     PvpveLogic.CLOSE_HOUR = cc_val("PVPVE_CloseHour", PvpveLogic.CLOSE_HOUR)
     PvpveLogic.STOP_ENQUEUE_MIN = cc_val("PVPVE_StopEnqueueMin", PvpveLogic.STOP_ENQUEUE_MIN)
     PvpveLogic.GRACE_CLOSE_MIN = cc_val("PVPVE_GraceCloseMin", PvpveLogic.GRACE_CLOSE_MIN)
+    PvpveLogic.CANCEL_PROTECT_SEC = cc_val("PVPVE_CancelProtectSec", PvpveLogic.CANCEL_PROTECT_SEC)
+    PvpveLogic.MATCH_MIN_TEAMS = cc_val("PVPVE_MinTeams", PvpveLogic.MATCH_MIN_TEAMS)
+    PvpveLogic.MATCH_MIN_PLAYERS = cc_val("PVPVE_MinPlayers", PvpveLogic.MATCH_MIN_PLAYERS)
+    PvpveLogic.FAST_START_WAIT_SEC = cc_val("PVPVE_FastStartWaitSec", PvpveLogic.FAST_START_WAIT_SEC)
 
     -- 读取 0 价异常道具兜底估值与品质
     local fb_val_row = cc_by_name["PVPVE_FallbackEntryValue"]
@@ -449,34 +457,46 @@ end
 
 -- 原子拼槽核心算法（v3.7 定版）
 -- 返回: squads (array of { tickets = {...}, size = n, is_partial = bool, is_solo_entry = bool }) | nil, total_players, audit_hits
-function PvpveLogic.TryFormOneMatch(tickets, used, anchor, now_ts, pool_mode)
+function PvpveLogic.TryFormOneMatch(tickets, used, anchor, now_ts, pool_mode, runtime_cfg)
     if used[anchor.id] then
         return nil, 0, nil
     end
     local wait_sec = math.max(0, now_ts - (anchor.enqueue_ts or now_ts))
-    local mmr_win = (wait_sec < 15) and 400
-        or (wait_sec < 35) and 900
-        or (wait_sec < 60) and 1800
-        or math.huge
-    -- 生产环境按标准 6 -> 5 -> 4 -> 3 队降档；测试服(TEST_MODE 或 PVPVE_ALLOW_2P_TEST)放宽至 2 队（>=2 人，最长 120s 兜底）
-    local serverconf_ok, serverconf_tbl = pcall(require, "serverconf")
-    local allow_2p_test = serverconf_ok and type(serverconf_tbl) == "table"
-        and (serverconf_tbl.PVPVE_ALLOW_2P_TEST == true
-            or (serverconf_tbl.TEST_MODE == true and serverconf_tbl.PVPVE_ALLOW_2P_TEST ~= false))
-    local target_teams = (allow_2p_test and wait_sec >= 90) and 2
-        or (wait_sec >= 80) and 3
-        or (wait_sec >= 60) and 4
-        or (wait_sec >= 30) and 5
-        or 6
-    local min_players = (target_teams == 6) and 12
-        or (target_teams == 5) and 10
-        or (target_teams == 4) and 8
-        or (target_teams == 3) and 6
-        or 2
-    local strict_newbie = (pool_mode == "5001_1") and (anchor.is_newbie_pool == true) and (wait_sec <= 60)
-    local strict_anti_py = (wait_sec < 60)
-    local adv_gear_split = (pool_mode == "5001_2") and (wait_sec < 15)
-    local max_partial_slots = (target_teams >= 5) and 3 or 2
+    local min_teams = math.max(2, tonumber(runtime_cfg and runtime_cfg.pvpve_min_teams) or PvpveLogic.MATCH_MIN_TEAMS or 2)
+    local min_players_cfg = math.max(2, tonumber(runtime_cfg and runtime_cfg.pvpve_min_players) or PvpveLogic.MATCH_MIN_PLAYERS or 2)
+    local fast_wait = tonumber(runtime_cfg and runtime_cfg.pvpve_fast_start_wait_sec) or PvpveLogic.FAST_START_WAIT_SEC or 10
+    local in_fast_fallback = (fast_wait >= 0 and wait_sec >= fast_wait)
+    local mmr_win
+    local target_teams
+    local min_players
+    local strict_newbie
+    local strict_anti_py
+    local adv_gear_split
+    if in_fast_fallback then
+        target_teams = min_teams
+        min_players = min_players_cfg
+        mmr_win = math.huge
+        strict_newbie = false
+        strict_anti_py = false
+        adv_gear_split = false
+    else
+        mmr_win = (wait_sec < 15) and 400
+            or (wait_sec < 35) and 900
+            or (wait_sec < 60) and 1800
+            or math.huge
+        target_teams = (wait_sec >= 80) and 3
+            or (wait_sec >= 60) and 4
+            or (wait_sec >= 30) and 5
+            or 6
+        min_players = (target_teams == 6) and 12
+            or (target_teams == 5) and 10
+            or (target_teams == 4) and 8
+            or 6
+        strict_newbie = (pool_mode == "5001_1") and (anchor.is_newbie_pool == true) and (wait_sec <= 60)
+        strict_anti_py = (wait_sec < 60)
+        adv_gear_split = (pool_mode == "5001_2") and (wait_sec < 15)
+    end
+    local max_partial_slots = in_fast_fallback and target_teams or ((target_teams >= 5) and 3 or 2)
 
     -- 1. 筛选候选并按综合代价排序
     local cands = {}
